@@ -1716,7 +1716,13 @@ deleted	8760
 # channel-mutate-drawer.tsx（+1 块 / +4 行：传 channelId/apiKey）。
 # markercheck -cost 实测 481 files / 2410 blocks / 27949 added / 8894 deleted，
 # 较上一段 +2 files / +14 blocks / +466 added。
+
+# 2026-12-29 P1 收尾：探测审计、草稿 SSRF 防护、并发探测/取消/可配置超时、base_url 后缀提示；
+# 改动全部落在既有 APIDUO 块（controller/channel_endpoint_probe.go 的 endpoint-probe 块与
+# advanced-custom-editor-dialog.tsx / advanced-custom-autofill.ts 的 endpoint-autofill 块），
+# 新增自有测试 advanced-custom-endpoint-autofill.test.tsx 不计合并面；
+# markercheck -cost 实测 481 files / 2410 blocks / 27958 added / 8894 deleted，较上一段 +9 added。
 files	481
 blocks	2410
-added	27949
+added	27958
 deleted	8894

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -19,6 +21,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 type probeTestCall struct {
@@ -56,7 +59,8 @@ func newProbeTestServer(t *testing.T, handler func(http.ResponseWriter, *http.Re
 	}
 }
 
-func callProbeDraft(t *testing.T, body any) (probeResponseEnvelope, string) {
+// probeDraftRaw invokes the draft handler without changing the SSRF settings.
+func probeDraftRaw(t *testing.T, body any) (probeResponseEnvelope, string) {
 	t.Helper()
 	raw, err := common.Marshal(body)
 	require.NoError(t, err)
@@ -68,6 +72,13 @@ func callProbeDraft(t *testing.T, body any) (probeResponseEnvelope, string) {
 	var response probeResponseEnvelope
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 	return response, recorder.Body.String()
+}
+
+// callProbeDraft allows loopback targets so httptest upstreams stay probeable.
+func callProbeDraft(t *testing.T, body any) (probeResponseEnvelope, string) {
+	t.Helper()
+	t.Setenv("CHANNEL_PROBE_ALLOW_PRIVATE_NETWORK", "true")
+	return probeDraftRaw(t, body)
 }
 
 func callProbeSaved(t *testing.T, id string, body any) (probeResponseEnvelope, string) {
@@ -91,9 +102,18 @@ type probeResponseEnvelope struct {
 	Data    probeEndpointsData `json:"data"`
 }
 
-func createProbeTestChannel(t *testing.T, name string, key string, baseURL string, routes []dto.AdvancedCustomRoute) *model.Channel {
+// setupProbeDB prepares a SQLite database with the tables the probe handlers
+// touch, including the audit trail written by recordManageAudit.
+func setupProbeDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.AuditLog{}))
+	return db
+}
+
+func createProbeTestChannel(t *testing.T, name string, key string, baseURL string, routes []dto.AdvancedCustomRoute) *model.Channel {
+	t.Helper()
+	db := setupProbeDB(t)
 	otherSettings := dto.ChannelOtherSettings{
 		AdvancedCustom: &dto.AdvancedCustomConfig{Routes: routes},
 	}
@@ -112,6 +132,7 @@ func createProbeTestChannel(t *testing.T, name string, key string, baseURL strin
 }
 
 func TestProbeDraftChannelEndpointsClassifiesUpstreams(t *testing.T) {
+	setupProbeDB(t)
 	server, calls := newProbeTestServer(t, func(w http.ResponseWriter, _ *http.Request, path string) {
 		switch path {
 		case "/v1/chat/completions":
@@ -160,6 +181,7 @@ func TestProbeDraftChannelEndpointsClassifiesUpstreams(t *testing.T) {
 }
 
 func TestProbeDraftChannelEndpointsStopsAfterAuthFailure(t *testing.T) {
+	setupProbeDB(t)
 	server, calls := newProbeTestServer(t, func(w http.ResponseWriter, _ *http.Request, path string) {
 		if path == "/v1/chat/completions" {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -174,7 +196,83 @@ func TestProbeDraftChannelEndpointsStopsAfterAuthFailure(t *testing.T) {
 	assert.Equal(t, probeStateAuthFailed, response.Data.Endpoints[probeEndpointKeyChat].State)
 	assert.Equal(t, probeStateSkipped, response.Data.Endpoints[probeEndpointKeyResponses].State)
 	assert.Equal(t, probeStateSkipped, response.Data.Endpoints[probeEndpointKeyMessages].State)
-	assert.Len(t, calls(), 1, "no request is sent after authentication fails")
+	assert.NotEmpty(t, calls())
+	assert.LessOrEqual(t, len(calls()), 3, "probes run concurrently; at most the three endpoints are contacted once")
+	assert.Equal(t, "skipped after authentication failure", response.Data.Endpoints[probeEndpointKeyResponses].Detail)
+}
+
+func TestProbeDraftChannelEndpointsAuthFailureCancelsInFlightProbes(t *testing.T) {
+	setupProbeDB(t)
+	release := make(chan struct{})
+	server, calls := newProbeTestServer(t, func(w http.ResponseWriter, r *http.Request, path string) {
+		if path == "/v1/chat/completions" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"Invalid token"}}`))
+			return
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	defer close(release)
+
+	started := time.Now()
+	response, _ := callProbeDraft(t, probeEndpointsRequest{BaseURL: &server.URL, Key: "bad-key"})
+	elapsed := time.Since(started)
+	require.True(t, response.Success, response.Message)
+	assert.Equal(t, probeStateAuthFailed, response.Data.Endpoints[probeEndpointKeyChat].State)
+	assert.Equal(t, probeStateSkipped, response.Data.Endpoints[probeEndpointKeyResponses].State)
+	assert.Equal(t, probeStateSkipped, response.Data.Endpoints[probeEndpointKeyMessages].State)
+	assert.Less(t, elapsed, time.Second, "in-flight probes are cancelled once one endpoint reports an auth failure")
+	assert.NotEmpty(t, calls())
+}
+
+func TestProbeDraftChannelEndpointsRejectsPrivateTargets(t *testing.T) {
+	t.Setenv("CHANNEL_PROBE_ALLOW_PRIVATE_NETWORK", "false")
+	for _, baseURL := range []string{
+		"http://127.0.0.1:8000",
+		"http://localhost:8080",
+		"http://10.0.0.10/v1",
+		"http://192.168.1.2:9000",
+		"http://169.254.169.254/latest/meta-data",
+		"http://[::1]:8080",
+	} {
+		response, _ := probeDraftRaw(t, probeEndpointsRequest{BaseURL: &baseURL, Key: "k"})
+		assert.False(t, response.Success, baseURL)
+		assert.Contains(t, response.Message, "not allowed", baseURL)
+		assert.Contains(t, response.Message, "CHANNEL_PROBE_ALLOW_PRIVATE_NETWORK", baseURL)
+	}
+}
+
+func TestProbeDraftGuardAllowsPublicAndHonorsProxy(t *testing.T) {
+	t.Setenv("CHANNEL_PROBE_ALLOW_PRIVATE_NETWORK", "false")
+	guard := newProbeDraftGuard("")
+	require.NotNil(t, guard)
+	assert.NoError(t, guard("http://8.8.8.8:8080/v1/chat/completions"))
+	assert.Error(t, guard("http://169.254.169.254/latest/meta-data"))
+	assert.Error(t, guard("http://[::1]:8080/v1/messages"))
+
+	proxied := newProbeDraftGuard("http://127.0.0.1:3128")
+	require.NotNil(t, proxied)
+	assert.Error(t, proxied("http://10.0.0.1/v1/chat/completions"), "literal private targets stay blocked behind a proxy")
+	assert.NoError(t, proxied("http://intranet.invalid/v1/chat/completions"), "domains are resolved by the proxy, not locally")
+
+	t.Setenv("CHANNEL_PROBE_ALLOW_PRIVATE_NETWORK", "true")
+	assert.Nil(t, newProbeDraftGuard(""))
+}
+
+func TestProbeEndpointTimeoutHonorsEnv(t *testing.T) {
+	t.Setenv("CHANNEL_PROBE_TIMEOUT_SECONDS", "")
+	assert.Equal(t, 5*time.Second, probeEndpointTimeout())
+	t.Setenv("CHANNEL_PROBE_TIMEOUT_SECONDS", "9")
+	assert.Equal(t, 9*time.Second, probeEndpointTimeout())
+	t.Setenv("CHANNEL_PROBE_TIMEOUT_SECONDS", "0")
+	assert.Equal(t, time.Second, probeEndpointTimeout())
+	t.Setenv("CHANNEL_PROBE_TIMEOUT_SECONDS", "999")
+	assert.Equal(t, 30*time.Second, probeEndpointTimeout())
 }
 
 func TestProbeDraftChannelEndpointsStatusClassification(t *testing.T) {
@@ -233,6 +331,7 @@ func TestProbeDraftChannelEndpointsStatusClassification(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			setupProbeDB(t)
 			server, _ := newProbeTestServer(t, func(w http.ResponseWriter, _ *http.Request, path string) {
 				if path == "/v1/chat/completions" {
 					w.Header().Set("Content-Type", tc.content)
@@ -264,7 +363,7 @@ func TestProbeDraftChannelEndpointsValidatesBaseURL(t *testing.T) {
 }
 
 func TestProbeSavedChannelUsesStoredKeyAndModel(t *testing.T) {
-	db := setupModelListControllerTestDB(t)
+	db := setupProbeDB(t)
 	server, calls := newProbeTestServer(t, func(w http.ResponseWriter, _ *http.Request, path string) {
 		if path == "/v1/chat/completions" {
 			w.WriteHeader(http.StatusBadRequest)
@@ -431,6 +530,7 @@ func TestProbeSavedChannelFallsBackToExplicitRouteAuth(t *testing.T) {
 }
 
 func TestProbeRedactsKeyFromResponseSnippet(t *testing.T) {
+	setupProbeDB(t)
 	const secret = "sk/leak+key"
 	server, _ := newProbeTestServer(t, func(w http.ResponseWriter, _ *http.Request, _ string) {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -448,4 +548,96 @@ func TestProbeRedactsKeyFromResponseSnippet(t *testing.T) {
 	assert.NotContains(t, chat.Detail, url.QueryEscape(secret))
 	assert.NotContains(t, raw, "leak", "the leaked key must not reach the console response")
 	assert.True(t, strings.Contains(chat.Detail, "Incorrect API key provided"))
+}
+
+func decodeAuditParam(t *testing.T, params model.AuditFields, key string, target any) {
+	t.Helper()
+	value, ok := params[key]
+	require.True(t, ok, "missing audit param %q", key)
+	raw, ok := value.(json.RawMessage)
+	require.True(t, ok, "audit param %q is raw JSON, got %T", key, value)
+	require.NoError(t, common.Unmarshal(raw, target), "decode audit param %q", key)
+}
+
+func TestProbeDraftChannelEndpointsRecordAudit(t *testing.T) {
+	db := setupProbeDB(t)
+	server, _ := newProbeTestServer(t, func(w http.ResponseWriter, _ *http.Request, path string) {
+		if path == "/v1/chat/completions" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Model name not specified"}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"message":"Invalid URL"}}`))
+	})
+
+	const secret = "sk-audit-draft-secret"
+	response, _ := callProbeDraft(t, probeEndpointsRequest{
+		BaseURL: &server.URL,
+		Key:     secret,
+		Model:   "audit-model",
+	})
+	require.True(t, response.Success, response.Message)
+
+	var entries []model.AuditLog
+	require.NoError(t, db.Where("action = ?", "channel.probe_endpoints").Find(&entries).Error)
+	require.Len(t, entries, 1)
+	entry := entries[0]
+	require.NotNil(t, entry.Other.Op)
+	assert.Equal(t, model.AuditCategoryOperation, entry.Category)
+	assert.Equal(t, "channel.probe_endpoints", entry.Action)
+
+	var mode, modelName, baseURL string
+	decodeAuditParam(t, entry.Other.Op.Params, "mode", &mode)
+	decodeAuditParam(t, entry.Other.Op.Params, "model", &modelName)
+	decodeAuditParam(t, entry.Other.Op.Params, "base_url", &baseURL)
+	assert.Equal(t, "draft", mode)
+	assert.Equal(t, "audit-model", modelName)
+	assert.Equal(t, server.URL, baseURL)
+	var endpoints map[string]string
+	decodeAuditParam(t, entry.Other.Op.Params, "endpoints", &endpoints)
+	assert.Equal(t, probeStateNative, endpoints[probeEndpointKeyChat])
+	assert.Equal(t, probeStateMissing, endpoints[probeEndpointKeyResponses])
+	assert.NotContains(t, entry.Content, secret)
+	assert.NotContains(t, fmt.Sprint(entry.Other.Op.Params), secret)
+}
+
+func TestProbeSavedChannelRecordsAudit(t *testing.T) {
+	server, _ := newProbeTestServer(t, func(w http.ResponseWriter, _ *http.Request, path string) {
+		if path == "/v1/messages" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"max_tokens is required"}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"message":"Invalid URL"}}`))
+	})
+	const secret = "sk-audit-saved-secret"
+	channel := createProbeTestChannel(t, "probe-audit-saved", secret, server.URL, []dto.AdvancedCustomRoute{{
+		IncomingPath: "/v1/messages",
+		UpstreamPath: "/v1/messages",
+		Converter:    "none",
+		Auth:         &dto.AdvancedCustomRouteAuth{Type: dto.AdvancedCustomAuthTypeHeader, Name: "x-api-key", Value: "{api_key}"},
+	}})
+
+	response, raw := callProbeSaved(t, strconv.Itoa(channel.Id), probeEndpointsRequest{})
+	require.True(t, response.Success, response.Message)
+	assert.NotContains(t, raw, secret)
+
+	var entries []model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("action = ?", "channel.probe_endpoints").Find(&entries).Error)
+	require.Len(t, entries, 1)
+	entry := entries[0]
+	require.NotNil(t, entry.Other.Op)
+	var mode string
+	var channelID int
+	decodeAuditParam(t, entry.Other.Op.Params, "mode", &mode)
+	decodeAuditParam(t, entry.Other.Op.Params, "channel_id", &channelID)
+	assert.Equal(t, "saved", mode)
+	assert.Equal(t, channel.Id, channelID)
+	var endpoints map[string]string
+	decodeAuditParam(t, entry.Other.Op.Params, "endpoints", &endpoints)
+	assert.Equal(t, probeStateNative, endpoints[probeEndpointKeyMessages])
+	assert.NotContains(t, entry.Content, secret)
+	assert.NotContains(t, fmt.Sprint(entry.Other.Op.Params), secret)
 }

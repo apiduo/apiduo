@@ -128,6 +128,7 @@ import {
   replaceAdvancedCustomManagementRoute,
 } from '../../lib/advanced-custom'
 import {
+  baseUrlHasApiPathSuffix,
   buildAutofillPlan,
   findProbeAuthFailure,
   getAutofillEndpointLabel,
@@ -427,6 +428,7 @@ export function AdvancedCustomEditorDialog({
       .find((item) => item.length > 0)
     return firstModel || ''
   }, [channelModels])
+  const baseUrlPathWarning = baseUrlHasApiPathSuffix(baseUrl)
   // APIDUO:endpoint-autofill:END
   const usedIncomingPaths = useMemo(
     () => new Set(routeGroups.map((routeGroup) => routeGroup.incomingPath)),
@@ -1284,6 +1286,13 @@ export function AdvancedCustomEditorDialog({
                 )}
               </div>
             )}
+            {baseUrlPathWarning ? (
+              <p className='border-t border-dashed px-4 py-2 text-[11px] text-amber-600 dark:text-amber-400'>
+                {t(
+                  'base_url already includes an API path (such as /v1). Probes and forwarding append /v1/… to it and reach /v1/v1/…; keep base_url to the host or vendor prefix and put the endpoint path in the route.'
+                )}
+              </p>
+            ) : null}
           </section>
           {/* APIDUO:endpoint-autofill:END */}
           <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>

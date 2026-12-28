@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -45,9 +46,11 @@ const (
 )
 
 const (
-	probeEndpointTimeout = 5 * time.Second
-	probeBodyLimit       = 8 << 10
-	probeDetailRuneLimit = 120
+	probeDefaultTimeoutSeconds = 5
+	probeMinTimeoutSeconds     = 1
+	probeMaxTimeoutSeconds     = 30
+	probeBodyLimit             = 8 << 10
+	probeDetailRuneLimit       = 120
 )
 
 var probeEndpointTargets = []struct {
@@ -107,7 +110,13 @@ func ProbeChannelEndpoints(c *gin.Context) {
 	}
 	request := probeEndpointsRequest{}
 	_ = c.ShouldBindJSON(&request)
-	data := probeUpstreamEndpoints(channel, probeRequestModel(channel, request.Model))
+	data := probeUpstreamEndpoints(channel, probeRequestModel(channel, request.Model), nil)
+	recordManageAudit(c, "channel.probe_endpoints", map[string]any{
+		"channel_id": channel.Id,
+		"mode":       "saved",
+		"model":      data.Model,
+		"endpoints":  probeEndpointStateSummary(data),
+	})
 	common.ApiSuccess(c, data)
 }
 
@@ -131,6 +140,13 @@ func ProbeDraftChannelEndpoints(c *gin.Context) {
 	if request.Proxy != nil {
 		proxy = strings.TrimSpace(*request.Proxy)
 	}
+	guard := newProbeDraftGuard(proxy)
+	if guard != nil {
+		if err := guard(baseURL); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
 	channel := &model.Channel{
 		Type:    constant.ChannelTypeAdvancedCustom,
 		Key:     firstNonEmptyKeyLine(request.Key),
@@ -145,8 +161,85 @@ func ProbeDraftChannelEndpoints(c *gin.Context) {
 		raw := strings.TrimSpace(*request.HeaderOverride)
 		channel.HeaderOverride = &raw
 	}
-	data := probeUpstreamEndpoints(channel, probeRequestModel(channel, request.Model))
+	data := probeUpstreamEndpoints(channel, probeRequestModel(channel, request.Model), guard)
+	recordManageAudit(c, "channel.probe_endpoints", map[string]any{
+		"mode":      "draft",
+		"base_url":  sanitizeProbeAuditBaseURL(baseURL),
+		"model":     data.Model,
+		"endpoints": probeEndpointStateSummary(data),
+	})
 	common.ApiSuccess(c, data)
+}
+
+// probeEndpointStateSummary reduces a probe result to the per-endpoint verdict
+// names for the audit trail (no response bodies, no credentials).
+func probeEndpointStateSummary(data probeEndpointsData) map[string]string {
+	summary := make(map[string]string, len(data.Endpoints))
+	for key, result := range data.Endpoints {
+		summary[key] = result.State
+	}
+	return summary
+}
+
+// sanitizeProbeAuditBaseURL keeps scheme, host and path for the audit trail and
+// drops userinfo, query and fragment that may carry credentials.
+func sanitizeProbeAuditBaseURL(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	parsed.User = nil
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	return parsed.String()
+}
+
+// probeEndpointTimeout reads the per-endpoint probe timeout from
+// CHANNEL_PROBE_TIMEOUT_SECONDS (default 5s, clamped to 1..30s).
+func probeEndpointTimeout() time.Duration {
+	seconds := common.GetEnvOrDefault("CHANNEL_PROBE_TIMEOUT_SECONDS", probeDefaultTimeoutSeconds)
+	seconds = min(max(seconds, probeMinTimeoutSeconds), probeMaxTimeoutSeconds)
+	return time.Duration(seconds) * time.Second
+}
+
+// probeDraftSSRFProtection is built once: it carries the standard private and
+// reserved IP ranges, no domain or IP filters, and every port allowed so
+// self-hosted upstreams on custom ports stay probeable.
+var probeDraftSSRFProtection = sync.OnceValue(func() *common.SSRFProtection {
+	protection, err := common.NewSSRFProtectionFromFetchSetting(
+		false, false, false, nil, nil, []string{"1-65535"}, true,
+	)
+	if err != nil {
+		return nil
+	}
+	return protection
+})
+
+// newProbeDraftGuard blocks draft probes (the base URL and any redirect target)
+// from reaching loopback, private, link-local or metadata addresses. Saved
+// channels skip the guard: their base URL was stored by a channel writer and is
+// already reachable through relay and the channel test endpoint. When the draft
+// declares a proxy, domain resolution happens at the proxy, so only literal
+// addresses are checked. Set CHANNEL_PROBE_ALLOW_PRIVATE_NETWORK=true to allow
+// private network targets (self-hosted upstreams on an intranet).
+func newProbeDraftGuard(proxy string) func(string) error {
+	if common.GetEnvOrDefaultBool("CHANNEL_PROBE_ALLOW_PRIVATE_NETWORK", false) {
+		return nil
+	}
+	base := probeDraftSSRFProtection()
+	if base == nil {
+		return func(string) error { return errors.New("probe target validation is unavailable") }
+	}
+	protection := *base
+	if strings.TrimSpace(proxy) != "" {
+		protection.ApplyIPFilterForDomain = false
+	}
+	return func(rawURL string) error {
+		if err := protection.ValidateURL(rawURL); err != nil {
+			return fmt.Errorf("target URL is not allowed: %v; set CHANNEL_PROBE_ALLOW_PRIVATE_NETWORK=true to allow private network targets", err)
+		}
+		return nil
+	}
 }
 
 func probeRequestModel(channel *model.Channel, requested string) string {
@@ -248,29 +341,56 @@ func probeAuthFromRoute(auth *dto.AdvancedCustomRouteAuth) *probeRouteAuth {
 	}
 }
 
-func probeUpstreamEndpoints(channel *model.Channel, modelName string) probeEndpointsData {
+// probeUpstreamEndpoints sends one empty request per endpoint concurrently:
+// the slowest upstream sets the total latency instead of the sum of three
+// timeouts. When any endpoint answers 401/403 the remaining in-flight probes
+// are cancelled and every other endpoint is reported as skipped, so the result
+// is deterministic regardless of which probe finished first.
+func probeUpstreamEndpoints(channel *model.Channel, modelName string, guard func(string) error) probeEndpointsData {
 	baseURL := strings.TrimRight(strings.TrimSpace(channel.GetBaseURL()), "/")
 	apiKey := probeChannelAPIKey(channel)
 	cfg := probeAdvancedCustomConfig(channel)
+	timeout := probeEndpointTimeout()
 	data := probeEndpointsData{
 		Model:     modelName,
 		Endpoints: make(map[string]probeEndpointResult, len(probeEndpointTargets)),
 	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	results := make([]probeEndpointResult, len(probeEndpointTargets))
+	var wg sync.WaitGroup
+	for i, target := range probeEndpointTargets {
+		auth := probeAuthForEndpoint(cfg, modelName, target.path)
+		wg.Add(1)
+		go func(index int, targetKey string, path string, routeAuth *probeRouteAuth) {
+			defer wg.Done()
+			result := probeOneEndpoint(ctx, timeout, channel, baseURL, apiKey, targetKey, path, routeAuth, guard)
+			results[index] = result
+			if result.State == probeStateAuthFailed {
+				cancel()
+			}
+		}(i, target.key, target.path, auth)
+	}
+	wg.Wait()
+
 	authFailed := false
-	for _, target := range probeEndpointTargets {
-		if authFailed {
-			data.Endpoints[target.key] = probeEndpointResult{
+	for _, result := range results {
+		if result.State == probeStateAuthFailed {
+			authFailed = true
+			break
+		}
+	}
+	for i, target := range probeEndpointTargets {
+		result := results[i]
+		if authFailed && result.State != probeStateAuthFailed {
+			result = probeEndpointResult{
 				State:  probeStateSkipped,
 				Detail: "skipped after authentication failure",
 			}
-			continue
 		}
-		auth := probeAuthForEndpoint(cfg, modelName, target.path)
-		result := probeOneEndpoint(channel, baseURL, apiKey, target.key, target.path, auth)
 		data.Endpoints[target.key] = result
-		if result.State == probeStateAuthFailed {
-			authFailed = true
-		}
 	}
 	return data
 }
@@ -322,8 +442,8 @@ func probeRequestAuth(headers http.Header, requestURL string, endpointKey string
 	return requestURL
 }
 
-func probeOneEndpoint(channel *model.Channel, baseURL string, apiKey string, endpointKey string, path string, auth *probeRouteAuth) probeEndpointResult {
-	ctx, cancel := context.WithTimeout(context.Background(), probeEndpointTimeout)
+func probeOneEndpoint(parent context.Context, timeout time.Duration, channel *model.Channel, baseURL string, apiKey string, endpointKey string, path string, auth *probeRouteAuth, guard func(string) error) probeEndpointResult {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
 	headers := http.Header{}
@@ -351,8 +471,21 @@ func probeOneEndpoint(channel *model.Channel, baseURL string, apiKey string, end
 	if err != nil {
 		return probeEndpointResult{State: probeStateUnknown, Detail: "failed to build HTTP client"}
 	}
+	if guard != nil {
+		guarded := *client
+		guarded.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("stopped after 5 redirects")
+			}
+			return guard(req.URL.String())
+		}
+		client = &guarded
+	}
 	response, err := client.Do(request)
 	if err != nil {
+		if parent.Err() != nil && errors.Is(err, context.Canceled) {
+			return probeEndpointResult{State: probeStateSkipped, Detail: "skipped after authentication failure"}
+		}
 		return probeNetworkFailure(err, apiKey, requestURL)
 	}
 	defer response.Body.Close()

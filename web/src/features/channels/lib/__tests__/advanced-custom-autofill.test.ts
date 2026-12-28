@@ -22,6 +22,7 @@ import type { AdvancedCustomRoute } from '@/features/channels/types'
 
 import {
   AUTOFILL_ENDPOINT_PATHS,
+  baseUrlHasApiPathSuffix,
   buildAutofillPlan,
   deriveNativeEndpoints,
   endpointKeyFromUpstreamPath,
@@ -629,5 +630,30 @@ describe('AUTOFILL_ENDPOINT_PATHS', () => {
       responses: '/v1/responses',
       messages: '/v1/messages',
     })
+  })
+})
+
+describe('baseUrlHasApiPathSuffix', () => {
+  it('flags base URLs that already carry /v1 or a known endpoint path', () => {
+    expect(baseUrlHasApiPathSuffix('https://ai.rainyun.com/v1')).toBe(true)
+    expect(baseUrlHasApiPathSuffix('https://ai.rainyun.com/v1/')).toBe(true)
+    expect(
+      baseUrlHasApiPathSuffix('https://ai.rainyun.com/v1/chat/completions')
+    ).toBe(true)
+    expect(baseUrlHasApiPathSuffix('https://ai.rainyun.com/V1/Messages/')).toBe(
+      true
+    )
+  })
+
+  it('leaves host-only and vendor-prefixed base URLs alone', () => {
+    expect(baseUrlHasApiPathSuffix('https://ai.rainyun.com')).toBe(false)
+    expect(baseUrlHasApiPathSuffix('https://ai.rainyun.com/')).toBe(false)
+    expect(baseUrlHasApiPathSuffix('https://ai.rainyun.com/openai')).toBe(false)
+    expect(baseUrlHasApiPathSuffix('https://api.example.com/v1beta')).toBe(
+      false
+    )
+    expect(baseUrlHasApiPathSuffix('')).toBe(false)
+    expect(baseUrlHasApiPathSuffix(undefined)).toBe(false)
+    expect(baseUrlHasApiPathSuffix('not a url')).toBe(false)
   })
 })

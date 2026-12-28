@@ -1787,6 +1787,7 @@
     "Authentication failed. Fix the channel key and probe again; no routes were changed.": "鉴权失败，请检查渠道密钥后重新探测；未修改任何路由。",
     "Probe failed": "探测失败",
     "Unsupported": "不支持",
-    "Probed": "已探测"
+    "Probed": "已探测",
+    "base_url already includes an API path (such as /v1). Probes and forwarding append /v1/… to it and reach /v1/v1/…; keep base_url to the host or vendor prefix and put the endpoint path in the route.": "base_url 已包含 API 路径（如 /v1）：探测与转发会在其后再次拼接 /v1/…，实际请求 /v1/v1/…；请把 base_url 只填到域名（或厂商前缀），端点路径写在路由的 upstream_path 里。"
   }
 }

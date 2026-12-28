@@ -1734,6 +1734,7 @@
     "Authentication failed. Fix the channel key and probe again; no routes were changed.": "Échec de l'authentification. Vérifiez la clé du canal puis relancez l'analyse ; aucune route n'a été modifiée.",
     "Probe failed": "Échec de l'analyse",
     "Unsupported": "Non pris en charge",
-    "Probed": "Analysé"
+    "Probed": "Analysé",
+    "base_url already includes an API path (such as /v1). Probes and forwarding append /v1/… to it and reach /v1/v1/…; keep base_url to the host or vendor prefix and put the endpoint path in the route.": "base_url contient déjà un chemin d'API (comme /v1) : les analyses et le transfert y ajoutent /v1/… et atteignent /v1/v1/… ; gardez le domaine (ou le préfixe du fournisseur) dans base_url et placez le chemin du point de terminaison dans la route."
   }
 }

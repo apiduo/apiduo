@@ -166,6 +166,33 @@ export function getAutofillEndpointLabel(key: AutofillEndpointKey): string {
   )
 }
 
+/**
+ * 识别 base_url 里自带的 API 路径后缀（如 https://host/v1 或 …/v1/chat/completions）。
+ * 转发与探测都直接在 base_url 后拼接 /v1/… 路径，这类写法会被拼成 /v1/v1/…，
+ * 返回 true 供界面提示把路径写进路由的 upstream_path。
+ */
+export function baseUrlHasApiPathSuffix(baseUrl?: string | null): boolean {
+  const trimmed = (baseUrl || '').trim()
+  if (!trimmed) return false
+  let pathname = ''
+  try {
+    pathname = new URL(trimmed).pathname
+  } catch {
+    return false
+  }
+  const normalized = pathname.replace(/\/+$/, '').toLowerCase()
+  if (!normalized || normalized === '/') return false
+  const segments = normalized.split('/').filter(Boolean)
+  if (segments.includes('v1')) return true
+  return [
+    '/chat/completions',
+    '/completions',
+    '/responses',
+    '/messages',
+    '/embeddings',
+  ].some((suffix) => normalized.endsWith(suffix))
+}
+
 /** 把上游路径归到三个文本入口之一；非文本入口或未知路径返回 null。 */
 export function endpointKeyFromUpstreamPath(
   upstreamPath: string
