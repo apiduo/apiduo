@@ -475,6 +475,131 @@ describe('buildAutofillPlan', () => {
     expect(afterFill.drafts).toEqual([])
   })
 
+  it('uses x-api-key for a refilled native messages route on a mixed-auth channel', () => {
+    const bearer = {
+      type: 'header' as const,
+      name: 'Authorization',
+      value: 'Bearer {api_key}',
+    }
+    const plan = buildAutofillPlan({
+      routes: [
+        { ...chatRoute, auth: bearer },
+        { ...responsesRoute, auth: bearer },
+      ],
+      probe: probe({
+        chat: { state: 'native' },
+        responses: { state: 'native' },
+        messages: { state: 'native' },
+      }),
+    })
+    expect(plan.drafts).toEqual([
+      {
+        incoming_path: '/v1/messages',
+        upstream_path: '/v1/messages',
+        converter: 'none',
+        auth: { type: 'header', name: 'x-api-key', value: '{api_key}' },
+      },
+    ])
+  })
+
+  it('defaults a filled native chat route to Bearer on a messages-only channel', () => {
+    const apiKeyAuth = {
+      type: 'header' as const,
+      name: 'x-api-key',
+      value: '{api_key}',
+    }
+    const plan = buildAutofillPlan({
+      routes: [{ ...messagesRoute, auth: apiKeyAuth }],
+      probe: probe({
+        chat: { state: 'native' },
+        responses: { state: 'native' },
+        messages: { state: 'native' },
+      }),
+    })
+    expect(plan.drafts).toEqual([
+      {
+        incoming_path: '/v1/chat/completions',
+        upstream_path: '/v1/chat/completions',
+        converter: 'none',
+        auth: {
+          type: 'header',
+          name: 'Authorization',
+          value: 'Bearer {api_key}',
+        },
+      },
+      {
+        incoming_path: '/v1/responses',
+        upstream_path: '/v1/responses',
+        converter: 'none',
+        auth: {
+          type: 'header',
+          name: 'Authorization',
+          value: 'Bearer {api_key}',
+        },
+      },
+    ])
+  })
+
+  it('inherits a shared custom auth across every endpoint', () => {
+    const customAuth = {
+      type: 'header' as const,
+      name: 'x-custom-key',
+      value: '{api_key}',
+    }
+    const withProbe = buildAutofillPlan({
+      routes: [
+        { ...chatRoute, auth: customAuth },
+        { ...responsesRoute, auth: customAuth },
+      ],
+      probe: probe({
+        chat: { state: 'native' },
+        responses: { state: 'native' },
+        messages: { state: 'native' },
+      }),
+    })
+    expect(withProbe.drafts).toEqual([
+      {
+        incoming_path: '/v1/messages',
+        upstream_path: '/v1/messages',
+        converter: 'none',
+        auth: customAuth,
+      },
+    ])
+
+    const converted = buildAutofillPlan({
+      routes: [
+        { ...chatRoute, auth: customAuth },
+        { ...responsesRoute, auth: customAuth },
+      ],
+    })
+    expect(converted.drafts).toEqual([
+      {
+        incoming_path: '/v1/messages',
+        upstream_path: '/v1/responses',
+        converter: 'claude_messages_to_openai_responses',
+        auth: customAuth,
+      },
+    ])
+  })
+
+  it('inherits the auth of routes for the same upstream endpoint', () => {
+    const queryAuth = {
+      type: 'query' as const,
+      name: 'api-key',
+      value: '{api_key}',
+    }
+    const plan = buildAutofillPlan({
+      routes: [{ ...chatRoute, auth: queryAuth }],
+    })
+    expect(plan.drafts).toHaveLength(2)
+    expect(
+      plan.drafts.every(
+        (route) =>
+          route.auth?.type === 'query' && route.auth?.name === 'api-key'
+      )
+    ).toBe(true)
+  })
+
   it('treats skipped rows as unknown and auth failures as skip-worthy', () => {
     const data = probe({
       chat: { state: 'auth_failed', status_code: 401, detail: 'POST {} → 401' },

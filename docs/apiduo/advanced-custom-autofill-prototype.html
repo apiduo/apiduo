@@ -504,7 +504,7 @@ function renderRoutes(scenario) {
   sec.innerHTML = `
     <div class="sec-hd">
       <h2>路由表</h2><span class="cnt">${all.length}</span>
-      <span class="sec-tip">新路由默认鉴权 <code>Authorization: Bearer {api_key}</code>；保存仍走 advanced_custom.Validate()</span>
+      <span class="sec-tip">原生 <code>/v1/messages</code> 默认鉴权 <code>x-api-key: {api_key}</code>，其余 <code>Authorization: Bearer {api_key}</code>；保存仍走 advanced_custom.Validate()</span>
     </div>
     <div class="rt-card">${all.length ? rows : `<div class="rt-empty">还没有路由。开启「入口自动补全」后点「一键补全」，或手动添加。</div>`}</div>`;
 }
@@ -515,7 +515,9 @@ function renderJson(scenario) {
     incoming_path: r.incoming,
     upstream_path: r.upstream,
     converter: r.converter || 'none',
-    auth: { type: 'header', name: 'Authorization', value: 'Bearer {api_key}' },
+    auth: r.incoming === '/v1/messages'
+      ? { type: 'header', name: 'x-api-key', value: '{api_key}' }
+      : { type: 'header', name: 'Authorization', value: 'Bearer {api_key}' },
   }));
   $('jsonOut').textContent = JSON.stringify({ advanced_custom: { advanced_routes: routes } }, null, 2);
 }

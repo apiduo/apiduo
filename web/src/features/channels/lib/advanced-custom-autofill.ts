@@ -258,15 +258,78 @@ function converterTarget(
   return endpointKeyFromUpstreamPath(defaults.upstream_path) || undefined
 }
 
-/** 新补路由的鉴权：沿用渠道已有路由的 auth；全新渠道用转换器默认 auth。 */
+function authSignature(auth: AdvancedCustomRouteAuth | undefined): string {
+  if (!auth) return ''
+  return [
+    (auth.type || '').trim().toLowerCase(),
+    (auth.name || '').trim().toLowerCase(),
+    (auth.value || '').trim(),
+  ].join('|')
+}
+
+// 三个文本入口的原生默认 auth：chat/responses 是 Bearer，messages 是 x-api-key。
+const DEFAULT_ROUTE_AUTH_SIGNATURES = new Set(
+  AUTOFILL_ENDPOINTS.map((endpoint) =>
+    authSignature(
+      getAdvancedCustomConverterDefaults('none', endpoint.path).auth
+    )
+  )
+)
+
+/** 一条已有路由实际发往的上游端点（显式 upstream_path、转换器目标或入口本身）。 */
+function routeTargetEndpointKey(
+  route: AdvancedCustomRoute
+): AutofillEndpointKey | null {
+  const explicit = endpointKeyFromUpstreamPath(
+    (route.upstream_path || '').trim()
+  )
+  if (explicit) return explicit
+  const incoming = (route.incoming_path || '').trim()
+  const converter = normalizeConverter(route.converter)
+  if (converter === 'none') return endpointKeyFromUpstreamPath(incoming)
+  const defaults = getAdvancedCustomConverterDefaults(converter, incoming)
+  return endpointKeyFromUpstreamPath(defaults.upstream_path)
+}
+
+/**
+ * 新补路由的鉴权：
+ * 1. 已有路由全部使用同一个「非默认」自定义 auth（自定义 header、query key、
+ *    none 等）时整体继承——上游的鉴权方式通常是渠道级一致的；
+ * 2. 否则沿用发往同一上游端点的已有路由的 auth（例如 chat 路由显式用
+ *    x-api-key，则转 chat 的新路由也用它）；
+ * 3. 都没有时退回目标入口的默认 auth：原生 messages 用 x-api-key，其余
+ *    Bearer；转换路由用转换器默认值。
+ */
 function pickDraftAuth(
   routes: readonly AdvancedCustomRoute[],
+  targetKey: AutofillEndpointKey,
   fallbackAuth?: AdvancedCustomRouteAuth
 ): AdvancedCustomRouteAuth | undefined {
   const forwarding = routes.filter(isForwardingRoute)
-  if (forwarding.length > 0) {
-    const existing = forwarding.find((route) => route.auth)
-    return existing?.auth
+  if (forwarding.length === 0) return fallbackAuth
+  const explicit = forwarding.filter((route) => route.auth)
+  if (explicit.length === 0) return undefined
+
+  const shared = explicit[0].auth as AdvancedCustomRouteAuth
+  const sharedSignature = authSignature(shared)
+  const allShareAuth =
+    explicit.length === forwarding.length &&
+    explicit.every((route) => authSignature(route.auth) === sharedSignature)
+  if (allShareAuth && !DEFAULT_ROUTE_AUTH_SIGNATURES.has(sharedSignature)) {
+    return { ...shared }
+  }
+
+  const targetMates = forwarding.filter(
+    (route) => routeTargetEndpointKey(route) === targetKey
+  )
+  if (targetMates.length > 0 && targetMates.every((route) => route.auth)) {
+    const mateAuth = targetMates[0].auth as AdvancedCustomRouteAuth
+    const mateSignature = authSignature(mateAuth)
+    if (
+      targetMates.every((route) => authSignature(route.auth) === mateSignature)
+    ) {
+      return { ...mateAuth }
+    }
   }
   return fallbackAuth
 }
@@ -342,7 +405,7 @@ export function buildAutofillPlan(input: BuildAutofillPlanInput): AutofillPlan {
           endpoint.path,
           upstreamPath,
           'none',
-          pickDraftAuth(routes, defaults.auth)
+          pickDraftAuth(routes, endpoint.key, defaults.auth)
         )
       )
       continue
@@ -372,7 +435,7 @@ export function buildAutofillPlan(input: BuildAutofillPlanInput): AutofillPlan {
           endpoint.path,
           upstreamPath,
           entry.converter,
-          pickDraftAuth(routes, defaults.auth)
+          pickDraftAuth(routes, target, defaults.auth)
         )
       )
       continue

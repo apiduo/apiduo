@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
@@ -75,6 +76,16 @@ type probeEndpointsRequest struct {
 	Model          string  `json:"model"`
 	Proxy          *string `json:"proxy"`
 	HeaderOverride *string `json:"header_override"`
+}
+
+// probeRouteAuth is the credential placement a probe request should mirror:
+// the auth template of the channel route that serves this endpoint, rendered
+// with the channel key. A nil auth keeps the default headers (Authorization:
+// Bearer, plus x-api-key and anthropic-version for /v1/messages).
+type probeRouteAuth struct {
+	Type  string
+	Name  string
+	Value string
 }
 
 // ProbeChannelEndpoints probes the three text endpoints of a saved Advanced
@@ -184,9 +195,63 @@ func probeChannelAPIKey(channel *model.Channel) string {
 	return firstNonEmptyKeyLine(channel.Key)
 }
 
+// probeAdvancedCustomConfig reads the saved channel's route table, including
+// the primary-endpoint fallback, so probes authenticate the same way relay
+// requests do.
+func probeAdvancedCustomConfig(channel *model.Channel) *dto.AdvancedCustomConfig {
+	if channel == nil || strings.TrimSpace(channel.OtherSettings) == "" {
+		return nil
+	}
+	settings := &dto.ChannelOtherSettings{}
+	if err := common.UnmarshalJsonStr(channel.OtherSettings, settings); err != nil {
+		return nil
+	}
+	if settings.AdvancedCustom == nil {
+		return nil
+	}
+	return settings.AdvancedCustom.WithPrimaryFallback(settings.PrimaryEndpoint)
+}
+
+// probeAuthForEndpoint picks the auth template a probe for endpointPath should
+// use: the route serving this incoming path first, otherwise the first route
+// with an explicit auth (the channel's upstream credential style is shared).
+func probeAuthForEndpoint(cfg *dto.AdvancedCustomConfig, modelName string, endpointPath string) *probeRouteAuth {
+	if cfg == nil {
+		return nil
+	}
+	if route, ok := cfg.MatchPathForModel(endpointPath, modelName); ok {
+		return probeAuthFromRoute(route.Auth)
+	}
+	if modelName != "" {
+		for _, route := range cfg.Routes {
+			if route.Auth != nil && route.AcceptsModel(modelName) {
+				return probeAuthFromRoute(route.Auth)
+			}
+		}
+	}
+	for _, route := range cfg.Routes {
+		if route.Auth != nil {
+			return probeAuthFromRoute(route.Auth)
+		}
+	}
+	return nil
+}
+
+func probeAuthFromRoute(auth *dto.AdvancedCustomRouteAuth) *probeRouteAuth {
+	if auth == nil {
+		return nil
+	}
+	return &probeRouteAuth{
+		Type:  strings.TrimSpace(auth.Type),
+		Name:  strings.TrimSpace(auth.Name),
+		Value: auth.Value,
+	}
+}
+
 func probeUpstreamEndpoints(channel *model.Channel, modelName string) probeEndpointsData {
 	baseURL := strings.TrimRight(strings.TrimSpace(channel.GetBaseURL()), "/")
 	apiKey := probeChannelAPIKey(channel)
+	cfg := probeAdvancedCustomConfig(channel)
 	data := probeEndpointsData{
 		Model:     modelName,
 		Endpoints: make(map[string]probeEndpointResult, len(probeEndpointTargets)),
@@ -200,7 +265,8 @@ func probeUpstreamEndpoints(channel *model.Channel, modelName string) probeEndpo
 			}
 			continue
 		}
-		result := probeOneEndpoint(channel, baseURL, apiKey, target.key, target.path)
+		auth := probeAuthForEndpoint(cfg, modelName, target.path)
+		result := probeOneEndpoint(channel, baseURL, apiKey, target.key, target.path, auth)
 		data.Endpoints[target.key] = result
 		if result.State == probeStateAuthFailed {
 			authFailed = true
@@ -209,26 +275,64 @@ func probeUpstreamEndpoints(channel *model.Channel, modelName string) probeEndpo
 	return data
 }
 
-func probeOneEndpoint(channel *model.Channel, baseURL string, apiKey string, endpointKey string, path string) probeEndpointResult {
+func probeAuthValue(template string, apiKey string) string {
+	return strings.ReplaceAll(template, "{api_key}", apiKey)
+}
+
+func probeURLWithQuery(rawURL string, name string, value string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	query := parsed.Query()
+	query.Set(name, value)
+	parsed.RawQuery = query.Encode()
+	return parsed.String()
+}
+
+// probeRequestAuth applies the route auth to the probe request the way the
+// advanced custom adaptor does: header/query/none, or the default headers when
+// the route does not declare one.
+func probeRequestAuth(headers http.Header, requestURL string, endpointKey string, apiKey string, auth *probeRouteAuth) string {
+	authType := ""
+	if auth != nil {
+		authType = strings.ToLower(strings.TrimSpace(auth.Type))
+	}
+	switch authType {
+	case dto.AdvancedCustomAuthTypeNone:
+	case dto.AdvancedCustomAuthTypeHeader:
+		if auth.Name != "" {
+			headers.Set(auth.Name, probeAuthValue(auth.Value, apiKey))
+		}
+	case dto.AdvancedCustomAuthTypeQuery:
+		if auth.Name != "" {
+			requestURL = probeURLWithQuery(requestURL, auth.Name, probeAuthValue(auth.Value, apiKey))
+		}
+	default:
+		if apiKey != "" {
+			headers.Set("Authorization", "Bearer "+apiKey)
+		}
+		if endpointKey == probeEndpointKeyMessages && apiKey != "" {
+			headers.Set("x-api-key", apiKey)
+		}
+	}
+	if endpointKey == probeEndpointKeyMessages && headers.Get("anthropic-version") == "" {
+		headers.Set("anthropic-version", "2023-06-01")
+	}
+	return requestURL
+}
+
+func probeOneEndpoint(channel *model.Channel, baseURL string, apiKey string, endpointKey string, path string, auth *probeRouteAuth) probeEndpointResult {
 	ctx, cancel := context.WithTimeout(context.Background(), probeEndpointTimeout)
 	defer cancel()
 
-	requestURL := baseURL + path
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, requestURL, strings.NewReader("{}"))
-	if err != nil {
-		return probeEndpointResult{State: probeStateUnknown, Detail: "invalid probe request"}
-	}
 	headers := http.Header{}
 	headers.Set("Content-Type", "application/json")
 	headers.Set("Accept", "application/json")
-	if apiKey != "" {
-		headers.Set("Authorization", "Bearer "+apiKey)
-	}
-	if endpointKey == probeEndpointKeyMessages {
-		if apiKey != "" {
-			headers.Set("x-api-key", apiKey)
-		}
-		headers.Set("anthropic-version", "2023-06-01")
+	requestURL := probeRequestAuth(headers, baseURL+path, endpointKey, apiKey, auth)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, requestURL, strings.NewReader("{}"))
+	if err != nil {
+		return probeEndpointResult{State: probeStateUnknown, Detail: "invalid probe request"}
 	}
 	if err := applyFetchModelsHeaderOverrides(channel, apiKey, headers); err != nil {
 		return probeEndpointResult{State: probeStateUnknown, Detail: "invalid header override"}
@@ -253,7 +357,7 @@ func probeOneEndpoint(channel *model.Channel, baseURL string, apiKey string, end
 	}
 	defer response.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(response.Body, probeBodyLimit))
-	return classifyProbeResponse(response.StatusCode, response.Header.Get("Content-Type"), body)
+	return classifyProbeResponse(response.StatusCode, response.Header.Get("Content-Type"), body, apiKey)
 }
 
 func probeNetworkFailure(err error, apiKey string, requestURL string) probeEndpointResult {
@@ -272,9 +376,9 @@ func probeNetworkFailure(err error, apiKey string, requestURL string) probeEndpo
 	}
 }
 
-func classifyProbeResponse(status int, contentType string, body []byte) probeEndpointResult {
+func classifyProbeResponse(status int, contentType string, body []byte, apiKey string) probeEndpointResult {
 	base := fmt.Sprintf("POST {} → %d", status)
-	snippet := probeResponseSnippet(body)
+	snippet := probeResponseSnippet(body, apiKey)
 	withSnippet := func(label string) string {
 		if snippet == "" {
 			return base + " · " + label
@@ -315,7 +419,7 @@ func probeMessageMentionsMissingRoute(snippet string) bool {
 	return false
 }
 
-func probeResponseSnippet(body []byte) string {
+func probeResponseSnippet(body []byte, apiKey string) string {
 	trimmed := strings.TrimSpace(string(body))
 	if trimmed == "" {
 		return ""
@@ -326,13 +430,30 @@ func probeResponseSnippet(body []byte) string {
 	}
 	if err := common.UnmarshalJsonStr(trimmed, &envelope); err == nil {
 		if text := probeNestedErrorMessage(envelope.Error); text != "" {
-			return truncateProbeRunes(text, probeDetailRuneLimit)
+			return truncateProbeRunes(redactProbeSecret(text, apiKey), probeDetailRuneLimit)
 		}
 		if message := strings.TrimSpace(envelope.Message); message != "" {
-			return truncateProbeRunes(message, probeDetailRuneLimit)
+			return truncateProbeRunes(redactProbeSecret(message, apiKey), probeDetailRuneLimit)
 		}
 	}
-	return truncateProbeRunes(strings.Join(strings.Fields(trimmed), " "), probeDetailRuneLimit)
+	return truncateProbeRunes(redactProbeSecret(strings.Join(strings.Fields(trimmed), " "), apiKey), probeDetailRuneLimit)
+}
+
+// redactProbeSecret removes the channel key from upstream response snippets:
+// gateways routinely echo the rejected credential back (e.g. "Incorrect API
+// key provided: sk-...") and the snippet is returned to the console.
+func redactProbeSecret(text string, secret string) string {
+	if text == "" || secret == "" {
+		return text
+	}
+	text = strings.ReplaceAll(text, secret, "[REDACTED]")
+	if escaped := url.QueryEscape(secret); escaped != secret {
+		text = strings.ReplaceAll(text, escaped, "[REDACTED]")
+	}
+	if escaped := url.PathEscape(secret); escaped != secret {
+		text = strings.ReplaceAll(text, escaped, "[REDACTED]")
+	}
+	return text
 }
 
 func probeNestedErrorMessage(value any) string {
