@@ -88,8 +88,16 @@ func GetApiduoTraceDetail(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid trace id"})
 		return
 	}
+	// request_id pins the exact span inside a trace that may hold a whole
+	// conversation. Optional for older callers: without it the fetch falls
+	// back to the trace-root lookup (and downloads the whole page).
+	requestID := strings.TrimSpace(c.Query("request_id"))
+	if requestID != "" && !isRequestID(requestID) {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid request id"})
+		return
+	}
 
-	obs, err := trace.FetchObservation(id)
+	obs, err := trace.FetchObservationForRequest(id, requestID)
 	switch {
 	case errors.Is(err, trace.ErrTraceDisabled):
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": nil, "reason": "disabled"})
@@ -117,6 +125,26 @@ func isTraceID(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// isRequestID mirrors the shape common.NewRequestId produces (digits plus
+// letters) and allows the separators found in historical ids. It is a charset
+// guard, not a format assertion: the value is URL-encoded and JSON-encoded
+// before it reaches Langfuse.
+func isRequestID(s string) bool {
+	if len(s) == 0 || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+		case c == '-', c == '_', c == '.', c == ':':
+		default:
 			return false
 		}
 	}

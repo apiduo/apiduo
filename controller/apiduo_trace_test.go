@@ -157,3 +157,31 @@ func snapshotTraceSettings() func() {
 		})
 	}
 }
+
+func TestTraceDetailRejectsMalformedRequestID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet,
+		"/api/apiduo/trace/detail/6c65e85975171df231e8bcc957efae7d?request_id="+"bad%20id", nil)
+	c.Params = gin.Params{{Key: "trace_id", Value: "6c65e85975171df231e8bcc957efae7d"}}
+	c.Set("role", common.RoleRootUser)
+	c.Set("id", 99)
+	GetApiduoTraceDetail(c)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestIsRequestIDAcceptsGatewayShape(t *testing.T) {
+	for _, ok := range []string{"202612281324594291875838268d9d6X5C1tsw0", "req-1", "a.b_c:d"} {
+		if !isRequestID(ok) {
+			t.Fatalf("isRequestID(%q) = false", ok)
+		}
+	}
+	for _, bad := range []string{"", strings.Repeat("a", 129), "has space", "semi;colon"} {
+		if isRequestID(bad) {
+			t.Fatalf("isRequestID(%q) = true", bad)
+		}
+	}
+}

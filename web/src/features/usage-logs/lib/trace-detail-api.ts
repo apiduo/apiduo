@@ -66,12 +66,16 @@ export interface TraceDetailResult {
 }
 
 export async function getTraceDetail(
-  traceId: string
+  traceId: string,
+  requestId?: string
 ): Promise<TraceDetailResult> {
+  const query = requestId
+    ? `?request_id=${encodeURIComponent(requestId)}`
+    : ''
   const res = await api.get<{
     success: boolean
     data?: TraceObservation | null
     reason?: 'disabled' | 'not_found'
-  }>(`/api/apiduo/trace/detail/${encodeURIComponent(traceId)}`)
+  }>(`/api/apiduo/trace/detail/${encodeURIComponent(traceId)}${query}`)
   return { observation: res.data?.data ?? null, reason: res.data?.reason }
 }

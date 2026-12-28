@@ -1522,3 +1522,47 @@ prompt 与 answer 各占一份，内容队列再叠 `LANGFUSE_QUEUE_CONTENT` 份
 
 面板把这些列成只读清单（含各自原因），并注明 `docker restart` 不重读 env ——
 要 `docker compose up -d --force-recreate`。
+
+---
+
+## 25. 共享 trace 的详情读取与超时（2026-12-28）
+
+### 25.1 事故形态
+
+jieapi.cn 日志抽屉点开 `/api/apiduo/trace/detail/bac98c728d85ad58a808893e6d67d891` 一直「正在加载追踪…」，
+网关日志里该请求稳定 `502 @ 12.001s`；Langfuse 里其实有数据（`events_core` 48 条 GENERATION，
+environment=`jieapi-cn`、release=`0.0.411`、model=`kimi-k3.2-flash`）。三个因素叠加：
+
+1. **控制台值覆盖了 env**：core-4 的 `observability_setting.body_mode=full`、`content_sample_rate=100`
+   （env 是 headtail/10）；`body_mode` 自 §24 起可热更新，库里有行后改 `.env` 不生效。结果每条 span
+   的 input 约 1.0–1.3 MB（`body_full_bytes=2MiB`）。
+2. **整段会话共用一条 trace**：客户端 agent 的 `traceparent` 固定 trace-id、每次请求换 parent span-id，
+   48 个请求挂在同一 trace 下且**没有一条 `isRootObservation=true`**（父 span 不在本 Langfuse 项目里）。
+3. **读取按 trace_id 拉 20 条全量 IO**：`GetApiduoTraceDetail` 走 v2 observations 列表 `limit=20` +
+   `fields=...io...`，29.5 MB；`decodeRootObservation` 没遇到 root 就要扫完整页（即使只留着最早一条）。
+   实测 `limit=20` 9.2–21.8s（`limit=1` 也要 1.6 MB / 3.3–4.5s；不带 `io` 的整页只有 11 KB / 0.56s），
+   超过硬编码 12s → 502。前端把 502 当作 error，加载态先显示「正在加载追踪…」。
+
+同时 core-4 未设 `LANGFUSE_TIMEOUT_SECONDS`（默认 3s），docker logs 每分钟都有
+`[apiduo-trace] export failed (N spans dropped after retry): context deadline exceeded` ——
+full 大包 + 跨区到 core-1 的 Langfuse 3s 上传超时，部分 span 直接丢。
+
+### 25.2 修复
+
+- **配置（热更新）**：jieapi.cn 经 `PUT /api/option/batch` 把 `observability_setting.body_mode` 改回
+  `headtail`（控制台值；不改 `.env`）。新 span 实测 input ~5 KB、API 响应 11 KB。
+- **env**：core-4 `/www/docker/apiduo-cn/langfuse.env` 加 `LANGFUSE_TIMEOUT_SECONDS=10`，
+  standby 接流滚动重建主槽生效（备份 `/www/backup/jieapi-cn-upgrade/env-timeout-20261228-215151/`）。
+- **代码**：
+  - `FetchObservationForRequest(traceID, requestID)`：带 `request_id` 时向 v2 observations 加
+    `filter=[{"column":"metadata","key":"request_id","type":"stringObject","operator":"=","value":"…"}]`
+    且 `limit=5`（实测 metadata 过滤类型必须是 `stringObject`，`string` 会 400）；只返回该请求那条
+    span。`FetchObservation(traceID)` 保留为无 request_id 的兼容入口（`limit=20`）。
+  - `GET /api/apiduo/trace/detail/:trace_id?request_id=…`（可选；`isRequestID` 限字符集与 128 字节）。
+    前端从日志行取 `log.request_id` 传入；缓存键改为 `traceId:requestId`，否则同 trace 的不同日志行会
+    命中同一条缓存 observation。
+  - `LANGFUSE_FETCH_TIMEOUT_SECONDS`（默认 12，`Config.FetchTimeoutSeconds` / `Config.FetchTimeout()`）
+    替代 `fetchTimeout` 常量；媒体代理 `fetchMedia` 复用同一超时。
+- **长期（客户端侧）**：每个请求独立 trace_id，会话维度用 `session_id` 串联，不要把整段会话钉在一条
+  trace 上；网关遵循 W3C traceparent，不会篡改客户端 trace-id。日志行的 request_id 过滤保证即使共享
+  trace 也能准确取到该次请求的 span（此前按 trace_id 取「最早一条」在同 trace 多请求时会展示错行）。

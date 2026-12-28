@@ -5,8 +5,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMapObservationWhitelist(t *testing.T) {
@@ -216,5 +218,84 @@ func TestFetchRejectsWhenDisabled(t *testing.T) {
 
 	if _, err := FetchObservation("6c65e85975171df231e8bcc957efae7d"); err != ErrTraceDisabled {
 		t.Fatalf("err = %v, want ErrTraceDisabled", err)
+	}
+}
+
+// A conversation trace holds one span per request; the request_id filter must
+// reach Langfuse so the gateway reads one row instead of the newest twenty
+// full payloads.
+func TestFetchForRequestPushesRequestIDFilter(t *testing.T) {
+	var gotQuery url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":[{"id":"row-1","input":"hi","output":"yo","metadata":{"request_id":"req-1"}}],"meta":{}}`)
+	}))
+	defer srv.Close()
+
+	prev := current()
+	setConfig(&Config{Enabled: true, Host: srv.URL, PublicKey: "pk", SecretKey: "sk"})
+	defer setConfig(prev)
+
+	obs, err := FetchObservationForRequest("6c65e85975171df231e8bcc957efae7d", "req-1")
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if obs.ObservationID != "row-1" {
+		t.Fatalf("picked %q", obs.ObservationID)
+	}
+	if gotQuery.Get("traceId") != "6c65e85975171df231e8bcc957efae7d" {
+		t.Fatalf("traceId = %q", gotQuery.Get("traceId"))
+	}
+	if gotQuery.Get("fields") != observationFields {
+		t.Fatalf("fields = %q", gotQuery.Get("fields"))
+	}
+	if gotQuery.Get("limit") != "5" {
+		t.Fatalf("limit = %q, want 5 when filtering by request id", gotQuery.Get("limit"))
+	}
+	var filter []map[string]string
+	if err := json.Unmarshal([]byte(gotQuery.Get("filter")), &filter); err != nil {
+		t.Fatalf("filter is not JSON: %v (%q)", err, gotQuery.Get("filter"))
+	}
+	if len(filter) != 1 {
+		t.Fatalf("filter = %v, want one clause", filter)
+	}
+	clause := filter[0]
+	if clause["column"] != "metadata" || clause["key"] != "request_id" ||
+		clause["type"] != "stringObject" || clause["operator"] != "=" || clause["value"] != "req-1" {
+		t.Fatalf("filter clause = %v", clause)
+	}
+}
+
+func TestFetchWithoutRequestIDKeepsTraceOnlyQuery(t *testing.T) {
+	var gotQuery url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":[{"id":"root","isRootObservation":true,"input":"hi"}],"meta":{}}`)
+	}))
+	defer srv.Close()
+
+	prev := current()
+	setConfig(&Config{Enabled: true, Host: srv.URL, PublicKey: "pk", SecretKey: "sk"})
+	defer setConfig(prev)
+
+	if _, err := FetchObservation("6c65e85975171df231e8bcc957efae7d"); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if gotQuery.Get("filter") != "" {
+		t.Fatalf("unexpected filter = %q", gotQuery.Get("filter"))
+	}
+	if gotQuery.Get("limit") != "20" {
+		t.Fatalf("limit = %q, want 20 without request id", gotQuery.Get("limit"))
+	}
+}
+
+func TestFetchTimeoutReadsConfig(t *testing.T) {
+	if got := (Config{}).FetchTimeout(); got != 12*time.Second {
+		t.Fatalf("zero config timeout = %v, want 12s default", got)
+	}
+	if got := (Config{FetchTimeoutSeconds: 25}).FetchTimeout(); got != 25*time.Second {
+		t.Fatalf("configured timeout = %v, want 25s", got)
 	}
 }

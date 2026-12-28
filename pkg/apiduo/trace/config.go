@@ -74,12 +74,18 @@ type Config struct {
 	// FullMaxBytes caps ONE payload (input or output, not their sum) in full
 	// mode. Console-editable, env-seeded; BodyMaxBytes() is what the collector
 	// reads so a zero value can never mean "capture nothing".
-	FullMaxBytes    int
-	TimeoutSeconds  int
-	QueueMeta       int
-	QueueContent    int
-	FlushIntervalMS int  // batch window; tests shorten it
-	Redact          bool // scrub API keys / phones / emails before export
+	FullMaxBytes   int
+	TimeoutSeconds int
+	// FetchTimeoutSeconds bounds the console's synchronous trace read
+	// (FetchObservation / media fetch). Separate from TimeoutSeconds because
+	// exporting is fire-and-forget while reading is a user-facing request:
+	// the read has to cover an object-store round trip on the Langfuse side,
+	// not just the gateway's upload of a batch.
+	FetchTimeoutSeconds int
+	QueueMeta           int
+	QueueContent        int
+	FlushIntervalMS     int  // batch window; tests shorten it
+	Redact              bool // scrub API keys / phones / emails before export
 	// Release and Environment are trace-level attributes in the v4 data
 	// model: every observation row carries them, so both are filterable
 	// dimensions ("which gateway build produced this span"). Release is
@@ -96,8 +102,15 @@ const (
 	defaultQueueMeta      = 2048
 	defaultQueueContent   = 512
 	defaultTimeoutSeconds = 3
-	defaultSampleRate     = 100
-	defaultErrorRate      = 100
+	// defaultFetchTimeoutSeconds is the console read budget when
+	// LANGFUSE_FETCH_TIMEOUT_SECONDS is unset. Tuned against real reads on the
+	// production Langfuse: a freshly ingested small span takes <1s, a
+	// backfilled span's first read ~6.6s, a large body parked in blob storage
+	// ~2.3s per read. The query itself is milliseconds — this budget is for
+	// the blob round-trip and loaded-host tail, not for ClickHouse.
+	defaultFetchTimeoutSeconds = 12
+	defaultSampleRate          = 100
+	defaultErrorRate           = 100
 	// MaxBodyWindowBytes caps head+tail when the window arrives from the
 	// console. The default 48 KB pair already costs ~74 MB at the worst case
 	// (docs §3.9); a form that could widen it into the megabytes would turn
@@ -222,6 +235,17 @@ func (c Config) BodyMaxBytes() int {
 	return ClampBodyFullBytes(c.FullMaxBytes)
 }
 
+// FetchTimeout is the deadline for a console read. Zero falls back to the
+// compiled default so a hand-built Config (tests, older bridge code) behaves
+// like production instead of timing out immediately.
+func (c Config) FetchTimeout() time.Duration {
+	seconds := c.FetchTimeoutSeconds
+	if seconds <= 0 {
+		seconds = defaultFetchTimeoutSeconds
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 // EnvDefaultBodyWindow is the head/tail pair the environment asks for.
 func EnvDefaultBodyWindow() (head, tail int) {
 	return envInt("LANGFUSE_BODY_HEAD_BYTES", defaultHeadBytes),
@@ -265,28 +289,29 @@ func loadFromEnv() *Config {
 	defaultHost, defaultConsoleURL := EnvDefaultEndpoints()
 	defaultErrorRate, defaultRedact, defaultEnvironment := EnvDefaultQuality()
 	return &Config{
-		Enabled:         envBool("LANGFUSE_ENABLED"),
-		Host:            defaultHost,
-		ConsoleURL:      defaultConsoleURL,
-		PublicKey:       os.Getenv("LANGFUSE_PUBLIC_KEY"),
-		SecretKey:       os.Getenv("LANGFUSE_SECRET_KEY"),
-		ProjectID:       os.Getenv("LANGFUSE_PROJECT_ID"),
-		Policy:          &Policy{Defaults: EnvDefaultRates()},
-		Location:        time.Local,
-		ParentBased:     true,
-		ErrorSampleRate: defaultErrorRate,
-		BodyMode:        EnvDefaultBodyMode(),
-		HeadBytes:       defaultHead,
-		TailBytes:       defaultTail,
-		FullMaxBytes:    EnvDefaultBodyFullCap(),
-		TimeoutSeconds:  envInt("LANGFUSE_TIMEOUT_SECONDS", defaultTimeoutSeconds),
-		QueueMeta:       envInt("LANGFUSE_QUEUE_META", defaultQueueMeta),
-		QueueContent:    envInt("LANGFUSE_QUEUE_CONTENT", defaultQueueContent),
-		FlushIntervalMS: envInt("LANGFUSE_FLUSH_INTERVAL_MS", 5000),
-		Redact:          defaultRedact,
-		Release:         os.Getenv("LANGFUSE_RELEASE"),
-		Environment:     defaultEnvironment,
-		MediaBaseURL:    strings.TrimRight(strings.TrimSpace(os.Getenv("LANGFUSE_MEDIA_BASE_URL")), "/"),
+		Enabled:             envBool("LANGFUSE_ENABLED"),
+		Host:                defaultHost,
+		ConsoleURL:          defaultConsoleURL,
+		PublicKey:           os.Getenv("LANGFUSE_PUBLIC_KEY"),
+		SecretKey:           os.Getenv("LANGFUSE_SECRET_KEY"),
+		ProjectID:           os.Getenv("LANGFUSE_PROJECT_ID"),
+		Policy:              &Policy{Defaults: EnvDefaultRates()},
+		Location:            time.Local,
+		ParentBased:         true,
+		ErrorSampleRate:     defaultErrorRate,
+		BodyMode:            EnvDefaultBodyMode(),
+		HeadBytes:           defaultHead,
+		TailBytes:           defaultTail,
+		FullMaxBytes:        EnvDefaultBodyFullCap(),
+		TimeoutSeconds:      envInt("LANGFUSE_TIMEOUT_SECONDS", defaultTimeoutSeconds),
+		FetchTimeoutSeconds: envInt("LANGFUSE_FETCH_TIMEOUT_SECONDS", defaultFetchTimeoutSeconds),
+		QueueMeta:           envInt("LANGFUSE_QUEUE_META", defaultQueueMeta),
+		QueueContent:        envInt("LANGFUSE_QUEUE_CONTENT", defaultQueueContent),
+		FlushIntervalMS:     envInt("LANGFUSE_FLUSH_INTERVAL_MS", 5000),
+		Redact:              defaultRedact,
+		Release:             os.Getenv("LANGFUSE_RELEASE"),
+		Environment:         defaultEnvironment,
+		MediaBaseURL:        strings.TrimRight(strings.TrimSpace(os.Getenv("LANGFUSE_MEDIA_BASE_URL")), "/"),
 	}
 }
 

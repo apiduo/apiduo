@@ -132,7 +132,7 @@ func fetchMedia(id string) ([]byte, string, error) {
 	if conf == nil || conf.Host == "" || conf.PublicKey == "" {
 		return nil, "", ErrTraceDisabled
 	}
-	client := &http.Client{Timeout: fetchTimeout}
+	client := &http.Client{Timeout: conf.FetchTimeout()}
 	auth := "Basic " + base64.StdEncoding.EncodeToString([]byte(conf.PublicKey+":"+conf.SecretKey))
 
 	req, err := http.NewRequest(http.MethodGet, strings.TrimSuffix(conf.Host, "/")+"/api/public/media/"+id, nil)

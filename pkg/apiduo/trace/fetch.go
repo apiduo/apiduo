@@ -109,34 +109,31 @@ type rawObservation struct {
 // view. Order matters to Langfuse's parser, not to us.
 const observationFields = "basic,io,usage,metadata,model,time,trace_context"
 
-// fetchTimeout bounds the user-facing read. Traces are diagnostics: a slow
-// Langfuse must not hold a console request open.
-//
-// 12s, tuned against real reads on the production Langfuse:
-//   - freshly ingested span, small body:      < 1 s
-//   - backfilled span (virtual root "t-<id>"): ~6.6 s on first read
-//   - large body parked in blob storage:        ~2.3 s per read
-//
-// Four seconds turned the backfilled case into a 502 that looked like an
-// outage; eight was fine until a body had to come back from object storage on
-// a cold path. The query itself is milliseconds — this budget is for the blob
-// round-trip, not for ClickHouse.
-const fetchTimeout = 12 * time.Second
+// FetchObservation returns the span that represents one request when only its
+// trace id is known. Prefer FetchObservationForRequest whenever the log row's
+// request_id is available: a shared trace (one traceparent reused across a
+// whole agent conversation) has many spans, and only the request_id selects
+// the one the operator clicked.
+func FetchObservation(traceID string) (*Observation, error) {
+	return FetchObservationForRequest(traceID, "")
+}
 
-// FetchObservation returns the span that represents one request.
+// FetchObservationForRequest returns the span for one request.
 //
 // Langfuse v4 removed the single-observation endpoint (GET
 // /api/public/v2/observations/{id} → 404, "not available in events_only mode"),
-// so the only way in is the list filtered by traceId. A request that arrived
-// with a traceparent is a tree, and only the root carries the gateway's own
-// prompt/answer — child spans belong to the calling agent.
+// so the only way in is the list endpoint. With requestID we push a
+// metadata filter (langfuse.trace.metadata.request_id) to Langfuse so the
+// page contains one row instead of the latest twenty full payloads of a
+// conversation trace; without it we fall back to traceId only and pick the
+// root (or earliest) row locally.
 //
-// The page is streamed, not buffered. It holds up to twenty full payloads and
-// we want exactly one, and "full" means up to the capture budget per body — a
-// two-image trace is several megabytes. Reading the page into memory behind a
-// fixed 4 MB limit made that trace fail as a JSON parse error while the row we
-// wanted sat complete in the first few hundred kilobytes.
-func FetchObservation(traceID string) (*Observation, error) {
+// The page is streamed, not buffered. It can hold up to twenty full payloads
+// and we want exactly one, and "full" means up to the capture budget per
+// body — a two-image trace is several megabytes. Reading the page into memory
+// behind a fixed 4 MB limit made that trace fail as a JSON parse error while
+// the row we wanted sat complete in the first few hundred kilobytes.
+func FetchObservationForRequest(traceID, requestID string) (*Observation, error) {
 	conf := current()
 	if !conf.Enabled || conf.Host == "" || conf.PublicKey == "" || conf.SecretKey == "" {
 		return nil, ErrTraceDisabled
@@ -146,7 +143,19 @@ func FetchObservation(traceID string) (*Observation, error) {
 	q := url.Values{}
 	q.Set("traceId", traceID)
 	q.Set("fields", observationFields)
-	q.Set("limit", "20")
+	if requestID != "" {
+		filter, err := requestIDFilter(requestID)
+		if err != nil {
+			return nil, err
+		}
+		q.Set("filter", filter)
+		// The filter is exact on metadata.request_id, so one row is the
+		// expected answer. Keep a small margin rather than 1 for duplicate
+		// ingestion retries, and far below the trace-only 20-row page.
+		q.Set("limit", "5")
+	} else {
+		q.Set("limit", "20")
+	}
 
 	req, err := http.NewRequest(http.MethodGet, endpoint+"?"+q.Encode(), nil)
 	if err != nil {
@@ -156,7 +165,7 @@ func FetchObservation(traceID string) (*Observation, error) {
 	req.Header.Set("Authorization", "Basic "+auth)
 	req.Header.Set("Accept", "application/json")
 
-	client := &http.Client{Timeout: fetchTimeout}
+	client := &http.Client{Timeout: conf.FetchTimeout()}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("langfuse unreachable: %w", err)
@@ -176,7 +185,7 @@ func FetchObservation(traceID string) (*Observation, error) {
 	// had to cap memory because it materialized the whole page; streaming
 	// decodes one observation at a time, so the peak is one row — and a row is
 	// already bounded by the capture budget. Wall clock is bounded by
-	// fetchTimeout instead.
+	// FetchTimeout instead.
 	row, err := decodeRootObservation(resp.Body)
 	if errors.Is(err, ErrObservationNotFound) {
 		return nil, ErrObservationNotFound
@@ -186,6 +195,28 @@ func FetchObservation(traceID string) (*Observation, error) {
 	}
 
 	return mapObservation(row), nil
+}
+
+// requestIDFilter builds the Langfuse v2 observations metadata filter that
+// selects one request's span. The filter is a JSON array of
+// {column, key, type, operator, value}; metadata columns require the
+// "stringObject" type (plain "string" is rejected with HTTP 400).
+//
+// Encoding through json.Marshal keeps a request id containing quotes or
+// backslashes from breaking out of the query value; the controller validates
+// the charset first, so this is defence in depth rather than the only guard.
+func requestIDFilter(requestID string) (string, error) {
+	filter, err := json.Marshal([]map[string]string{{
+		"column":   "metadata",
+		"key":      "request_id",
+		"type":     "stringObject",
+		"operator": "=",
+		"value":    requestID,
+	}})
+	if err != nil {
+		return "", err
+	}
+	return string(filter), nil
 }
 
 // decodeRootObservation walks the list response one observation at a time and

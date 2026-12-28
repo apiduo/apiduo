@@ -73,6 +73,13 @@ function traceIdOf(log: UsageLog): string {
   return parseLogOther(log.other)?.admin_info?.trace_id?.trim() ?? ''
 }
 
+// The drawer is per log row, not per trace: an agent conversation often reuses
+// one trace id for every request, so two rows sharing a trace id must not
+// share the observation or the cache entry.
+function traceKey(traceId: string, requestId: string): string {
+  return requestId ? `${traceId}:${requestId}` : traceId
+}
+
 export function ApiduoTraceCell({
   log,
   traceConfig,
@@ -84,6 +91,8 @@ export function ApiduoTraceCell({
   const [open, setOpen] = useState(false)
   const prefetchTimer = useRef<number | null>(null)
   const traceId = traceIdOf(log)
+  const requestId = log.request_id?.trim() ?? ''
+  const cacheKey = traceKey(traceId, requestId)
   // Escape hatch. The drawer is a convenience built on top of Langfuse, so
   // when it cannot answer — backend down, trace split across two reads, a
   // payload shape it does not understand — the operator must still be able to
@@ -102,12 +111,12 @@ export function ApiduoTraceCell({
   // 250 ms of dwell before spending a request: sweeping the cursor down the
   // table should not fire one read per row it crosses.
   const schedulePrefetch = () => {
-    if (!traceId || traceCache.has(traceId)) return
+    if (!traceId || traceCache.has(cacheKey)) return
     if (prefetchTimer.current !== null) {
       window.clearTimeout(prefetchTimer.current)
     }
     prefetchTimer.current = window.setTimeout(() => {
-      loadTrace(traceId).catch(() => {
+      loadTrace(cacheKey, traceId, requestId).catch(() => {
         // A prefetch that fails is silent: the click path reports the error.
       })
     }, 250)
@@ -165,6 +174,8 @@ export function ApiduoTraceCell({
       </button>
       <ApiduoTraceSheet
         traceId={traceId}
+        requestId={requestId}
+        cacheKey={cacheKey}
         log={log}
         traceConfig={traceConfig}
         consoleUrl={consoleUrl}
@@ -209,27 +220,33 @@ function rememberTrace(id: string, value: TraceDetailResult) {
  * time), so the same trace must never be paid for twice — not by re-opening
  * the drawer, and not by hovering a row and then clicking it.
  */
-function loadTrace(id: string): Promise<TraceDetailResult> {
-  const cached = traceCache.get(id)
+function loadTrace(
+  cacheKey: string,
+  traceId: string,
+  requestId: string
+): Promise<TraceDetailResult> {
+  const cached = traceCache.get(cacheKey)
   if (cached) return Promise.resolve(cached)
 
-  const running = inflightTraces.get(id)
+  const running = inflightTraces.get(cacheKey)
   if (running) return running
 
-  const request = getTraceDetail(id)
+  const request = getTraceDetail(traceId, requestId)
     .then((result) => {
-      if (result.observation) rememberTrace(id, result)
+      if (result.observation) rememberTrace(cacheKey, result)
       return result
     })
     .finally(() => {
-      inflightTraces.delete(id)
+      inflightTraces.delete(cacheKey)
     })
-  inflightTraces.set(id, request)
+  inflightTraces.set(cacheKey, request)
   return request
 }
 
 function ApiduoTraceSheet({
   traceId,
+  requestId,
+  cacheKey,
   log,
   traceConfig,
   consoleUrl,
@@ -237,6 +254,8 @@ function ApiduoTraceSheet({
   onOpenChange,
 }: {
   traceId: string
+  requestId: string
+  cacheKey: string
   log: UsageLog
   traceConfig: TraceConfig
   consoleUrl: string | null
@@ -254,7 +273,7 @@ function ApiduoTraceSheet({
   // ready straight away, a miss starts loading. Adjusted during render so the
   // sheet never paints the previous trace before the effect below runs.
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
-  const requestKey = open ? traceId : null
+  const requestKey = open ? cacheKey : null
   if (requestKey !== loadedKey) {
     setLoadedKey(requestKey)
     if (requestKey !== null) {
@@ -269,7 +288,7 @@ function ApiduoTraceSheet({
     let cancelled = false
     // Only a real answer is cached; a "not found" would hide a trace that lands
     // a second later when the export queue catches up.
-    loadTrace(traceId)
+    loadTrace(cacheKey, traceId, requestId)
       .then((result) => {
         if (!cancelled) {
           setState((prev) =>
@@ -285,7 +304,7 @@ function ApiduoTraceSheet({
     return () => {
       cancelled = true
     }
-  }, [open, traceId])
+  }, [open, traceId, requestId, cacheKey])
 
   const obs = state.kind === 'ready' ? state.result.observation : null
 
