@@ -1708,7 +1708,15 @@ deleted	8760
 # 不是本次新增删除。新测试 src/__tests__/test-setup-order.test.tsx 为自有新文件不计。
 # markercheck -cost 实测 479 files / 2396 blocks / 27483 added / 8894 deleted，
 # 较上一段 +1 files / +1 blocks / +9 added / +18 deleted。
-files	479
-blocks	2396
-added	27483
+# 2026-12-29 高级自定义「入口自动补全 / 端点探测」：
+# 新增自有文件 controller/channel_endpoint_probe.go(+test)、channels/lib/advanced-custom-autofill.ts(+test)
+# 与文档原型不计合并面；上游文件首次触及 router/channel-router.go（+1 块，2 条路由）、
+# channels/api.ts（+2 块：导入与两个探测函数，+39 行）；既有 APIDUO 块内新增：
+# advanced-custom-editor-dialog.tsx（+10 块 / +419 行：导入、props、状态、探测与补全处理、转发页签面板）、
+# channel-mutate-drawer.tsx（+1 块 / +4 行：传 channelId/apiKey）。
+# markercheck -cost 实测 481 files / 2410 blocks / 27949 added / 8894 deleted，
+# 较上一段 +2 files / +14 blocks / +466 added。
+files	481
+blocks	2410
+added	27949
 deleted	8894

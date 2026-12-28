@@ -72,6 +72,8 @@ const APIDUO_BLOCKS: ReadonlySet<string> = new Set([
   'channel:artifact-storage',
   // 主端点 + 派生：把「每条入口一行」的路由收束成一个中心，apiduo 的结构性改造。
   'channel:primary-endpoint',
+  // 入口自动补全：三个文本入口的探测与一键补全面板。
+  'channel:endpoint-autofill',
   // A third multi-key strategy: apiduo routes one token to one key.
   'channel:multi-key-sticky',
   // Per-entry coverage summary: which protocols a channel actually serves.

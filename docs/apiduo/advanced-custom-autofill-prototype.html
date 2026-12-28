@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>高级自定义 · 入口自动补全 · 交互原型</title>
+<style>
+:root{
+  --bg:#ffffff;--page:#f5f5f7;--surface:#f2f2f7;--raised:#ffffff;
+  --ink:#1c1c1e;--ink2:#5f5f66;--ink3:#8e8e93;
+  --line:rgba(0,0,0,.09);--line2:rgba(0,0,0,.16);
+  --accent:#5b5bd6;--accent-soft:#eeedfe;--on-accent:#ffffff;--ok:#0f6e56;--ok-soft:#e1f5ee;
+  --warn:#854f0b;--warn-soft:#faeeda;--danger:#a32d2d;--danger-soft:#fcebeb;
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
+}
+html.dark{
+  --bg:#1c1c1e;--page:#101012;--surface:#2c2c2e;--raised:#242426;
+  --ink:#f5f5f7;--ink2:#c7c7cc;--ink3:#a8a8ad;
+  --line:rgba(255,255,255,.13);--line2:rgba(255,255,255,.26);
+  --accent:#a9a6f5;--accent-soft:#34335c;--on-accent:#17171a;--ok:#5dcaa5;--ok-soft:#123a30;
+  --warn:#ef9f27;--warn-soft:#3a2b12;--danger:#f09595;--danger-soft:#3d1d1d;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font-family:var(--font);font-size:13px;line-height:1.6;-webkit-font-smoothing:antialiased}
+code{font-family:var(--mono);font-size:.92em}
+.page{max-width:920px;margin:0 auto;padding:26px 20px 64px}
+.top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}
+h1{font-size:19px;font-weight:600;letter-spacing:-.02em;margin:0 0 4px}
+.sub{font-size:12px;color:var(--ink2);margin:0;max-width:640px}
+.ghost{flex:none;font:inherit;font-size:11.5px;color:var(--ink2);background:var(--raised);border:.5px solid var(--line2);border-radius:8px;padding:5px 10px;cursor:pointer}
+.ghost:hover{color:var(--ink)}
+.scenarios{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.pill{font:inherit;font-size:12px;color:var(--ink2);background:var(--raised);border:.5px solid var(--line2);border-radius:999px;padding:5px 12px;cursor:pointer;transition:all .18s var(--spring)}
+.pill:hover{color:var(--ink);border-color:var(--ink3)}
+.pill.active{background:var(--accent-soft);border-color:var(--accent);color:var(--ink);font-weight:500}
+.scenario-note{font-size:11.5px;color:var(--ink3);margin:0 0 16px;min-height:18px}
+.dialog{background:var(--bg);border:.5px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.04),0 14px 36px rgba(0,0,0,.06);animation:sheet .3s var(--spring) both}
+@keyframes sheet{from{opacity:0;transform:translateY(10px) scale(.995)}to{opacity:1;transform:none}}
+.dlg-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px 10px}
+.dlg-title{font-size:14px;font-weight:600}
+.dlg-sub{font-size:11px;color:var(--ink3);font-family:var(--mono);margin-top:1px}
+.dlg-x{width:24px;height:24px;border-radius:6px;display:grid;place-items:center;color:var(--ink3);font-size:16px;line-height:1}
+.tabs{display:flex;gap:2px;padding:0 14px;border-bottom:.5px solid var(--line);overflow-x:auto}
+.tab{font:inherit;font-size:12.5px;color:var(--ink3);background:none;border:0;border-bottom:2px solid transparent;padding:9px 11px 8px;cursor:pointer;white-space:nowrap}
+.tab:hover{color:var(--ink2)}
+.tab.active{color:var(--ink);border-bottom-color:var(--accent);font-weight:500}
+.dlg-bd{padding-bottom:6px}
+.placeholder{padding:48px 24px;text-align:center;color:var(--ink3);font-size:12px}
+
+.auto-card{margin:16px 18px 14px;border:.5px solid var(--line);border-radius:12px;overflow:hidden;background:var(--raised)}
+.auto-hd{display:flex;gap:11px;align-items:flex-start;padding:13px 16px}
+.auto-hd input[type=checkbox]{width:15px;height:15px;margin:3px 0 0;accent-color:var(--accent);flex:none;cursor:pointer}
+.auto-title{font-size:13px;font-weight:600;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.pill-tag{font-size:10px;font-weight:500;color:var(--accent);background:var(--accent-soft);border-radius:5px;padding:1px 6px}
+.auto-desc{font-size:11.5px;color:var(--ink2);margin-top:1px}
+.auto-desc code{color:var(--ink)}
+.ep-rows{border-top:.5px solid var(--line)}
+.ep-row{display:grid;grid-template-columns:190px minmax(0,1fr) 230px;gap:12px;align-items:start;padding:10px 16px;border-top:.5px solid var(--line)}
+.ep-row:first-child{border-top:0}
+.ep-name{display:flex;flex-direction:column;gap:1px;min-width:0}
+.ep-label{font-size:12.5px;font-weight:500}
+.ep-name code{font-size:10.5px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ep-plan{min-width:0}
+.plan{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.plan-sub{font-size:11.5px;color:var(--ink2)}
+.plan-mono{font-family:var(--mono);font-size:10px;color:var(--ink3);margin-top:2px;word-break:break-all;line-height:1.45}
+.ep-ev{font-size:10.5px;color:var(--ink3);line-height:1.5;padding-top:2px;word-break:break-word}
+.badge{font-size:10.5px;font-weight:500;border-radius:5px;padding:1.5px 6px;white-space:nowrap;display:inline-block;line-height:1.5}
+.badge.accent{background:var(--accent-soft);color:var(--accent)}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}
+.badge.neutral{background:var(--surface);color:var(--ink2)}
+.badge.fair{background:var(--warn-soft);color:var(--warn)}
+.badge.danger{background:var(--danger-soft);color:var(--danger)}
+.q{font-family:var(--mono);font-size:10px;border-radius:4px;padding:1px 5px;line-height:1.5}
+.q.good{background:var(--ok-soft);color:var(--ok)}
+.q.fair{background:var(--warn-soft);color:var(--warn)}
+.auto-ft{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;border-top:.5px solid var(--line);background:color-mix(in srgb,var(--surface) 55%,var(--bg));flex-wrap:wrap}
+.auto-ft.filled{justify-content:flex-start}
+.ft-actions{display:flex;gap:8px;flex:none}
+.btn{font:inherit;font-size:12px;font-weight:500;color:var(--ink);background:var(--raised);border:.5px solid var(--line2);border-radius:8px;padding:5px 12px;cursor:pointer;transition:border-color .15s,opacity .15s}
+.btn:hover:not(:disabled){border-color:var(--ink3)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.primary:hover:not(:disabled){filter:brightness(1.06)}
+.btn:disabled{opacity:.42;cursor:not-allowed}
+.ft-status{font-size:11px;color:var(--ink3);text-align:right;flex:1;min-width:140px}
+.err-text{color:var(--danger)}
+.ok-text{color:var(--ok);font-size:12px}
+.auto-off{padding:11px 16px;border-top:.5px solid var(--line);font-size:11.5px;color:var(--ink3)}
+.probe-note{padding:8px 16px 9px;border-top:.5px dashed var(--line);font-size:10.5px;color:var(--ink3)}
+.probe-note code{color:var(--ink2)}
+
+.routes-sec{margin:0 18px 12px}
+.sec-hd{display:flex;align-items:center;gap:7px;padding:4px 0 8px;flex-wrap:wrap}
+.sec-hd h2{font-size:12.5px;font-weight:600;margin:0}
+.cnt{font-family:var(--mono);font-size:10.5px;color:var(--ink3);background:var(--surface);border-radius:5px;padding:1px 6px}
+.sec-tip{margin-left:auto;font-size:10.5px;color:var(--ink3)}
+.rt-card{border:.5px solid var(--line);border-radius:12px;overflow:hidden;background:var(--raised)}
+.rt-row{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1.25fr) minmax(0,1.5fr) 82px;gap:10px;align-items:start;padding:9px 14px;border-top:.5px solid var(--line);font-size:12px}
+.rt-row:first-child{border-top:0}
+.rt-row.new{background:color-mix(in srgb,var(--ok-soft) 45%,var(--raised))}
+.rt-in code,.rt-up code{font-size:11px;word-break:break-all}
+.rt-in .sub{display:block;font-size:10px;color:var(--ink3);margin-top:1px}
+.rt-conv .muted{color:var(--ink3);font-size:11.5px}
+.rt-conv code.small{font-size:10.5px;color:var(--ink2);word-break:break-all}
+.rt-src{padding-top:1px}
+.rt-empty{padding:22px 16px;text-align:center;font-size:12px;color:var(--ink3)}
+
+.json-wrap{margin:16px 18px 14px}
+.json-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.json-head h2{font-size:12.5px;font-weight:600;margin:0}
+.json-head span{font-size:10.5px;color:var(--ink3)}
+pre.json{margin:0;padding:12px 14px;background:var(--surface);border:.5px solid var(--line);border-radius:10px;font-family:var(--mono);font-size:11px;line-height:1.55;overflow-x:auto;max-height:420px}
+.json-note{font-size:10.5px;color:var(--ink3);margin-top:7px}
+.foot{font-size:11px;color:var(--ink3);margin-top:14px;text-align:center}
+@media (max-width:700px){
+  .ep-row{grid-template-columns:1fr;gap:4px}
+  .rt-row{grid-template-columns:1fr 1fr;row-gap:4px}
+  .rt-src{grid-column:1 / -1}
+  .sec-tip{margin-left:0;flex-basis:100%}
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <div>
+      <h1>高级自定义 · 入口自动补全</h1>
+      <p class="sub">默认勾选，按已有路由即时推导三个文本入口的方案；点「探测上游端点」用空请求确认路径是否存在；点「一键补全」把缺失入口写进路由表。</p>
+    </div>
+    <button class="ghost" id="themeBtn" type="button">深色</button>
+  </header>
+
+  <div class="scenarios" id="scenarioBar" role="tablist" aria-label="场景"></div>
+  <p class="scenario-note" id="scenarioNote"></p>
+
+  <div class="dialog" role="dialog" aria-label="高级自定义路由">
+    <div class="dlg-hd">
+      <div>
+        <div class="dlg-title">高级自定义路由</div>
+        <div class="dlg-sub" id="dlgSub"></div>
+      </div>
+      <div class="dlg-x" aria-hidden="true">×</div>
+    </div>
+    <div class="tabs" id="tabs" role="tablist"></div>
+
+    <div class="dlg-bd" id="panelForward">
+      <section class="auto-card" id="autoCard" aria-label="入口自动补全"></section>
+      <section class="routes-sec" id="routesSec"></section>
+    </div>
+
+    <div class="dlg-bd" id="panelJson" hidden>
+      <div class="json-wrap">
+        <div class="json-head"><h2>advanced_custom</h2><span>保存时由后端 AdvancedCustomConfig.Validate() 校验</span></div>
+        <pre class="json" id="jsonOut"></pre>
+        <div class="json-note">不写 primary_endpoint：三条路由各自显式指向上游端点，避免与图片主端点语义混淆。</div>
+      </div>
+    </div>
+
+    <div class="dlg-bd placeholder" id="panelOther" hidden></div>
+  </div>
+
+  <p class="foot">原型仅演示交互，不调用真实接口。</p>
+</div>
+
+<script>
+const ENDPOINTS = [
+  { key: 'chat', label: 'Chat', path: '/v1/chat/completions' },
+  { key: 'responses', label: 'Responses', path: '/v1/responses' },
+  { key: 'messages', label: 'Messages', path: '/v1/messages' },
+];
+const EP_BY_KEY = Object.fromEntries(ENDPOINTS.map(e => [e.key, e]));
+const EP_BY_PATH = Object.fromEntries(ENDPOINTS.map(e => [e.path, e]));
+
+const CONVERTERS = {
+  'chat→responses': { id: 'openai_chat_completions_to_openai_responses', quality: 'good' },
+  'chat→messages': { id: 'openai_chat_completions_to_anthropic_messages', quality: 'fair' },
+  'responses→chat': { id: 'openai_responses_to_openai_chat_completions', quality: 'good' },
+  'responses→messages': { id: 'openai_responses_to_claude_messages', quality: 'fair' },
+  'messages→responses': { id: 'claude_messages_to_openai_responses', quality: 'fair' },
+  'messages→chat': { id: 'anthropic_messages_to_openai_chat_completions', quality: 'fair' },
+};
+const QUALITY_BY_ID = Object.fromEntries(Object.values(CONVERTERS).map(c => [c.id, c.quality]));
+
+// 缺少入口时选哪个原生入口做上游：质量 good 优先，同质量优先 responses（保留 web_search）
+const PREFERENCE = {
+  chat: ['responses', 'messages'],
+  responses: ['chat', 'messages'],
+  messages: ['responses', 'chat'],
+};
+
+const TABS = [
+  { id: 'primary', label: '主端点' },
+  { id: 'forward', label: '路由转发' },
+  { id: 'models', label: '模型列表' },
+  { id: 'balance', label: '余额查询' },
+  { id: 'json', label: '完整 JSON' },
+];
+
+const PROBE_S1 = {
+  chat: { verdict: 'native', code: 400, detail: 'POST {} → 400 · Model name not specified' },
+  responses: { verdict: 'missing', code: 404, detail: 'POST {} → 404 · Invalid URL (POST /v1/responses)' },
+  messages: { verdict: 'missing', code: 404, detail: 'POST {} → 404 · Invalid URL (POST /v1/messages)' },
+};
+const PROBE_S2 = {
+  chat: { verdict: 'native', code: 400, detail: 'POST {} → 400 · Model name not specified' },
+  responses: { verdict: 'missing', code: 404, detail: 'POST {} → 404 · Invalid URL (POST /v1/responses)' },
+  messages: { verdict: 'native', code: 400, detail: 'POST {} → 400 · Model name not specified' },
+};
+const PROBE_S3 = {
+  chat: { verdict: 'native', code: 400, detail: 'POST {} → 400 · Model name not specified' },
+  responses: { verdict: 'native', code: 400, detail: 'POST {} → 400 · Model name not specified' },
+  messages: { verdict: 'missing', code: 404, detail: 'POST {} → 404 · Invalid URL (POST /v1/messages)' },
+};
+const PROBE_S4 = {
+  chat: { verdict: 'native', code: 400, detail: 'POST {} → 400 · Model name not specified' },
+  responses: { verdict: 'native', code: 400, detail: 'POST {} → 400 · Model name not specified' },
+  messages: { verdict: 'native', code: 400, detail: 'POST {} → 400 · Model name not specified' },
+};
+const PROBE_ONLY_RESP = {
+  chat: { verdict: 'missing', code: 404, detail: 'POST {} → 404 · Invalid URL (POST /v1/chat/completions)' },
+  responses: { verdict: 'native', code: 400, detail: 'POST {} → 400 · Model name not specified' },
+  messages: { verdict: 'missing', code: 404, detail: 'POST {} → 404 · Invalid URL (POST /v1/messages)' },
+};
+const PROBE_ONLY_MSG = {
+  chat: { verdict: 'missing', code: 404, detail: 'POST {} → 404 · Invalid URL (POST /v1/chat/completions)' },
+  responses: { verdict: 'missing', code: 404, detail: 'POST {} → 404 · Invalid URL (POST /v1/responses)' },
+  messages: { verdict: 'native', code: 400, detail: 'POST {} → 400 · max_tokens is required' },
+};
+const PROBE_BAD = {
+  chat: { verdict: 'authfail', code: 401, detail: 'POST {} → 401 · Invalid token' },
+  responses: { verdict: 'authfail', code: 401, detail: 'POST {} → 401 · Invalid token' },
+  messages: { verdict: 'authfail', code: 401, detail: 'POST {} → 401 · Invalid token' },
+};
+
+const SCENARIOS = [
+  {
+    id: 's1', pill: '场景 1 · 仅 /v1/chat', tab: '路由转发',
+    note: '上游只有 chat completions：探测确认 chat 存在、responses / messages 返回 404，补全时自动选择转换。',
+    baseUrl: 'https://ai.rainyun.com', model: 'deepseek-v4.1-flash-1214',
+    existing: [{ incoming: '/v1/chat/completions', upstream: '/v1/chat/completions', converter: 'none' }],
+    probe: PROBE_S1,
+  },
+
+  {
+    id: 's2', pill: '场景 2 · chat + messages',
+    note: 'chat、messages 原生直连；responses 返回 404，补全时转成 chat（质量 good）。',
+    baseUrl: 'https://ai.rainyun.com', model: 'deepseek-v4.1-flash-1214',
+    existing: [
+      { incoming: '/v1/chat/completions', upstream: '/v1/chat/completions', converter: 'none' },
+      { incoming: '/v1/messages', upstream: '/v1/messages', converter: 'none' },
+    ],
+    probe: PROBE_S2,
+  },
+
+  {
+    id: 's3', pill: '场景 3 · chat + responses',
+    note: 'chat、responses 原生直连；messages 返回 404，补全时转成 responses（保留托管 web_search）。',
+    baseUrl: 'https://ai.rainyun.com', model: 'deepseek-v4.1-flash-1214',
+    existing: [
+      { incoming: '/v1/chat/completions', upstream: '/v1/chat/completions', converter: 'none' },
+      { incoming: '/v1/responses', upstream: '/v1/responses', converter: 'none' },
+    ],
+    probe: PROBE_S3,
+  },
+
+  {
+    id: 's4', pill: '场景 4 · 三个都原生',
+    note: '只配了 chat，探测发现 responses / messages 也原生可用：一键补全写两条原生直连，而不是转换。',
+    baseUrl: 'https://ai.rainyun.com', model: 'deepseek-v4.1-flash-1214',
+    existing: [{ incoming: '/v1/chat/completions', upstream: '/v1/chat/completions', converter: 'none' }],
+    probe: PROBE_S4,
+  },
+
+  {
+    id: 's5', pill: '场景 5 · 新建渠道（空路由）',
+    note: '新建渠道默认勾选自动补全：还没有路由时先点探测，确认原生入口后再一键补全。',
+    baseUrl: 'https://ai.rainyun.com', model: 'deepseek-v4.1-flash-1214',
+    existing: [],
+    probe: PROBE_S1,
+  },
+
+  {
+    id: 's6', pill: '场景 6 · 仅 /v1/responses',
+    note: '上游只有 responses 端点：chat 转 responses（good），messages 转 responses（fair，保留托管 web_search）。',
+    baseUrl: 'https://ai.rainyun.com', model: 'deepseek-v4.1-flash-1214',
+    existing: [{ incoming: '/v1/responses', upstream: '/v1/responses', converter: 'none' }],
+    probe: PROBE_ONLY_RESP,
+  },
+
+  {
+    id: 's7', pill: '场景 7 · 仅 /v1/messages',
+    note: '上游只有 messages 端点：chat 与 responses 都只能转 messages（fair），需留意字段差异。',
+    baseUrl: 'https://ai.rainyun.com', model: 'deepseek-v4.1-flash-1214',
+    existing: [{ incoming: '/v1/messages', upstream: '/v1/messages', converter: 'none' }],
+    probe: PROBE_ONLY_MSG,
+  },
+
+  {
+    id: 's8', pill: '错误态 · 密钥无效',
+    note: '探测遇到 401/403 立即中止并报错，不修改任何路由；预览退回按已有路由推导的方案。',
+    baseUrl: 'https://ai.rainyun.com', model: 'deepseek-v4.1-flash-1214',
+    existing: [{ incoming: '/v1/chat/completions', upstream: '/v1/chat/completions', converter: 'none' }],
+    probe: PROBE_BAD,
+  },
+];
+
+let state = { scenarioId: 's1', auto: true, probe: null, added: [], filled: false, tab: 'forward' };
+let probeToken = 0;
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+const currentScenario = () => SCENARIOS.find((s) => s.id === state.scenarioId) || SCENARIOS[0];
+
+function resetForScenario(id) {
+  probeToken++;
+  state = { scenarioId: id, auto: true, probe: null, added: [], filled: false, tab: 'forward' };
+  render();
+}
+
+function derivedNative(scenario) {
+  const set = new Set();
+  for (const r of scenario.existing) {
+    if ((r.converter || 'none') === 'none') {
+      const ep = EP_BY_PATH[r.upstream];
+      if (ep) set.add(ep.key);
+    }
+  }
+  return set;
+}
+
+function nativeSet(scenario) {
+  const set = derivedNative(scenario);
+  if (state.probe && state.probe.status === 'done') {
+    for (const ep of ENDPOINTS) {
+      const v = state.probe.results[ep.key] && state.probe.results[ep.key].verdict;
+      if (v === 'native') set.add(ep.key);
+      else if (v === 'missing') set.delete(ep.key);
+    }
+  }
+  return set;
+}
+
+function buildPlan(scenario) {
+  const native = nativeSet(scenario);
+  const probing = state.probe && state.probe.status === 'probing';
+  const probeDone = state.probe && state.probe.status === 'done';
+  const existingIn = new Map(scenario.existing.map((r) => [r.incoming, r]));
+  const addedIn = new Map(state.added.map((r) => [r.incoming, r]));
+
+  const rows = ENDPOINTS.map((ep) => {
+    if (existingIn.has(ep.path)) {
+      const r = existingIn.get(ep.path);
+      return { ep, kind: 'existing', upstream: r.upstream, converter: r.converter || 'none' };
+    }
+    if (addedIn.has(ep.path)) {
+      const r = addedIn.get(ep.path);
+      const targetEp = EP_BY_PATH[r.upstream];
+      const target = targetEp && targetEp.key !== ep.key ? targetEp.key : null;
+      return { ep, kind: 'added', upstream: r.upstream, converter: r.converter || 'none', target, quality: target ? (QUALITY_BY_ID[r.converter] || null) : null };
+    }
+    if (probing) return { ep, kind: 'probing' };
+    if (native.has(ep.key)) {
+      return { ep, kind: 'native', upstream: ep.path, converter: 'none' };
+    }
+    const target = PREFERENCE[ep.key].find((k) => native.has(k));
+    if (target) {
+      const conv = CONVERTERS[ep.key + '→' + target];
+      return { ep, kind: 'convert', upstream: EP_BY_KEY[target].path, target, converter: conv, quality: conv ? conv.quality : null };
+    }
+    if (!probeDone && scenario.existing.length === 0) return { ep, kind: 'unknown' };
+    return { ep, kind: 'unsupported' };
+  });
+
+  return { rows, native, probing, probeDone };
+}
+
+function evidenceFor(scenario, ep) {
+  const p = state.probe;
+  if (p && p.status === 'probing') {
+    const r = p.results[ep.key];
+    return r ? r.detail : '等待探测…';
+  }
+  if (p && p.status === 'done') {
+    const r = p.results[ep.key];
+    return r ? r.detail : '';
+  }
+  if (p && p.status === 'error') {
+    const r = p.results[ep.key];
+    return r ? r.detail : '已中止';
+  }
+  return scenario.existing.length ? '未探测 · 由已有路由推导' : '未探测';
+}
+
+function epRowHtml(scenario, row) {
+  const ep = row.ep;
+  const left = `<div class="ep-name"><span class="ep-label">${ep.label}</span><code>${ep.path}</code></div>`;
+  let plan = '';
+  switch (row.kind) {
+    case 'existing':
+      plan = `<div class="plan"><span class="badge neutral">已有路由</span><span class="plan-sub">保持不变</span></div>`;
+      break;
+    case 'added': {
+      const convText = row.converter === 'none'
+        ? '原生直连'
+        : `转换 → ${row.target ? EP_BY_KEY[row.target].label : ''}`;
+      const q = row.quality ? `<span class="q ${row.quality}">${row.quality}</span>` : '';
+      plan = `<div class="plan"><span class="badge ok">已补全</span><span class="plan-sub">${convText}</span>${q}</div>`;
+      break;
+    }
+    case 'native':
+      plan = `<div class="plan"><span class="badge accent">原生直连</span><span class="plan-sub">待补全 · converter none</span></div>`;
+      break;
+    case 'convert':
+      plan = `<div class="plan"><span class="badge accent">转换 → ${EP_BY_KEY[row.target].label}</span><span class="q ${row.quality}">${row.quality}</span></div>
+              <div class="plan-mono">${row.converter.id}</div>`;
+      break;
+    case 'probing':
+      plan = `<div class="plan"><span class="badge neutral">探测中…</span></div>`;
+      break;
+    case 'unknown':
+      plan = `<div class="plan"><span class="badge fair">待探测</span><span class="plan-sub">还没有路由，先探测上游</span></div>`;
+      break;
+    default:
+      plan = `<div class="plan"><span class="badge danger">不支持</span><span class="plan-sub">未发现可用的原生上游入口</span></div>`;
+  }
+  const ev = `<div class="ep-ev">${esc(evidenceFor(scenario, ep))}</div>`;
+  return `<div class="ep-row">${left}<div class="ep-plan">${plan}</div>${ev}</div>`;
+}
+
+function footerHtml(scenario, plan) {
+  if (state.filled) {
+    return `<div class="auto-ft filled">
+      <span class="ok-text">已补全 ${state.added.length} 条路由（写入表单，尚未保存）</span>
+      <button class="btn" id="undoBtn" type="button">撤销</button>
+    </div>`;
+  }
+  const p = state.probe;
+  const probing = p && p.status === 'probing';
+  const error = p && p.status === 'error';
+  const done = p && p.status === 'done';
+  const addable = plan.rows.filter((r) => r.kind === 'native' || r.kind === 'convert').length;
+
+  let status = '尚未探测 · 方案按已有路由推导';
+  if (probing) status = '正在探测上游端点…';
+  else if (error) status = `<span class="err-text">${esc(p.error)}</span>`;
+  else if (done) status = '探测完成 · 已按实际端点更新方案';
+  else if (addable === 0 && scenario.existing.length === 0) status = '先点「探测上游端点」确认至少一个原生入口';
+
+  const probeDisabled = probing || done;
+  const fillDisabled = probing || error || addable === 0;
+  const probeLabel = probing ? '探测中…' : done ? '已探测' : '探测上游端点';
+  const fillLabel = (addable === 0 && !probing && !error && scenario.existing.length > 0) ? '已齐全' : '一键补全';
+
+  return `<div class="auto-ft">
+      <div class="ft-actions">
+        <button class="btn" id="probeBtn" type="button" ${probeDisabled ? 'disabled' : ''}>${probeLabel}</button>
+        <button class="btn primary" id="fillBtn" type="button" ${fillDisabled ? 'disabled' : ''}>${fillLabel}</button>
+      </div>
+      <div class="ft-status">${status}</div>
+    </div>
+    <div class="probe-note">探测发送空 JSON 请求 <code>POST {}</code>：400 / 401 / 429 表示路径存在，404 表示不存在；不消耗 token。</div>`;
+}
+
+function renderAutoCard(scenario) {
+  const card = $('autoCard');
+  const plan = buildPlan(scenario);
+  const rowsHtml = plan.rows.map((row) => epRowHtml(scenario, row)).join('');
+  card.innerHTML = `
+    <div class="auto-hd">
+      <input type="checkbox" id="autoChk" ${state.auto ? 'checked' : ''} aria-label="入口自动补全">
+      <div class="auto-copy">
+        <div class="auto-title">入口自动补全 <span class="pill-tag">默认开启</span></div>
+        <div class="auto-desc">让 <code>/v1/chat/completions</code>、<code>/v1/responses</code>、<code>/v1/messages</code> 三个入口都能用；只补缺失入口，不覆盖已有路由。</div>
+      </div>
+    </div>
+    ${state.auto
+      ? `<div class="ep-rows">${rowsHtml}</div>${footerHtml(scenario, plan)}`
+      : `<div class="auto-off">已关闭：仅按下方路由表转发，不自动补全。</div>`}`;
+}
+
+function renderRoutes(scenario) {
+  const sec = $('routesSec');
+  const all = [...scenario.existing.map((r) => ({ ...r, source: 'existing' })), ...state.added];
+  const rows = all.map((r) => {
+    const conv = r.converter || 'none';
+    const targetEp = EP_BY_PATH[r.upstream];
+    const convCell = conv === 'none'
+      ? `<span class="muted">原生透传</span>`
+      : `<code class="small">${conv}</code>${QUALITY_BY_ID[conv] ? ` <span class="q ${QUALITY_BY_ID[conv]}">${QUALITY_BY_ID[conv]}</span>` : ''}`;
+    const src = r.source === 'added'
+      ? `<span class="badge ok">自动补全</span>`
+      : `<span class="badge neutral">已有</span>`;
+    return `<div class="rt-row ${r.source === 'added' ? 'new' : ''}">
+      <div class="rt-in"><code>${r.incoming}</code><span class="sub">全部模型</span></div>
+      <div class="rt-up"><code>${r.upstream}</code>${targetEp ? '' : ''}</div>
+      <div class="rt-conv">${convCell}</div>
+      <div class="rt-src">${src}</div>
+    </div>`;
+  }).join('');
+
+  sec.innerHTML = `
+    <div class="sec-hd">
+      <h2>路由表</h2><span class="cnt">${all.length}</span>
+      <span class="sec-tip">新路由默认鉴权 <code>Authorization: Bearer {api_key}</code>；保存仍走 advanced_custom.Validate()</span>
+    </div>
+    <div class="rt-card">${all.length ? rows : `<div class="rt-empty">还没有路由。开启「入口自动补全」后点「一键补全」，或手动添加。</div>`}</div>`;
+}
+
+function renderJson(scenario) {
+  const all = [...scenario.existing, ...state.added];
+  const routes = all.map((r) => ({
+    incoming_path: r.incoming,
+    upstream_path: r.upstream,
+    converter: r.converter || 'none',
+    auth: { type: 'header', name: 'Authorization', value: 'Bearer {api_key}' },
+  }));
+  $('jsonOut').textContent = JSON.stringify({ advanced_custom: { advanced_routes: routes } }, null, 2);
+}
+
+function renderTabs() {
+  const bar = $('tabs');
+  bar.innerHTML = TABS.map((t) => `<button class="tab ${state.tab === t.id ? 'active' : ''}" role="tab" data-tab="${t.id}" type="button">${t.label}</button>`).join('');
+  $('panelForward').hidden = state.tab !== 'forward';
+  $('panelJson').hidden = state.tab !== 'json';
+  $('panelOther').hidden = state.tab === 'forward' || state.tab === 'json';
+  if (!$('panelOther').hidden) {
+    const label = (TABS.find((t) => t.id === state.tab) || {}).label || '';
+    $('panelOther').textContent = `「${label}」页签不在本原型演示范围内`;
+  }
+}
+
+function render() {
+  const sc = currentScenario();
+  document.querySelectorAll('.pill').forEach((el) => {
+    const on = el.dataset.id === sc.id;
+    el.classList.toggle('active', on);
+    el.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  $('scenarioNote').textContent = sc.note;
+  $('dlgSub').textContent = `${sc.baseUrl.replace(/^https?:\/\//, '')} · ${sc.model} · 类型 58 高级自定义`;
+  renderTabs();
+  renderAutoCard(sc);
+  renderRoutes(sc);
+  renderJson(sc);
+}
+
+async function runProbe() {
+  const sc = currentScenario();
+  const my = ++probeToken;
+  state.probe = { status: 'probing', results: {} };
+  render();
+  for (const ep of ENDPOINTS) {
+    await delay(420);
+    if (my !== probeToken) return;
+    const res = sc.probe[ep.key];
+    state.probe.results[ep.key] = res;
+    if (res.code === 401 || res.code === 403) {
+      state.probe.status = 'error';
+      state.probe.error = `鉴权失败 ${res.code} · ${res.code === 401 ? 'Invalid token' : 'Forbidden'}，已中止探测，未修改任何路由`;
+      render();
+      return;
+    }
+    render();
+  }
+  if (my !== probeToken) return;
+  state.probe.status = 'done';
+  render();
+}
+
+function fillRoutes() {
+  const sc = currentScenario();
+  const plan = buildPlan(sc);
+  const newRoutes = [];
+  for (const row of plan.rows) {
+    if (row.kind === 'native') {
+      newRoutes.push({ incoming: row.ep.path, upstream: row.ep.path, converter: 'none', source: 'added' });
+    } else if (row.kind === 'convert') {
+      newRoutes.push({ incoming: row.ep.path, upstream: row.upstream, converter: row.converter.id, source: 'added' });
+    }
+  }
+  if (!newRoutes.length) return;
+  state.added = newRoutes;
+  state.filled = true;
+  render();
+}
+
+function undoFill() {
+  state.added = [];
+  state.filled = false;
+  render();
+}
+
+// ---- events ----
+$('scenarioBar').innerHTML = SCENARIOS.map((s) => `<button class="pill" role="tab" data-id="${s.id}" type="button">${s.pill}</button>`).join('');
+$('scenarioBar').addEventListener('click', (e) => {
+  const btn = e.target.closest('.pill');
+  if (btn && btn.dataset.id) resetForScenario(btn.dataset.id);
+});
+
+$('tabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('.tab');
+  if (!btn) return;
+  state.tab = btn.dataset.tab;
+  render();
+});
+
+$('autoCard').addEventListener('click', (e) => {
+  if (e.target.closest('#probeBtn')) { runProbe(); return; }
+  if (e.target.closest('#fillBtn')) { fillRoutes(); return; }
+  if (e.target.closest('#undoBtn')) { undoFill(); return; }
+});
+$('autoCard').addEventListener('change', (e) => {
+  if (e.target && e.target.id === 'autoChk') {
+    state.auto = e.target.checked;
+    render();
+  }
+});
+
+$('themeBtn').addEventListener('click', () => {
+  const dark = document.documentElement.classList.toggle('dark');
+  $('themeBtn').textContent = dark ? '浅色' : '深色';
+});
+
+render();
+</script>
+</body>
+</html>
+

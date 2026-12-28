@@ -48,6 +48,9 @@ import { JsonCodeEditor } from '@/components/json-code-editor'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+/* APIDUO:endpoint-autofill:BEGIN */
+import { Checkbox } from '@/components/ui/checkbox'
+/* APIDUO:endpoint-autofill:END */
 import {
   Collapsible,
   CollapsibleContent,
@@ -55,6 +58,9 @@ import {
 } from '@/components/ui/collapsible'
 import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
+/* APIDUO:endpoint-autofill:BEGIN */
+import { Label } from '@/components/ui/label'
+/* APIDUO:endpoint-autofill:END */
 import {
   Popover,
   PopoverContent,
@@ -84,6 +90,8 @@ import {
 import { apiduoBlockMark } from '@/features/apiduo-marks/marks'
 import { cn } from '@/lib/utils'
 
+/* APIDUO:endpoint-autofill:BEGIN */
+import { probeChannelEndpoints, probeDraftChannelEndpoints } from '../../api'
 import {
   ADVANCED_CUSTOM_BALANCE_LABEL,
   ADVANCED_CUSTOM_BALANCE_PATH,
@@ -119,6 +127,13 @@ import {
   replaceAdvancedCustomForwardingRoutes,
   replaceAdvancedCustomManagementRoute,
 } from '../../lib/advanced-custom'
+import {
+  buildAutofillPlan,
+  findProbeAuthFailure,
+  getAutofillEndpointLabel,
+  type AutofillProbeState,
+} from '../../lib/advanced-custom-autofill'
+/* APIDUO:endpoint-autofill:END */
 // APIDUO:primary-endpoint:BEGIN
 import type { ImageProtocolSettings } from '../../lib/image-protocol-settings'
 // APIDUO:primary-endpoint:END
@@ -151,6 +166,12 @@ type AdvancedCustomEditorDialogProps = {
   imageProtocol?: ImageProtocolSettings | null
   onImageProtocolChange?: (next: ImageProtocolSettings | null) => void
   // APIDUO:primary-endpoint:END
+  // APIDUO:endpoint-autofill:BEGIN
+  /** 已保存渠道的 id；为 0 表示新建渠道，探测走草稿接口。 */
+  channelId?: number
+  /** 表单里的渠道密钥，仅新建渠道探测时使用（已保存渠道用存储的密钥）。 */
+  apiKey?: string
+  // APIDUO:endpoint-autofill:END
 }
 
 // APIDUO:matrix-grid:BEGIN
@@ -310,6 +331,10 @@ export function AdvancedCustomEditorDialog({
   imageProtocol,
   onImageProtocolChange,
   // APIDUO:primary-endpoint:END
+  // APIDUO:endpoint-autofill:BEGIN
+  channelId = 0,
+  apiKey = '',
+  // APIDUO:endpoint-autofill:END
 }: AdvancedCustomEditorDialogProps) {
   const { t } = useTranslation()
   const routeKeyCounterRef = useRef(0)
@@ -344,6 +369,16 @@ export function AdvancedCustomEditorDialog({
   const [expandedRouteGroups, setExpandedRouteGroups] = useState<Set<string>>(
     () => new Set()
   )
+  // APIDUO:endpoint-autofill:BEGIN
+  const [autofillEnabled, setAutofillEnabled] = useState(true)
+  const [probeState, setProbeState] = useState<AutofillProbeState>({
+    status: 'idle',
+  })
+  const [autofilledPaths, setAutofilledPaths] = useState<Set<string>>(
+    () => new Set()
+  )
+  const probeRequestRef = useRef(0)
+  // APIDUO:endpoint-autofill:END
 
   const normalizedConfig = useMemo(
     () => normalizeAdvancedCustomConfig(config),
@@ -373,6 +408,26 @@ export function AdvancedCustomEditorDialog({
     [allRouteRows]
   )
   const routeGroups = useMemo(() => buildRouteGroups(routeRows), [routeRows])
+  // APIDUO:endpoint-autofill:BEGIN
+  const forwardingRouteCount = routeRows.length
+  const autofillPlan = useMemo(
+    () =>
+      buildAutofillPlan({
+        routes,
+        probe: probeState.data,
+        probing: probeState.status === 'probing',
+        autofilledPaths,
+      }),
+    [routes, probeState.data, probeState.status, autofilledPaths]
+  )
+  const autofillFirstModel = useMemo(() => {
+    const firstModel = (channelModels || '')
+      .split(',')
+      .map((item) => item.trim())
+      .find((item) => item.length > 0)
+    return firstModel || ''
+  }, [channelModels])
+  // APIDUO:endpoint-autofill:END
   const usedIncomingPaths = useMemo(
     () => new Set(routeGroups.map((routeGroup) => routeGroup.incomingPath)),
     [routeGroups]
@@ -446,6 +501,12 @@ export function AdvancedCustomEditorDialog({
     setActiveTab((primaryEndpoint || '').trim() ? 'primary' : 'forwarding')
     // APIDUO:primary-endpoint:END
     setTemplateConfirmOpen(false)
+    // APIDUO:endpoint-autofill:BEGIN
+    probeRequestRef.current += 1
+    setAutofillEnabled(true)
+    setProbeState({ status: 'idle' })
+    setAutofilledPaths(new Set())
+    // APIDUO:endpoint-autofill:END
     const firstForwardingPath = (normalized.advanced_routes || [])
       .map((route) => getRouteIncomingPath(route))
       .find((path) => !isAdvancedCustomManagementPath(path))
@@ -747,6 +808,136 @@ export function AdvancedCustomEditorDialog({
     setTemplateConfirmOpen(false)
   }
 
+  // APIDUO:endpoint-autofill:BEGIN
+  const probeUpstreamEndpoints = async () => {
+    const requestToken = probeRequestRef.current + 1
+    probeRequestRef.current = requestToken
+    setProbeState({ status: 'probing' })
+    try {
+      const response = channelId
+        ? await probeChannelEndpoints(channelId, { model: autofillFirstModel })
+        : await probeDraftChannelEndpoints({
+            base_url: (baseUrl || '').trim(),
+            key: (apiKey || '').trim(),
+            model: autofillFirstModel,
+          })
+      if (probeRequestRef.current !== requestToken) return
+      if (!response.success || !response.data) {
+        setProbeState({
+          status: 'error',
+          message: response.message || t('Probe failed'),
+        })
+        return
+      }
+      if (findProbeAuthFailure(response.data)) {
+        setProbeState({
+          status: 'error',
+          data: response.data,
+          message: t(
+            'Authentication failed. Fix the channel key and probe again; no routes were changed.'
+          ),
+        })
+        return
+      }
+      setProbeState({ status: 'done', data: response.data })
+    } catch (error) {
+      if (probeRequestRef.current !== requestToken) return
+      setProbeState({
+        status: 'error',
+        message: error instanceof Error ? error.message : t('Probe failed'),
+      })
+    }
+  }
+
+  const applyAutofill = () => {
+    const drafts = autofillPlan.drafts
+    if (drafts.length === 0) return
+    setConfig((current) => {
+      const next = normalizeAdvancedCustomConfig(current)
+      const existing = next.advanced_routes || []
+      const existingPaths = new Set(
+        existing.map((route) => (route.incoming_path || '').trim())
+      )
+      const additions = drafts.filter(
+        (route) => !existingPaths.has((route.incoming_path || '').trim())
+      )
+      return { ...next, advanced_routes: [...existing, ...additions] }
+    })
+    setRouteKeys((current) => [
+      ...current,
+      ...drafts.map(() => createRouteKey()),
+    ])
+    setAutofilledPaths(
+      new Set(drafts.map((route) => (route.incoming_path || '').trim()))
+    )
+    setExpandedRouteGroups((current) => {
+      const next = new Set(current)
+      for (const route of drafts) {
+        next.add((route.incoming_path || '').trim())
+      }
+      return next
+    })
+  }
+
+  const undoAutofill = () => {
+    const paths = autofilledPaths
+    if (paths.size === 0) return
+    setConfig((current) => {
+      const next = normalizeAdvancedCustomConfig(current)
+      return {
+        ...next,
+        advanced_routes: (next.advanced_routes || []).filter(
+          (route) => !paths.has((route.incoming_path || '').trim())
+        ),
+      }
+    })
+    setRouteKeys(
+      allRouteRows
+        .filter((routeRow) => !paths.has(getRouteIncomingPath(routeRow.route)))
+        .map((routeRow) => routeRow.routeKey)
+    )
+    setAutofilledPaths(new Set())
+  }
+
+  const probeInProgress = probeState.status === 'probing'
+  const probeCompleted = probeState.status === 'done'
+  const autofillFillDisabled =
+    probeInProgress ||
+    probeState.status === 'error' ||
+    autofillPlan.drafts.length === 0
+  const autofillAllSet =
+    !probeInProgress &&
+    probeState.status !== 'error' &&
+    autofillPlan.drafts.length === 0 &&
+    forwardingRouteCount > 0
+  let autofillStatusText: ReactNode = t(
+    'Not probed · derived from configured routes'
+  )
+  if (probeInProgress) {
+    autofillStatusText = t('Probing upstream endpoints…')
+  } else if (probeState.status === 'error') {
+    autofillStatusText = (
+      <span className='text-destructive'>{probeState.message}</span>
+    )
+  } else if (probeCompleted) {
+    autofillStatusText = t('Probe complete · plan updated')
+  } else if (forwardingRouteCount === 0 && autofillPlan.drafts.length === 0) {
+    autofillStatusText = t(
+      'Probe first to confirm at least one native endpoint'
+    )
+  }
+  let autofillProbeButtonLabel: string = t('Probe upstream endpoints')
+  if (probeInProgress) {
+    autofillProbeButtonLabel = t('Probing…')
+  } else if (probeCompleted) {
+    autofillProbeButtonLabel = t('Probed')
+  }
+  let autofillFillButtonLabel: string = t('Fill missing routes')
+  if (autofillAllSet) {
+    autofillFillButtonLabel = t('All set')
+  }
+  // APIDUO:endpoint-autofill:END
+
   const saveConfig = () => {
     if (activeTab === 'json') {
       const parsed = parseJsonEditorConfig()
@@ -867,6 +1058,234 @@ export function AdvancedCustomEditorDialog({
         {/* APIDUO:primary-endpoint:END */}
 
         <TabsContent value='forwarding' className='flex flex-col gap-4 p-4'>
+          {/* APIDUO:endpoint-autofill:BEGIN */}
+          <section
+            className='rounded-lg border'
+            data-apiduo={apiduoBlockMark('channel:endpoint-autofill')}
+          >
+            <div className='flex items-start gap-3 p-4'>
+              <Checkbox
+                id='advanced-custom-endpoint-autofill'
+                checked={autofillEnabled}
+                aria-label={t('Endpoint autofill')}
+                onCheckedChange={(checked) =>
+                  setAutofillEnabled(checked === true)
+                }
+              />
+              <div className='min-w-0 flex-1 space-y-0.5'>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <Label
+                    htmlFor='advanced-custom-endpoint-autofill'
+                    className='font-medium'
+                  >
+                    {t('Endpoint autofill')}
+                  </Label>
+                  <Badge variant='secondary'>{t('Default on')}</Badge>
+                </div>
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'Make /v1/chat/completions, /v1/responses and /v1/messages all work. Only missing entries are added; existing routes stay untouched.'
+                  )}
+                </p>
+              </div>
+            </div>
+            {autofillEnabled ? (
+              <>
+                <div className='border-t'>
+                  {autofillPlan.rows.map((row) => {
+                    const isAdded = row.kind === 'added'
+                    const isExisting = row.kind === 'existing'
+                    let kindBadges: ReactNode = null
+                    let kindDetail: ReactNode = null
+                    if (isExisting || isAdded) {
+                      kindBadges = (
+                        <>
+                          <Badge variant={isAdded ? 'default' : 'outline'}>
+                            {isAdded ? t('Filled') : t('Configured')}
+                          </Badge>
+                          {row.kind === 'added' && row.target ? (
+                            <>
+                              <span className='text-xs'>
+                                {t('Convert to {{target}}', {
+                                  target: getAutofillEndpointLabel(row.target),
+                                })}
+                              </span>
+                              {row.quality ? (
+                                <Badge variant='outline'>{row.quality}</Badge>
+                              ) : null}
+                            </>
+                          ) : null}
+                        </>
+                      )
+                      if (isExisting) {
+                        kindDetail = (
+                          <span className='text-muted-foreground text-xs'>
+                            {t('Kept unchanged')}
+                          </span>
+                        )
+                      } else if (row.target) {
+                        kindDetail = null
+                      } else {
+                        kindDetail = (
+                          <span className='text-xs'>{t('Native')}</span>
+                        )
+                      }
+                    } else if (row.kind === 'native') {
+                      kindBadges = <Badge>{t('Native')}</Badge>
+                      kindDetail = (
+                        <span className='text-muted-foreground text-xs'>
+                          {t('Will be filled as a direct route')}
+                        </span>
+                      )
+                    } else if (row.kind === 'convert') {
+                      kindBadges = (
+                        <>
+                          <Badge>
+                            {t('Convert to {{target}}', {
+                              target: getAutofillEndpointLabel(
+                                row.target || row.endpoint.key
+                              ),
+                            })}
+                          </Badge>
+                          {row.quality ? (
+                            <Badge variant='outline'>{row.quality}</Badge>
+                          ) : null}
+                        </>
+                      )
+                    } else if (row.kind === 'probing') {
+                      kindBadges = (
+                        <Badge variant='outline'>{t('Probing…')}</Badge>
+                      )
+                    } else if (row.kind === 'unknown') {
+                      kindBadges = (
+                        <>
+                          <Badge variant='outline'>{t('Not probed')}</Badge>
+                          <span className='text-muted-foreground text-xs'>
+                            {t('Probe the upstream first')}
+                          </span>
+                        </>
+                      )
+                    } else if (row.kind === 'unsupported') {
+                      kindBadges = (
+                        <Badge variant='destructive'>{t('Unsupported')}</Badge>
+                      )
+                    }
+
+                    let rowDetail: ReactNode = row.detail
+                    if (!rowDetail) {
+                      if (probeInProgress) {
+                        rowDetail = t('Waiting for probe…')
+                      } else if (forwardingRouteCount > 0) {
+                        rowDetail = t(
+                          'Not probed · derived from configured routes'
+                        )
+                      } else {
+                        rowDetail = t('Not probed')
+                      }
+                    }
+                    let converterLabel: string | null = null
+                    if (
+                      row.kind === 'convert' ||
+                      (row.kind === 'added' && row.target)
+                    ) {
+                      converterLabel = row.converter
+                    }
+                    return (
+                      <div
+                        key={row.endpoint.key}
+                        className='grid grid-cols-1 gap-2 border-t px-4 py-3 first:border-t-0 lg:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_minmax(0,14rem)] lg:gap-3'
+                      >
+                        <div className='flex min-w-0 flex-col'>
+                          <span className='text-sm font-medium'>
+                            {row.endpoint.label}
+                          </span>
+                          <span className='text-muted-foreground truncate font-mono text-[11px]'>
+                            {row.endpoint.path}
+                          </span>
+                        </div>
+                        <div className='flex min-w-0 flex-col gap-1'>
+                          <div className='flex flex-wrap items-center gap-1.5'>
+                            {kindBadges}
+                            {kindDetail}
+                          </div>
+                          {converterLabel ? (
+                            <span className='text-muted-foreground font-mono text-[10px] break-all'>
+                              {converterLabel}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className='text-muted-foreground text-[11px] leading-relaxed break-words'>
+                          {rowDetail}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+                {autofilledPaths.size > 0 ? (
+                  <div className='bg-muted/30 flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3'>
+                    <span className='inline-flex items-center gap-2 text-sm'>
+                      <Check className='size-4' aria-hidden='true' />
+                      {t(
+                        'Filled {{count}} routes into the form; not saved yet.',
+                        {
+                          count: autofilledPaths.size,
+                        }
+                      )}
+                    </span>
+                    <Button
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      onClick={undoAutofill}
+                    >
+                      {t('Undo')}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className='bg-muted/30 flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3'>
+                    <div className='flex flex-wrap gap-2'>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        onClick={() => {
+                          void probeUpstreamEndpoints()
+                        }}
+                        disabled={probeInProgress || probeCompleted}
+                      >
+                        <Send data-icon='inline-start' />
+                        {autofillProbeButtonLabel}
+                      </Button>
+                      <Button
+                        type='button'
+                        size='sm'
+                        onClick={applyAutofill}
+                        disabled={autofillFillDisabled}
+                      >
+                        <Check data-icon='inline-start' />
+                        {autofillFillButtonLabel}
+                      </Button>
+                    </div>
+                    <div className='text-muted-foreground text-right text-xs'>
+                      {autofillStatusText}
+                    </div>
+                  </div>
+                )}
+                <p className='text-muted-foreground border-t border-dashed px-4 py-2 text-[11px]'>
+                  {t(
+                    'The probe sends empty JSON requests (POST {}): 400 / 401 / 429 mean the path exists, 404 means it does not. No tokens are consumed.'
+                  )}
+                </p>
+              </>
+            ) : (
+              <div className='text-muted-foreground border-t px-4 py-3 text-xs'>
+                {t(
+                  'Off: routes are forwarded exactly as listed below, with no autofill.'
+                )}
+              </div>
+            )}
+          </section>
+          {/* APIDUO:endpoint-autofill:END */}
           <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
             <div>
               <p className='font-medium'>{t('Forwarding Routes')}</p>

@@ -5541,6 +5541,10 @@ export function ChannelMutateDrawer({
           // APIDUO:coverage:BEGIN
           channelModels={formValues.models}
           // APIDUO:coverage:END
+          // APIDUO:endpoint-autofill:BEGIN
+          channelId={channelId || 0}
+          apiKey={formValues.key}
+          // APIDUO:endpoint-autofill:END
           // APIDUO:primary-endpoint:BEGIN
           baseUrl={formValues.base_url}
           primaryEndpoint={readPrimaryEndpoint(formValues.settings)}
