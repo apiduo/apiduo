@@ -457,7 +457,7 @@ func buildCodingPlanCurrentView(sub *model.UserSubscription, catalog []string, t
 	if gate.Err != nil {
 		common.SysLog(common.LogText("failed to read Coding Plan gate usage for subscription %d: %s", sub.Id, gate.Err.Error()))
 	}
-	prefixes := model.DecodeCodingStringList(sub.CodingModelPrefixes)
+	prefixes := model.EffectiveSubscriptionModelPrefixes(model.DecodeCodingStringList(sub.CodingModelPrefixes))
 	return CodingPlanCurrentView{
 		UserSubscriptionId:         sub.Id,
 		PlanId:                     sub.PlanId,

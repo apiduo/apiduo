@@ -426,6 +426,8 @@ func TestCodingPlanCommonModelPrefixesAndSnapshot(t *testing.T) {
 
 	assert.Equal(t, []string{"glm-5*", "qwen4*", "gpt-5-codex"}, MergeCodingModelPrefixes(saved, []string{"qwen4*", "gpt-5-codex"}))
 	assert.Equal(t, []string{"glm-5*", "qwen4*", "gpt-5-codex"}, EffectiveCodingModelPrefixes([]string{"gpt-5-codex"}))
+	assert.Equal(t, []string{"glm-5*", "qwen4*", "legacy*"}, EffectiveSubscriptionModelPrefixes([]string{"legacy*", "qwen4*"}),
+		"订阅生效前缀 = 后台通用前缀 ∪ 订阅快照，存量快照不含的新通用前缀自动生效")
 
 	// 通用模型非空时，计划只配额外前缀（甚至为空）也能通过校验；清空通用后必须至少留一个前缀。
 	allowOverflow := true

@@ -1028,3 +1028,12 @@ func MergeCodingModelPrefixes(common, extra []string) []string {
 func EffectiveCodingModelPrefixes(planPrefixes []string) []string {
 	return MergeCodingModelPrefixes(GetCodingPlanCommonModelPrefixes(), planPrefixes)
 }
+
+// EffectiveSubscriptionModelPrefixes 返回订阅当前生效的模型前缀：后台通用模型前缀 ∪ 订阅快照。
+//
+// 通用模型前缀是对所有订阅生效的配置，后台新增后存量订阅无需重刷快照即可命中；
+// 快照仍保留购买时冻结的计划额外前缀与历史前缀，因此后台移除通用前缀不会回收存量
+// 订阅已有的可见模型（快照保底，要下架模型应停用 coding 分组能力行）。
+func EffectiveSubscriptionModelPrefixes(snapshotPrefixes []string) []string {
+	return MergeCodingModelPrefixes(GetCodingPlanCommonModelPrefixes(), snapshotPrefixes)
+}

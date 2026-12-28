@@ -13,7 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// enforceCodingPlanModelGate 校验 Coding Plan 令牌请求的模型是否落在订阅快照的模型前缀白名单内。
+// enforceCodingPlanModelGate 校验 Coding Plan 令牌请求的模型是否落在订阅生效的模型前缀白名单内。
 //
 // 只对携带 Coding Plan 令牌上下文的请求生效；普通请求直接放行。
 // 模型名称为空时交给下游既有逻辑处理（返回原有的「缺少模型名」错误），本闸门不抢先拒绝。
@@ -46,7 +46,7 @@ func CodingPlanModelAccessError(c *gin.Context, modelName string) *types.NewAPIE
 	if strings.TrimSpace(modelName) == "" {
 		return nil
 	}
-	prefixes := model.DecodeCodingStringList(subscription.CodingModelPrefixes)
+	prefixes := model.EffectiveSubscriptionModelPrefixes(model.DecodeCodingStringList(subscription.CodingModelPrefixes))
 	if codingplan.MatchModel(prefixes, modelName) {
 		return nil
 	}

@@ -26,16 +26,16 @@ func codingPlanSubscriptionFromContext(c *gin.Context) *model.UserSubscription {
 	return subscription
 }
 
-// filterCodingPlanModels 把模型列表收敛到订阅快照的模型前缀白名单内；普通令牌原样返回。
+// filterCodingPlanModels 把模型列表收敛到订阅生效的模型前缀白名单内；普通令牌原样返回。
 //
-// 传入的是令牌所在分组（coding）的已启用模型，因此这里只按快照前缀过滤，与 relay
-// 请求时的模型闸门同口径（codingplan.MatchModel）。
+// 传入的是令牌所在分组（coding）的已启用模型，因此这里只按生效前缀（后台通用前缀 ∪
+// 订阅快照）过滤，与 relay 请求时的模型闸门同口径（codingplan.MatchModel）。
 func filterCodingPlanModels(c *gin.Context, models []string) []string {
 	subscription := codingPlanSubscriptionFromContext(c)
 	if subscription == nil {
 		return models
 	}
-	prefixes := model.DecodeCodingStringList(subscription.CodingModelPrefixes)
+	prefixes := model.EffectiveSubscriptionModelPrefixes(model.DecodeCodingStringList(subscription.CodingModelPrefixes))
 	visible := make([]string, 0, len(models))
 	for _, name := range models {
 		if codingplan.MatchModel(prefixes, name) {
@@ -46,13 +46,13 @@ func filterCodingPlanModels(c *gin.Context, models []string) []string {
 }
 
 // codingPlanModelVisible 判断单个模型对当前请求是否可见：Coding Plan 令牌要求同时命中
-// 订阅快照前缀白名单与当前分组的启用能力；普通令牌恒为 true。
+// 生效前缀白名单（后台通用前缀 ∪ 订阅快照）与当前分组的启用能力；普通令牌恒为 true。
 func codingPlanModelVisible(c *gin.Context, modelName string) bool {
 	subscription := codingPlanSubscriptionFromContext(c)
 	if subscription == nil {
 		return true
 	}
-	prefixes := model.DecodeCodingStringList(subscription.CodingModelPrefixes)
+	prefixes := model.EffectiveSubscriptionModelPrefixes(model.DecodeCodingStringList(subscription.CodingModelPrefixes))
 	if !codingplan.MatchModel(prefixes, modelName) {
 		return false
 	}

@@ -385,6 +385,25 @@ func TestEnforceCodingPlanModelGate(t *testing.T) {
 	})
 }
 
+// TestCodingPlanModelGateMergesCurrentCommonPrefixes 验证请求准入的模型白名单同样
+// 包含后台当前通用前缀：存量订阅快照不含的新通用前缀无需重刷快照即可放行。
+func TestCodingPlanModelGateMergesCurrentCommonPrefixes(t *testing.T) {
+	setupCodingPlanAuthTest(t)
+	_, err := model.SetCodingPlanCommonModelPrefixes([]string{"glm-5*"})
+	require.NoError(t, err)
+
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	ctx.Set(model.CodingPlanSubscriptionContextKey, &model.UserSubscription{
+		CodingEnabled:       true,
+		CodingModelPrefixes: model.EncodeCodingStringList([]string{"claude-sonnet-*"}),
+	})
+
+	assert.Nil(t, CodingPlanModelAccessError(ctx, "glm-5-4"), "后台新增通用前缀对存量订阅快照自动生效")
+	assert.Nil(t, CodingPlanModelAccessError(ctx, "claude-sonnet-4-5"), "快照原有前缀继续生效")
+	assert.NotNil(t, CodingPlanModelAccessError(ctx, "gpt-5"), "两者都未命中的模型仍被拒绝")
+}
+
 func TestCodingPlanTokenAuthMidjourneyPathSegments(t *testing.T) {
 	for _, path := range []string{"/mj/submit/imagine", "/fast/mj/image/x", "/slow/mj/task/x/fetch"} {
 		assert.True(t, isMidjourneyPath(path), path)

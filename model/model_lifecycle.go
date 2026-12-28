@@ -225,8 +225,9 @@ func loadCodingPlanProtectionPrefixes(now int64) ([]string, error) {
 			}
 			prefixes = append(prefixes, values...)
 		}
-		// 与 EffectiveCodingModelPrefixes 同口径，但巡检必须保留读取错误，且快照订阅不追加通用前缀。
-		if table == "subscription_plans" && len(lists) > 0 {
+		// 与 EffectiveCodingModelPrefixes / EffectiveSubscriptionModelPrefixes 同口径：
+		// 套餐与订阅的生效白名单都包含当前后台通用前缀；巡检保留读取错误。
+		if len(lists) > 0 {
 			hasOptions, err := lifecycleTableExists("options")
 			if err != nil {
 				return nil, err

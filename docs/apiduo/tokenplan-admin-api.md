@@ -45,7 +45,7 @@ JSON null 等同省略。显式 0、false、空数组均参与校验。
 计划的 `coding_model_prefixes` 现在只表示本套餐的**额外模型**前缀，实际生效白名单 = 通用模型 ∪ 额外模型：
 计划视图 `coding_models` 是生效模型名，`coding_extra_models` 是其中超出通用模型的那部分。
 配置了通用模型时，计划可以保留空的额外前缀；未配置通用模型时计划仍至少需要一个前缀。
-购买时生效白名单会合并进订阅快照 `coding_model_prefixes`（准入、`/v1/models` 继续只读快照，已购订阅不受后续修改影响）。
+购买时生效白名单会合并进订阅快照 `coding_model_prefixes`。准入、`/v1/models` 与订阅视图按「当前后台通用前缀 ∪ 订阅快照」计算生效白名单：后台新增通用前缀对存量订阅立即生效（无需重刷快照）；后台移除通用前缀不会回收存量订阅快照中的历史前缀，计划额外前缀的修改仍不追溯已购订阅。
 公开套餐接口 `/api/apiduo/coding-plans/public` 另返回 `common_model_prefixes`、`common_models`、
 `model_details`（模型名 → `description` / `vendor_name` / `icon` / 模态与能力）以及每个计划的 `coding_extra_models`。
 未配置通用模型前缀时，页面把所有在售套餐模型列表的交集视为通用模型。

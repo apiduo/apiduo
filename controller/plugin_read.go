@@ -132,9 +132,9 @@ func ReadPluginResource(c *gin.Context) {
 	}
 	candidates, models := pluginReadScope(pinned, params, groups.ownerGroups, channels, abilities, policy)
 	// APIDUO:coding-plan-scope:BEGIN
-	// models 来源与 /v1/models 同口径：Coding Plan 令牌只看到订阅快照前缀内的模型。
+	// models 来源与 /v1/models 同口径：Coding Plan 令牌只看到生效前缀（后台通用前缀 ∪ 订阅快照）内的模型。
 	if subscription := codingPlanSubscriptionFromContext(c); subscription != nil {
-		prefixes := model.DecodeCodingStringList(subscription.CodingModelPrefixes)
+		prefixes := model.EffectiveSubscriptionModelPrefixes(model.DecodeCodingStringList(subscription.CodingModelPrefixes))
 		for name := range models {
 			if !codingplan.MatchModel(prefixes, name) {
 				delete(models, name)

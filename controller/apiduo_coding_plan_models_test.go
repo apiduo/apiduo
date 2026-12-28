@@ -76,6 +76,45 @@ func TestListModelsCodingPlanFiltersBySubscriptionPrefixes(t *testing.T) {
 	assert.Equal(t, map[string]struct{}{"qwen3.8-max": {}}, ordinaryIDs, "普通令牌不受 Coding Plan 白名单影响")
 }
 
+// TestListModelsCodingPlanMergesCurrentCommonPrefixes 验证后台新增通用前缀后，
+// 未重刷快照的存量订阅也能立即看到并检索到新模型，且不影响快照原有的可见范围。
+func TestListModelsCodingPlanMergesCurrentCommonPrefixes(t *testing.T) {
+	withSelfUseModeEnabled(t)
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}))
+	_, err := model.SetCodingPlanCommonModelPrefixes([]string{"glm-5*"})
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&[]model.Ability{
+		{Group: "coding", Model: "gpt-4o", ChannelId: 1, Enabled: true},
+		{Group: "coding", Model: "glm-5", ChannelId: 1, Enabled: true},
+		{Group: "coding", Model: "deepseek-x", ChannelId: 1, Enabled: true},
+	}).Error)
+
+	recorder := httptest.NewRecorder()
+	ListModels(newCodingPlanModelsContext(recorder, "/v1/models", "", true), constant.ChannelTypeOpenAI)
+	ids := decodeListModelsResponse(t, recorder)
+	assert.Equal(t, map[string]struct{}{"gpt-4o": {}, "glm-5": {}}, ids,
+		"后台新增通用前缀后存量订阅无需重刷快照即可见；快照原有前缀继续生效")
+
+	allowedRecorder := httptest.NewRecorder()
+	RetrieveModel(newCodingPlanModelsContext(allowedRecorder, "/v1/models/glm-5", "glm-5", true), constant.ChannelTypeOpenAI)
+	var allowed dto.OpenAIModels
+	require.NoError(t, json.Unmarshal(allowedRecorder.Body.Bytes(), &allowed))
+	assert.Equal(t, "glm-5", allowed.Id)
+}
+
+// TestCodingPlanCurrentViewUsesEffectivePrefixes 验证用户订阅视图按生效前缀展示模型。
+func TestCodingPlanCurrentViewUsesEffectivePrefixes(t *testing.T) {
+	setupCodingPlanAdminAPI(t)
+	_, err := model.SetCodingPlanCommonModelPrefixes([]string{"glm-5*"})
+	require.NoError(t, err)
+	sub := &model.UserSubscription{CodingModelPrefixes: model.EncodeCodingStringList([]string{"gpt-4o"})}
+
+	view := buildCodingPlanCurrentView(sub, []string{"gpt-4o", "glm-5-4"}, "Pro", model.CodingPlanGateResult{})
+	assert.Equal(t, []string{"glm-5*", "gpt-4o"}, view.CodingModelPrefixes)
+	assert.Equal(t, []string{"gpt-4o", "glm-5-4"}, view.CodingModels)
+}
+
 func TestRetrieveModelCodingPlanScopesToVisibleModels(t *testing.T) {
 	withSelfUseModeEnabled(t)
 	db := setupModelListControllerTestDB(t)
