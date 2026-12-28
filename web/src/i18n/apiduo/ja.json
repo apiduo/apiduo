@@ -1711,6 +1711,7 @@
     "Your discount": "個人割引",
     "Offer display": "お得表示",
     "Hide offer display": "お得表示を非表示",
-    "Hide offer tickets and struck-through base prices on cards, rows and details, e.g. 80% off or +60% | 1.6×.": "カード・一覧・詳細に表示される割引チケットと取り消し線の基準価格（例: 80% off、+60% | 1.6×）を非表示にします。"
+    "Hide offer tickets and struck-through base prices on cards, rows and details, e.g. 80% off or +60% | 1.6×.": "カード・一覧・詳細に表示される割引チケットと取り消し線の基準価格（例: 80% off、+60% | 1.6×）を非表示にします。",
+    "Loading request and response…": "リクエストとレスポンスを読み込み中…"
   }
 }

@@ -12,6 +12,9 @@ import (
 	"github.com/QuantumNous/new-api/pkg/apiduo/trace"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // 这条接口把「控制台地址 + 项目 id」交给管理员，拿到它就能顺着 trace id 读到
@@ -183,5 +186,43 @@ func TestIsRequestIDAcceptsGatewayShape(t *testing.T) {
 		if isRequestID(bad) {
 			t.Fatalf("isRequestID(%q) = true", bad)
 		}
+	}
+}
+
+func TestApiduoTraceDetailGuards(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Cleanup(snapshotTraceSettings())
+	applyTraceViewers(nil)
+	const validID = "6c65e85975171df231e8bcc957efae7d"
+	for _, route := range []struct {
+		suffix  string
+		handler gin.HandlerFunc
+	}{
+		{"meta", GetApiduoTraceMeta},
+		{"io", GetApiduoTraceIO},
+	} {
+		t.Run(route.suffix, func(t *testing.T) {
+			for _, tc := range []struct {
+				role               int
+				traceID, requestID string
+				status             int
+			}{
+				{common.RoleRootUser, "bad", "req", http.StatusBadRequest},
+				{common.RoleRootUser, validID, "bad%20id", http.StatusBadRequest},
+				{common.RoleAdminUser, validID, "req", http.StatusForbidden},
+			} {
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest(http.MethodGet, "/api/apiduo/trace/detail/"+tc.traceID+"/"+route.suffix+"?request_id="+tc.requestID, nil)
+				c.Params = gin.Params{{Key: "trace_id", Value: tc.traceID}}
+				c.Set("role", tc.role)
+				c.Set("id", 7)
+				route.handler(c)
+				require.Equal(t, tc.status, rec.Code)
+				var body map[string]any
+				require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &body))
+				assert.Equal(t, false, body["success"])
+			}
+		})
 	}
 }

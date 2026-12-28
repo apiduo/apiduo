@@ -1707,6 +1707,7 @@
     "Your discount": "Votre remise",
     "Offer display": "Affichage des offres",
     "Hide offer display": "Masquer les offres",
-    "Hide offer tickets and struck-through base prices on cards, rows and details, e.g. 80% off or +60% | 1.6×.": "Masque les étiquettes de remise et les prix de base barrés sur les cartes, les lignes et les détails (par ex. 80 % off ou +60 % | 1,6×)."
+    "Hide offer tickets and struck-through base prices on cards, rows and details, e.g. 80% off or +60% | 1.6×.": "Masque les étiquettes de remise et les prix de base barrés sur les cartes, les lignes et les détails (par ex. 80 % off ou +60 % | 1,6×).",
+    "Loading request and response…": "Chargement de la requête et de la réponse…"
   }
 }

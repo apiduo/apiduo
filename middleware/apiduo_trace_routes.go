@@ -18,4 +18,6 @@ package middleware
 // 回归由 apiduo_trace_routes_test.go 钉住。
 func init() {
 	accessTokenRouteRules["GET /api/apiduo/trace/detail/:trace_id"] = accessTokenScopeRule("log:read")
+	accessTokenRouteRules["GET /api/apiduo/trace/detail/:trace_id/meta"] = accessTokenScopeRule("log:read")
+	accessTokenRouteRules["GET /api/apiduo/trace/detail/:trace_id/io"] = accessTokenScopeRule("log:read")
 }

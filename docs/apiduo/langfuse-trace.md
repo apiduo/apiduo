@@ -1566,3 +1566,87 @@ full 大包 + 跨区到 core-1 的 Langfuse 3s 上传超时，部分 span 直接
 - **长期（客户端侧）**：每个请求独立 trace_id，会话维度用 `session_id` 串联，不要把整段会话钉在一条
   trace 上；网关遵循 W3C traceparent，不会篡改客户端 trace-id。日志行的 request_id 过滤保证即使共享
   trace 也能准确取到该次请求的 span（此前按 trace_id 取「最早一条」在同 trace 多请求时会展示错行）。
+
+---
+
+## 26. body_mode=full 下的详情读取性能优化（2026-12-28）
+
+§25 只把 jieapi.cn 改回 headtail 止血；若运营需要再切回 `full`（单 span 输入/输出各最多 2 MiB），
+详情读取仍需避免「跨区拉 1.6 MB + 等 3–20 s + 12 s 超时 502」。本轮做四件事（Go 0.0.416 + 前端同版）：
+
+### 26.1 两段式接口
+
+| 接口 | Langfuse `fields` | 超时 | 说明 |
+|---|---|---|---|
+| `GET /api/apiduo/trace/detail/:trace_id` | `basic,io,usage,metadata,model,time,trace_context` | `LANGFUSE_FETCH_TIMEOUT_SECONDS`（12s） | 原全量接口，保留兼容（旧前端/回滚/旧后端回退） |
+| `GET /api/apiduo/trace/detail/:trace_id/meta` | `basic,usage,metadata,model,time,trace_context`（无 io，实测响应 ~1 KB） | 同上（12s） | 指标/耗时/采样标记/深链所需字段；`input`/`output` 恒为空串 |
+| `GET /api/apiduo/trace/detail/:trace_id/io` | `basic,io,metadata`（metadata 用于看到 `content_sampled=false` 的显式剥离标记，防冷读返回矛盾正文） | `LANGFUSE_IO_FETCH_TIMEOUT_SECONDS`（默认 30s） | 只拉正文，容忍 full 大包跨区慢尾 |
+
+三个接口共用 `AdminAuth()` + root/`trace_viewer_user_ids` 校验、trace_id/request_id 校验与
+disabled/not_found/502 映射；`middleware/apiduo_trace_routes.go` 为 `/meta`、`/io` 登记 `log:read`
+（否则 scoped PAT 会 403 ACCESS_TOKEN_ROUTE_UNDECLARED）。`request_id` 非空时走 metadata filter +
+`limit=5`，为空时退回 trace-only 的 `limit=20`。
+
+### 26.2 网关本地 LRU 缓存（关键提速）
+
+- 导出成功（`exporter.flush` 的 `post` 返回成功）后，把本批 span 直接写入进程内按字节 LRU：
+  `Observation` 的字段与 Langfuse 返回同构（`ObservationID = SpanID(requestID)`，已验证与 Langfuse
+  observation id 一致；时间/耗时/TTFT/token/level/status/env/release/metadata 维度全量映射），正文与
+  OTLP 共用同一份经 `up.rewrite`（媒体只上传一次）+ `redactForExport` + `clipPayload` 的文本，因此
+  本地读到的就是已脱敏、与 Langfuse 一致的正文；post 失败不写缓存。
+- 读路径（full/meta/io）在 enabled/凭据检查后先查缓存（key = `lower(traceID) + "\x00" + requestID`；
+  无 request_id 不缓存）；未命中才请求 Langfuse，成功后回填；meta 与 io 分片合并、`unknown` 采样
+  标记在正文到位后补算 `content_sampled`。
+- 容量 `LANGFUSE_LOCAL_CACHE_BYTES`（默认 64 MiB，`0` 关闭）。字节估算含 key、`Observation` 全部
+  字符串字段与 512 B 固定开销再加 `len(Input)+len(Output)`；单条超限时只保留可容纳的 meta。
+- 一致性/安全硬约束（首轮审查补齐）：
+  - 导出目标切换：`exporterFor` 恒以「当前 live 配置」为准（Host/PublicKey/SecretKey/ProjectID/队列
+    容量），旧配置请求不会把全局 exporter 换回旧路由（避免新→旧→新反复重建）；切换时旧 worker 标
+    `retired`，把已入队/已组批的 span 排空到旧端点后自行退出；旧 worker 迟到 flush 不写新缓存
+    （`sameExportRoute` 再判一次）。
+  - `stripped` 是正文终止条件：任一 fragment 标 `stripped` 即清空正文、`content_sampled=false`，
+    `mapObservation` 遇显式 `content_sampled=false` 直接不解析正文（防矛盾数据/旧正文残留）。
+  - 分片合并要求 `ObservationID` 一致；双方非空且不等时不合并，淘汰旧条目只留新分片。
+  - `ApplySettings` 通过 `Config.sameSettings` 比较有效配置（采样率/规则/时区/ParentBased/查看名单/
+    body 三参数/质量/端点），相同则直接 return —— 否则 `SyncOptions(60s)` 每轮都会重建空 cache。
+    真正变更（含脱敏/端点/环境/release）才换新 cache，避免旧脱敏口径或旧目标内容残留。
+- 读路径也把 Langfuse 返回写入同一缓存（跨请求/跨管理员复用）；`setConfig`（测试）与真实配置变更
+  都会重建缓存。
+
+### 26.3 解码降本与内容三态
+
+- `rawObservation.Input/Output` 由 `any` 改为 `json.RawMessage`：字符串直接 `json.Unmarshal` 成
+  string，对象/数组/数字保留原始 JSON 字节，不再「解码成 map → 再 Marshal 回字符串」往返；数字精度
+  也不再经 float64。
+- `Observation.ContentFlag`（`sampled`/`stripped`/`unknown`）来自 metadata
+  `attributes.apiduo.content_sampled` 是否显式存在；保留旧 `content_sampled` 布尔语义（缺失时按正文
+  是否非空回退）。
+
+### 26.4 前端（日志抽屉）
+
+- 打开抽屉：`/meta` 先画标题/时间轴/指标（hover 250 ms 只预取 meta，约 1 KB；不预取正文）；
+  `/io` 在打开时与 meta 并发请求，到达前显示「正在加载请求与响应…」，失败只在正文区提示，指标保留。
+- 两套独立的内存缓存（各上限 20 条），键含 `host | export_host | project_id | userId:sessionId |
+  traceId:requestId`，隔离控制台地址、真实导出目标与登录会话；详情请求传 `disableDuplicate`，不
+  走共享 axios 按 URL 合并在途 GET；关闭抽屉时把该行组件 state 重置为 idle（释放行内存中的大正
+  文，重开从缓存恢复）。
+- 合并规则：`content_flag=stripped`（或旧后端显式 `content_sampled=false`）优先——跳过 io 调用、
+  删除已缓存正文、忽略迟到的 io 成功/失败，且正文只有与元数据核对通过后才写入缓存；meta 与 body 的
+  `observation_id` 不一致时不合并并清掉双方缓存，下次打开重新读取；没有 `request_id` 的日志行直接
+  读一次全量 `/detail`（不再做两次独立的 trace-root 查询）；`/io` 的 `not_found`/`disabled` 作为
+  独立状态提示，不再伪装成「内容未采集」；Request/Response 区块仅在对应文本实际非空时渲染。
+- 兼容：`/meta` 或 `/io` 返回 404（旧后端，滚动发布/回滚窗口）时自动回退到原
+  `GET /api/apiduo/trace/detail/:trace_id` 全量接口，且 meta 与 body 共用同一次在途全量读取（不重
+  复下载大正文），旧版显式 `content_sampled=false` 仍按未采集处理；新增文案
+  `Loading request and response…` 进 `web/src/i18n/apiduo/*.json`（7 语，英文 value=key）。
+
+### 26.5 预期效果与部署验证
+
+- 刚导出成功的 span（最常见：点最近一条日志）：详情两段直接从网关内存返回（毫秒级，无 Langfuse
+  请求）；重启/换实例/LRU 淘汰/超过 60s 前已同步但配置未变时仍保留缓存（配置无变化不再被
+  `SyncOptions` 清空）。
+- 历史 full span：meta 约 1 KB（0.6–2 s），正文 467 KB gzip（2.8–20 s）独立放宽到 30 s；正文慢/
+  失败不再拖垮指标，也不再触发整条详情 502。
+- 部署后验证：对刚导出的日志行分别计时 `/meta` 与 `/io`（应毫秒级命中）、对历史 span 计时（meta
+  秒级、io ≤30 s）、观察容器内存（缓存估算上限 64 MiB）、确认 `log:read` PAT 可访问 `/meta`/`/io`、
+  跨过一个 `SyncOptions` 周期后缓存仍在。

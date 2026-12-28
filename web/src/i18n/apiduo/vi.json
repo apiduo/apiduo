@@ -1709,6 +1709,7 @@
     "Your discount": "Ưu đãi của bạn",
     "Offer display": "Hiển thị ưu đãi",
     "Hide offer display": "Ẩn hiển thị ưu đãi",
-    "Hide offer tickets and struck-through base prices on cards, rows and details, e.g. 80% off or +60% | 1.6×.": "Ẩn nhãn ưu đãi và giá gốc gạch ngang trên thẻ, bảng và trang chi tiết (ví dụ 80% off hoặc +60% | 1.6×)."
+    "Hide offer tickets and struck-through base prices on cards, rows and details, e.g. 80% off or +60% | 1.6×.": "Ẩn nhãn ưu đãi và giá gốc gạch ngang trên thẻ, bảng và trang chi tiết (ví dụ 80% off hoặc +60% | 1.6×).",
+    "Loading request and response…": "Đang tải yêu cầu và phản hồi…"
   }
 }

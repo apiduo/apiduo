@@ -141,10 +141,12 @@ func BuildExportBody(conf *Config, snaps []*Snapshot) []byte {
 }
 
 // BuildExportBodyWithMedia is BuildExportBody plus image externalization.
-// The exporter calls this one; tests keep the plain entry point so they do
-// not need a fake media service. A nil uploader anywhere downstream simply
-// leaves every payload byte-identical to the plain path.
 func BuildExportBodyWithMedia(conf *Config, snaps []*Snapshot) []byte {
+	body, _ := buildExportBatch(conf, snaps, false)
+	return body
+}
+
+func buildExportBatch(conf *Config, snaps []*Snapshot, collect bool) ([]byte, []*Observation) {
 	up := newMediaUploader(conf)
 	if up != nil {
 		// Put back what the collector lifted out so the uploader sees real
@@ -154,7 +156,11 @@ func BuildExportBodyWithMedia(conf *Config, snaps []*Snapshot) []byte {
 			restoreInlineMedia(sn)
 		}
 	}
-	return buildExportBody(conf, snaps, up)
+	var observations []*Observation
+	if collect {
+		observations = make([]*Observation, len(snaps))
+	}
+	return encodeExportBody(conf, snaps, up, observations), observations
 }
 
 // restoreInlineMedia swaps the collector's placeholders for the base64 they
@@ -203,34 +209,90 @@ func clipPayload(text string, limit int) (string, bool) {
 }
 
 func buildExportBody(conf *Config, snaps []*Snapshot, up *mediaUploader) []byte {
+	return encodeExportBody(conf, snaps, up, nil)
+}
+
+func encodeExportBody(conf *Config, snaps []*Snapshot, up *mediaUploader, observations []*Observation) []byte {
 	var root strings.Builder
 	root.WriteString(`{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"apiduo-gateway"}}]},"scopeSpans":[{"scope":{"name":"apiduo.trace","version":"1"},"spans":[`)
 	for i, sn := range snaps {
 		if i > 0 {
 			root.WriteByte(',')
 		}
-		writeSpan(&root, conf, sn, up)
+		inText, outText, clipped := exportTexts(conf, sn, up)
+		writeSpan(&root, conf, sn, inText, outText, clipped)
+		if observations != nil {
+			if clipped {
+				// Avoid retaining the entire restored image behind a clipped string.
+				outText = strings.Clone(outText)
+			}
+			observations[i] = observationFromSnapshot(conf, sn, inText, outText)
+		}
 	}
 	root.WriteString("]}]}]}")
 	return []byte(root.String())
 }
 
-func writeSpan(b *strings.Builder, conf *Config, sn *Snapshot, up *mediaUploader) {
-	var j jsonBuf
-
-	// Exported before the attribute block: the final clip can mark the span
-	// truncated, and that flag belongs next to the other truncation attributes
-	// rather than appended after them.
-	var (
-		outText    string
-		outClipped bool
-	)
+// Rewrite images before redaction so a digit run inside base64 cannot corrupt them.
+// The uploader has side effects, so OTLP and the cache must share these strings.
+func exportTexts(conf *Config, sn *Snapshot, up *mediaUploader) (inText, outText string, outClipped bool) {
 	if len(sn.Output) > 0 {
-		outText = up.rewrite(formatOutput(sn), sn.TraceID, "output")
-		outText = redactForExport(conf, outText)
+		outText = redactForExport(conf, up.rewrite(formatOutput(sn), sn.TraceID, "output"))
 		outText, outClipped = clipPayload(outText, conf.BodyMaxBytes())
 	}
+	if len(sn.Input) > 0 {
+		inText = redactForExport(conf, up.rewrite(binaryPlaceholder(sn.Input), sn.TraceID, "input"))
+	}
+	return inText, outText, outClipped
+}
 
+const observationTimeLayout = "2006-01-02T15:04:05.000Z"
+
+func observationFromSnapshot(conf *Config, sn *Snapshot, inText, outText string) *Observation {
+	obs := &Observation{
+		ObservationID:  sn.SpanID,
+		TraceID:        sn.TraceID,
+		Name:           sn.Name,
+		Type:           "GENERATION",
+		Level:          "DEFAULT",
+		Model:          sn.Model,
+		Input:          inText,
+		Output:         outText,
+		PromptTokens:   int64(sn.PromptTokens),
+		OutputTokens:   int64(sn.CompletionTokens),
+		Environment:    conf.Environment,
+		Release:        conf.ReleaseName(),
+		ContentSampled: sn.ContentSampled,
+		ContentFlag:    contentFlag(sn.ContentSampled),
+		RequestID:      sn.RequestID,
+		Group:          sn.Group,
+		TokenName:      sn.TokenName,
+		Format:         sn.Format,
+	}
+	if !sn.Success {
+		obs.Level = "ERROR"
+		obs.StatusMessage = sn.ErrorText
+	}
+	if sn.ChannelId > 0 {
+		obs.ChannelID = strconv.Itoa(sn.ChannelId)
+	}
+	if sn.StartUnixNano > 0 {
+		obs.StartTime = time.Unix(0, sn.StartUnixNano).UTC().Format(observationTimeLayout)
+	}
+	if sn.EndUnixNano > 0 {
+		obs.EndTime = time.Unix(0, sn.EndUnixNano).UTC().Format(observationTimeLayout)
+	}
+	if sn.StartUnixNano > 0 && sn.EndUnixNano > 0 {
+		obs.LatencySec = float64(sn.EndUnixNano-sn.StartUnixNano) / 1e9
+	}
+	if sn.TtftMs > 0 {
+		obs.TtftSec = float64(sn.TtftMs) / 1000
+	}
+	return obs
+}
+
+func writeSpan(b *strings.Builder, conf *Config, sn *Snapshot, inText, outText string, outClipped bool) {
+	var j jsonBuf
 	j.attrStr("langfuse.observation.type", "generation")
 	j.attrStr("langfuse.trace.name", sn.Name)
 	// Only langfuse.{trace,observation}.metadata.* land in Langfuse's top-level
@@ -267,7 +329,7 @@ func writeSpan(b *strings.Builder, conf *Config, sn *Snapshot, up *mediaUploader
 	if sn.TtftMs > 0 && sn.StartUnixNano > 0 {
 		j.attrStr("langfuse.observation.completion_start_time",
 			time.Unix(0, sn.StartUnixNano+sn.TtftMs*int64(time.Millisecond)).
-				UTC().Format("2006-01-02T15:04:05.000Z"))
+				UTC().Format(observationTimeLayout))
 	}
 	j.attrStr("langfuse.user.id", strconv.Itoa(sn.UserId))
 	j.attrStr("apiduo.request_id", sn.RequestID)
@@ -287,17 +349,8 @@ func writeSpan(b *strings.Builder, conf *Config, sn *Snapshot, up *mediaUploader
 	if sn.TtftMs > 0 {
 		j.attrInt("apiduo.ttft_ms", sn.TtftMs)
 	}
-	// Images are lifted out *before* redaction, for two reasons: the rules
-	// are regexes over the whole string, and running six of them across a
-	// 1.7 MB base64 blob is pure waste; worse, a digit run inside base64 can
-	// match the phone/card rules and corrupt the picture before we get to
-	// decode it.
-	if len(sn.Input) > 0 {
-		text := up.rewrite(binaryPlaceholder(sn.Input), sn.TraceID, "input")
-		text = redactForExport(conf, text)
-		j.attrStr("langfuse.observation.input", text)
-		j.attrStr("gen_ai.prompt", text)
-	}
+	j.attrStr("langfuse.observation.input", inText)
+	j.attrStr("gen_ai.prompt", inText)
 	if outText != "" {
 		j.attrStr("langfuse.observation.output", outText)
 		j.attrStr("gen_ai.completion", outText)

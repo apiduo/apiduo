@@ -7,8 +7,12 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestMapObservationWhitelist(t *testing.T) {
@@ -25,8 +29,8 @@ func TestMapObservationWhitelist(t *testing.T) {
 		Latency:          &lat,
 		TimeToFirstToken: &ttft,
 		Model:            "gpt-4o",
-		Input:            `{"messages":[]}`,
-		Output:           "hello",
+		Input:            json.RawMessage(`{"messages":[]}`),
+		Output:           json.RawMessage(`"hello"`),
 		InputUsage:       31,
 		OutputUsage:      16,
 		Environment:      "production",
@@ -43,6 +47,7 @@ func TestMapObservationWhitelist(t *testing.T) {
 	}
 
 	obs := mapObservation(row)
+	assert.Equal(t, "sampled", obs.ContentFlag)
 	if obs.TraceID != row.TraceID || obs.Level != "ERROR" || obs.StatusMessage != "upstream 500" {
 		t.Fatalf("identity fields lost: %+v", obs)
 	}
@@ -64,7 +69,8 @@ func TestMapObservationWhitelist(t *testing.T) {
 // A span written before the flag existed has no attributes.apiduo.content_sampled;
 // the fallback must not claim "not sampled" when text is present.
 func TestContentSampledFallback(t *testing.T) {
-	withText := mapObservation(rawObservation{Input: "hi", Output: "there"})
+	withText := mapObservation(rawObservation{Input: json.RawMessage(`"hi"`), Output: json.RawMessage(`"there"`)})
+	assert.Equal(t, "unknown", withText.ContentFlag)
 	if !withText.ContentSampled {
 		t.Fatal("text present but reported as unsampled")
 	}
@@ -75,9 +81,13 @@ func TestContentSampledFallback(t *testing.T) {
 	// An explicit false outranks the presence of text: the exporter wrote the
 	// flag, so the flag is the source of truth.
 	flagged := mapObservation(rawObservation{
-		Input:    "hi",
+		Input:    json.RawMessage(`"hi"`),
+		Output:   json.RawMessage(`"answer"`),
 		Metadata: map[string]any{"attributes.apiduo.content_sampled": false},
 	})
+	assert.Equal(t, "stripped", flagged.ContentFlag)
+	assert.Empty(t, flagged.Input)
+	assert.Empty(t, flagged.Output)
 	if flagged.ContentSampled {
 		t.Fatal("explicit false ignored")
 	}
@@ -193,21 +203,14 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func TestAnyToTextFlattensObjects(t *testing.T) {
-	var decoded any
-	raw := `{"model":"x","stream":true}`
-	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
-		t.Fatal(err)
-	}
-	// Langfuse may hand back a decoded object; the drawer expects text.
-	if got := anyToText(decoded); got != raw {
-		t.Fatalf("object flatten = %q, want %q", got, raw)
-	}
-	if got := anyToText("plain"); got != "plain" {
-		t.Fatalf("string passthrough = %q", got)
-	}
-	if got := anyToText(nil); got != "" {
-		t.Fatalf("nil = %q, want empty", got)
+func TestRawToText(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"", ""}, {"null", ""}, {`"hi\nthere"`, "hi\nthere"},
+		{`"unfinished`, ""},
+		{`{"z":1,"a":true}`, `{"z":1,"a":true}`},
+		{"[1,2]", "[1,2]"}, {"9007199254740993", "9007199254740993"}, {"false", "false"},
+	} {
+		assert.Equal(t, tc.want, rawToText(json.RawMessage(tc.raw)), tc.raw)
 	}
 }
 
@@ -297,5 +300,163 @@ func TestFetchTimeoutReadsConfig(t *testing.T) {
 	}
 	if got := (Config{FetchTimeoutSeconds: 25}).FetchTimeout(); got != 25*time.Second {
 		t.Fatalf("configured timeout = %v, want 25s", got)
+	}
+}
+
+func TestObservationReadSettings(t *testing.T) {
+	t.Setenv("LANGFUSE_IO_FETCH_TIMEOUT_SECONDS", "")
+	t.Setenv("LANGFUSE_LOCAL_CACHE_BYTES", "")
+	conf := loadFromEnv()
+	assert.Equal(t, 30*time.Second, conf.IOTimeout())
+	assert.Equal(t, 64<<20, conf.LocalCacheLimit())
+	assert.Equal(t, 30*time.Second, Config{}.IOTimeout())
+	assert.Zero(t, Config{}.LocalCacheLimit())
+	t.Setenv("LANGFUSE_IO_FETCH_TIMEOUT_SECONDS", "48")
+	t.Setenv("LANGFUSE_LOCAL_CACHE_BYTES", "0")
+	conf = loadFromEnv()
+	assert.Equal(t, 48*time.Second, conf.IOTimeout())
+	assert.Zero(t, conf.LocalCacheLimit())
+}
+
+func TestObservationReadFieldsAndFilter(t *testing.T) {
+	prev := current()
+	defer setConfig(prev)
+	for _, tc := range []struct {
+		name, fields string
+		fetch        func(string, string) (*Observation, error)
+	}{
+		{"full", "basic,io,usage,metadata,model,time,trace_context", FetchObservationForRequest},
+		{"meta", "basic,usage,metadata,model,time,trace_context", FetchObservationMeta},
+		{"io", "basic,io,metadata", FetchObservationIO},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				count := calls.Add(1)
+				q := r.URL.Query()
+				assert.Equal(t, tc.fields, q.Get("fields"))
+				assert.Equal(t, "trace", q.Get("traceId"))
+				if count == 1 {
+					assert.Equal(t, "5", q.Get("limit"))
+					assert.JSONEq(t, `[{"key":"request_id","column":"metadata","value":"req-1","operator":"=","type":"stringObject"}]`, q.Get("filter"))
+				} else {
+					assert.Equal(t, "20", q.Get("limit"))
+					assert.False(t, q.Has("filter"))
+				}
+				_, _ = io.WriteString(w, `{"data":[{"id":"span","input":{"z":2,"a":1},"output":"answer"}]}`)
+			}))
+			defer srv.Close()
+			conf := testConfig(srv.URL)
+			conf.LocalCacheBytes = 4096
+			setConfig(conf)
+			for _, id := range []string{"req-1", "req-1", "", ""} {
+				obs, err := tc.fetch("trace", id)
+				require.NoError(t, err)
+				if tc.name == "meta" {
+					assert.Empty(t, obs.Input)
+					assert.Empty(t, obs.Output)
+					assert.False(t, obs.ContentSampled)
+				} else {
+					assert.Equal(t, `{"z":2,"a":1}`, obs.Input)
+					assert.Equal(t, "answer", obs.Output)
+				}
+			}
+			assert.EqualValues(t, 3, calls.Load())
+		})
+	}
+}
+
+func TestFetchObservationMergesPartialReads(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch r.URL.Query().Get("fields") {
+		case observationMetaFields:
+			_, _ = io.WriteString(w, `{"data":[{"id":"span","model":"test","metadata":{"request_id":"req"}}]}`)
+		case observationIOFields:
+			_, _ = io.WriteString(w, `{"data":[{"id":"span","input":"hi","output":"answer"}]}`)
+		default:
+			http.Error(w, "unexpected full fetch", 500)
+		}
+	}))
+	defer srv.Close()
+	prev := current()
+	defer setConfig(prev)
+	conf := testConfig(srv.URL)
+	conf.LocalCacheBytes = 4096
+	setConfig(conf)
+	for i, fetch := range []func(string, string) (*Observation, error){FetchObservationMeta, FetchObservationIO} {
+		for range 2 {
+			_, err := fetch("trace", "req")
+			require.NoError(t, err)
+		}
+		assert.EqualValues(t, i+1, calls.Load())
+	}
+	full, err := FetchObservationForRequest("trace", "req")
+	require.NoError(t, err)
+	assert.Equal(t, "test", full.Model)
+	assert.Equal(t, "hi", full.Input)
+	assert.Equal(t, "answer", full.Output)
+	assert.True(t, full.ContentSampled)
+	assert.Equal(t, "unknown", full.ContentFlag)
+	meta, err := FetchObservationMeta("trace", "req")
+	require.NoError(t, err)
+	assert.Empty(t, meta.Input)
+	assert.Empty(t, meta.Output)
+	assert.True(t, meta.ContentSampled)
+	assert.EqualValues(t, 2, calls.Load())
+
+	setConfig(conf)
+	_, err = FetchObservationIO("trace", "req")
+	require.NoError(t, err)
+	meta, err = FetchObservationMeta("trace", "req")
+	require.NoError(t, err)
+	assert.Empty(t, meta.Input)
+	assert.Empty(t, meta.Output)
+	assert.True(t, meta.ContentSampled)
+	assert.EqualValues(t, 4, calls.Load())
+
+	setConfig(testConfig(srv.URL))
+	for range 2 {
+		_, err = FetchObservationMeta("trace", "req")
+		require.NoError(t, err)
+	}
+	assert.EqualValues(t, 6, calls.Load())
+}
+
+// /io must request metadata so the explicit content_sampled=false flag wins
+// even when the body query is the only read (cache off, no request_id, or io
+// answering before meta): otherwise a contradictory row leaks stripped text.
+func TestFetchObservationIORespectedStrippedFlag(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		cache     int
+		requestID string
+	}{
+		{"cache+request", 4096, "req-1"},
+		{"cache-off", 0, "req-1"},
+		{"no-request-id", 4096, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prev := current()
+			defer setConfig(prev)
+			var query url.Values
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				query = r.URL.Query()
+				_, _ = io.WriteString(w, `{"data":[{"id":"span","input":"secret prompt","output":"secret answer","metadata":{"attributes.apiduo.content_sampled":false}}]}`)
+			}))
+			defer srv.Close()
+			conf := testConfig(srv.URL)
+			conf.LocalCacheBytes = tc.cache
+			setConfig(conf)
+
+			obs, err := FetchObservationIO("trace", tc.requestID)
+			require.NoError(t, err)
+			assert.Contains(t, query.Get("fields"), "metadata")
+			assert.Empty(t, obs.Input)
+			assert.Empty(t, obs.Output)
+			assert.Equal(t, "stripped", obs.ContentFlag)
+			assert.False(t, obs.ContentSampled)
+		})
 	}
 }

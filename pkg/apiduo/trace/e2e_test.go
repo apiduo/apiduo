@@ -8,8 +8,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // sink is a fake Langfuse OTLP endpoint. Records the last request body and
@@ -714,4 +718,69 @@ func TestOutputCarrierIsNotMixed(t *testing.T) {
 	if !strings.Contains(out, "流") {
 		t.Fatalf("frames must win for streams: %q", out)
 	}
+}
+
+func TestFlushCachesExportedObservation(t *testing.T) {
+	prev := current()
+	defer setConfig(prev)
+	s := newSink(t)
+	conf := testConfig(s.server.URL)
+	conf.LocalCacheBytes = 1 << 20
+	conf.BodyMode = BodyFull
+	conf.Release = "release-1"
+	conf.Environment = "staging"
+	setConfig(conf)
+	const req = "req-full"
+	sn := &Snapshot{
+		TraceID: TraceID(req), SpanID: SpanID(req), RequestID: req, Name: "chat test", Model: "test",
+		Group: "g", ChannelId: 3, TokenName: "reader", Format: "raw", Success: true,
+		StartUnixNano: 1_123_000_000, EndUnixNano: 3_623_000_000, TtftMs: 120,
+		ContentSampled: true, PromptTokens: 12, CompletionTokens: 4,
+		Input: []byte("sk-" + strings.Repeat("x", 20)), Output: []byte("answer user@example.org"),
+	}
+	worker := exporterFor(conf)
+	worker.flush(conf, []*Snapshot{sn})
+	full, err := FetchObservationForRequest(sn.TraceID, req)
+	require.NoError(t, err)
+	assert.Equal(t, &Observation{
+		ObservationID: SpanID(req), TraceID: sn.TraceID, RequestID: req, Name: "chat test", Model: "test",
+		Group: "g", ChannelID: "3", TokenName: "reader", Format: "raw", Type: "GENERATION", Level: "DEFAULT",
+		StartTime: "1970-01-01T00:00:01.123Z", EndTime: "1970-01-01T00:00:03.623Z", LatencySec: 2.5, TtftSec: 0.12,
+		ContentFlag: "sampled", ContentSampled: true, PromptTokens: 12, OutputTokens: 4,
+		Input: "[REDACTED:api_key]", Output: "answer [REDACTED:email]", Environment: "staging", Release: "release-1",
+	}, full)
+	meta, err := FetchObservationMeta(sn.TraceID, req)
+	require.NoError(t, err)
+	assert.Empty(t, meta.Input)
+	assert.Empty(t, meta.Output)
+	body, err := FetchObservationIO(sn.TraceID, req)
+	require.NoError(t, err)
+	assert.Equal(t, full, body)
+	require.Equal(t, 1, s.requestCount())
+	span := s.waitSpans(t, 1, time.Second)[0]
+	assert.Equal(t, attrValue(t, span, "langfuse.observation.input"), full.Input)
+	assert.Equal(t, attrValue(t, span, "langfuse.observation.output"), full.Output)
+
+	next := newSink(t)
+	ApplySettings(Settings{Endpoint: &EndpointSettings{Host: next.server.URL}})
+	worker.flush(conf, []*Snapshot{sn})
+	assert.Nil(t, currentConf.Load().cache.getFull(observationKey(sn.TraceID, req)))
+}
+
+func TestFlushDoesNotCacheRejectedBatch(t *testing.T) {
+	prev := current()
+	defer setConfig(prev)
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	conf := testConfig(srv.URL)
+	conf.LocalCacheBytes = 4096
+	setConfig(conf)
+	sn := &Snapshot{RequestID: "req", TraceID: TraceID("req"), SpanID: SpanID("req"), Input: []byte("unpublished")}
+	exporterFor(conf).flush(conf, []*Snapshot{sn})
+	assert.EqualValues(t, 2, attempts.Load())
+	assert.Nil(t, currentConf.Load().cache.getFull(observationKey(sn.TraceID, sn.RequestID)))
 }

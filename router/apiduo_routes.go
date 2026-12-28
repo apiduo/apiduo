@@ -228,6 +228,8 @@ func registerApiduoTrace(g *gin.RouterGroup) {
 	// wildcard segment share a level, so /apiduo/trace/:id cannot coexist with
 	// /apiduo/trace/config.
 	g.GET("/apiduo/trace/detail/:trace_id", middleware.AdminAuth(), controller.GetApiduoTraceDetail)
+	g.GET("/apiduo/trace/detail/:trace_id/meta", middleware.AdminAuth(), controller.GetApiduoTraceMeta)
+	g.GET("/apiduo/trace/detail/:trace_id/io", middleware.AdminAuth(), controller.GetApiduoTraceIO)
 	// 图片外置后的唯一公开入口：URL 写在 span 正文里，Langfuse 是从另一个
 	// 源、没有 apiduo 会话去加载它的。id 由 Langfuse 按内容生成、不可枚举。
 	g.GET("/apiduo/trace/media/:media_id", controller.GetApiduoTraceMedia)

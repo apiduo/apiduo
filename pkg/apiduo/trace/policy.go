@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -202,11 +203,40 @@ func sampleByTrace(traceID, salt string, rate int) bool {
 	return int(binary.BigEndian.Uint32(sum[:4])%100) < rate
 }
 
+// Periodic option sync rebuilds rules and locations even if their settings are unchanged.
+func (c *Config) sameSettings(other *Config) bool {
+	if c.ParentBased != other.ParentBased || !slices.Equal(c.TraceViewerUserIDs, other.TraceViewerUserIDs) ||
+		c.BodyMode != other.BodyMode || c.HeadBytes != other.HeadBytes || c.TailBytes != other.TailBytes ||
+		c.FullMaxBytes != other.FullMaxBytes || c.ErrorSampleRate != other.ErrorSampleRate ||
+		c.Redact != other.Redact || c.Environment != other.Environment ||
+		c.Host != other.Host || c.ConsoleURL != other.ConsoleURL {
+		return false
+	}
+	loc := c.Location
+	if loc == nil {
+		loc = time.Local
+	}
+	if loc.String() != other.Location.String() || c.Policy == nil ||
+		c.Policy.Defaults != other.Policy.Defaults || len(c.Policy.Rules) != len(other.Policy.Rules) {
+		return false
+	}
+	for i := range c.Policy.Rules {
+		a, b := &c.Policy.Rules[i], &other.Policy.Rules[i]
+		if a.Rates != b.Rates || a.Exclude != b.Exclude || a.HasWindow != b.HasWindow ||
+			a.StartMinute != b.StartMinute || a.EndMinute != b.EndMinute ||
+			!slices.Equal(a.Models, b.Models) || !slices.Equal(a.Days, b.Days) {
+			return false
+		}
+	}
+	return true
+}
+
 // ApplySettings swaps the console-controlled knobs in atomically. Rates are
 // clamped and rules recompiled, so a hand-edited option row cannot widen a
 // range or leave stale lookups behind.
 func ApplySettings(s Settings) {
-	base := *current()
+	previous := current()
+	base := *previous
 	rules := make([]Rule, 0, len(s.Rules))
 	for _, rule := range s.Rules {
 		compiled := Rule{
@@ -242,21 +272,14 @@ func ApplySettings(s Settings) {
 		base.Environment = strings.TrimSpace(s.Quality.Environment)
 	}
 	if s.Endpoint != nil {
-		host := strings.TrimRight(strings.TrimSpace(s.Endpoint.Host), "/")
-		console := strings.TrimRight(strings.TrimSpace(s.Endpoint.ConsoleURL), "/")
-		// A change of export target cannot be applied to a worker that already
-		// captured the old one: its route is fixed for the lifetime of the
-		// goroutine, on purpose (a stale worker must never be re-aimed
-		// mid-flight, or a batch queued for the canary lands in production).
-		// Dropping the exporter makes the next enqueue build a worker aimed at
-		// the new endpoint; the old goroutine drains what it already holds and
-		// blocks forever on a channel nobody feeds — one idle goroutine per
-		// endpoint change, which is a fair price for not restarting the gateway.
-		if host != base.Host {
-			resetExporter(&base)
-		}
-		base.Host = host
-		base.ConsoleURL = console
+		base.Host = strings.TrimRight(strings.TrimSpace(s.Endpoint.Host), "/")
+		base.ConsoleURL = strings.TrimRight(strings.TrimSpace(s.Endpoint.ConsoleURL), "/")
+	}
+	if previous.sameSettings(&base) {
+		return
+	}
+	if previous.Host != base.Host {
+		resetExporter(&base)
 	}
 	currentConf.Store(&base)
 	enabledFast.Store(base.Enabled)

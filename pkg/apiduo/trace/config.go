@@ -82,6 +82,8 @@ type Config struct {
 	// the read has to cover an object-store round trip on the Langfuse side,
 	// not just the gateway's upload of a batch.
 	FetchTimeoutSeconds int
+	IOTimeoutSeconds    int // Dedicated deadline for the body-only read.
+	LocalCacheBytes     int // Estimated observation bytes per process. Zero disables caching.
 	QueueMeta           int
 	QueueContent        int
 	FlushIntervalMS     int  // batch window; tests shorten it
@@ -109,6 +111,8 @@ const (
 	// ~2.3s per read. The query itself is milliseconds — this budget is for
 	// the blob round-trip and loaded-host tail, not for ClickHouse.
 	defaultFetchTimeoutSeconds = 12
+	defaultIOTimeoutSeconds    = 30
+	defaultLocalCacheBytes     = 64 << 20
 	defaultSampleRate          = 100
 	defaultErrorRate           = 100
 	// MaxBodyWindowBytes caps head+tail when the window arrives from the
@@ -246,6 +250,18 @@ func (c Config) FetchTimeout() time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
+func (c Config) IOTimeout() time.Duration {
+	seconds := c.IOTimeoutSeconds
+	if seconds <= 0 {
+		seconds = defaultIOTimeoutSeconds
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+func (c Config) LocalCacheLimit() int {
+	return c.LocalCacheBytes
+}
+
 // EnvDefaultBodyWindow is the head/tail pair the environment asks for.
 func EnvDefaultBodyWindow() (head, tail int) {
 	return envInt("LANGFUSE_BODY_HEAD_BYTES", defaultHeadBytes),
@@ -305,6 +321,8 @@ func loadFromEnv() *Config {
 		FullMaxBytes:        EnvDefaultBodyFullCap(),
 		TimeoutSeconds:      envInt("LANGFUSE_TIMEOUT_SECONDS", defaultTimeoutSeconds),
 		FetchTimeoutSeconds: envInt("LANGFUSE_FETCH_TIMEOUT_SECONDS", defaultFetchTimeoutSeconds),
+		IOTimeoutSeconds:    envInt("LANGFUSE_IO_FETCH_TIMEOUT_SECONDS", defaultIOTimeoutSeconds),
+		LocalCacheBytes:     envInt("LANGFUSE_LOCAL_CACHE_BYTES", defaultLocalCacheBytes),
 		QueueMeta:           envInt("LANGFUSE_QUEUE_META", defaultQueueMeta),
 		QueueContent:        envInt("LANGFUSE_QUEUE_CONTENT", defaultQueueContent),
 		FlushIntervalMS:     envInt("LANGFUSE_FLUSH_INTERVAL_MS", 5000),
@@ -344,9 +362,24 @@ func (c Config) ReleaseName() string {
 	return ""
 }
 
+type traceRuntime struct {
+	*Config
+	cache *observationCache
+}
+
+type configStore struct {
+	atomic.Pointer[traceRuntime]
+}
+
+// Both setConfig and ApplySettings publish here. Swap the cache with its config
+// so in-flight reads and exports cannot repopulate it under a new host or redaction policy.
+func (s *configStore) Store(c *Config) {
+	s.Pointer.Store(&traceRuntime{Config: c, cache: newObservationCache(c.LocalCacheLimit())})
+}
+
 var (
 	configOnce   sync.Once
-	currentConf  atomic.Pointer[Config]
+	currentConf  configStore
 	enabledFast  atomic.Bool
 	shutdownOnce sync.Once
 )
@@ -385,7 +418,7 @@ func current() *Config {
 		}
 		enabledFast.Store(currentConf.Load().Enabled)
 	})
-	return currentConf.Load()
+	return currentConf.Load().Config
 }
 
 // setConfig installs a config for tests. It also (re)binds the fast gate and

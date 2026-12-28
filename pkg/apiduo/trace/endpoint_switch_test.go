@@ -3,6 +3,9 @@ package trace
 import (
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // The export endpoint used to be environment-only, on the theory that a
@@ -87,5 +90,101 @@ func TestUnrelatedSaveKeepsTheExporter(t *testing.T) {
 	}
 	if got := CurrentConfig().Environment; got != "staging" {
 		t.Fatalf("quality settings must still apply: %q", got)
+	}
+}
+
+// A request that captured the old config just before a switch must not
+// resurrect the old endpoint as the global exporter (and must not make every
+// interleaved request rebuild a worker). The live route always wins.
+func TestStaleConfigCannotResurrectOldExporter(t *testing.T) {
+	prev := current()
+	defer setConfig(prev)
+	oldSink, nextSink := newSink(t), newSink(t)
+	oldConf, nextConf := testConfig(oldSink.server.URL), testConfig(nextSink.server.URL)
+	oldConf.FlushIntervalMS, nextConf.FlushIntervalMS = 20, 20
+
+	setConfig(oldConf)
+	oldExp := exporterFor(oldConf)
+	// Flush nothing; the switch retires the old exporter.
+
+	setConfig(nextConf)
+	liveExp := exporterFor(nextConf)
+
+	// Simulate a request that still holds oldConf and finalizes after the
+	// switch. It must get the live exporter, not an old-route exporter.
+	staleExp := exporterFor(oldConf)
+	require.Same(t, liveExp, staleExp)
+	require.True(t, oldExp.retired.Load())
+
+	staleExp.enqueue(&Snapshot{
+		TraceID: TraceID("after"), SpanID: SpanID("after"), RequestID: "after",
+		Name: "after", Success: true,
+	})
+	spans := nextSink.waitSpans(t, 1, 3*time.Second)
+	assert.Equal(t, "after", spans[0]["name"])
+	assert.Zero(t, oldSink.requestCount(), "stale config must not send to the old endpoint")
+
+	// Interleaving old-config calls must keep the live exporter identity stable.
+	require.Same(t, liveExp, exporterFor(oldConf))
+	require.Same(t, liveExp, exporterFor(nextConf))
+}
+
+// A retired worker flushes what was already queued, then exits instead of
+// idling forever on its ticker. New requests only reach the new endpoint.
+func TestRetiredWorkerDrainsAndExits(t *testing.T) {
+	prev := current()
+	defer setConfig(prev)
+	oldSink, nextSink := newSink(t), newSink(t)
+	oldConf, nextConf := testConfig(oldSink.server.URL), testConfig(nextSink.server.URL)
+	oldConf.FlushIntervalMS = 60
+	nextConf.FlushIntervalMS = 20
+
+	setConfig(oldConf)
+	oldExp := exporterFor(oldConf)
+	oldExp.enqueue(&Snapshot{
+		TraceID: TraceID("pending"), SpanID: SpanID("pending"), RequestID: "pending",
+		Name: "pending", Success: true,
+	})
+	// Switch before the old worker's first tick: its queued span must still
+	// be drained to the old sink, then the worker exits.
+	setConfig(nextConf)
+
+	oldSpans := oldSink.waitSpans(t, 1, 3*time.Second)
+	assert.Equal(t, "pending", oldSpans[0]["name"])
+
+	exporterFor(nextConf).enqueue(&Snapshot{
+		TraceID: TraceID("new"), SpanID: SpanID("new"), RequestID: "new",
+		Name: "new", Success: true,
+	})
+	nextSink.waitSpans(t, 1, 3*time.Second)
+
+	before := oldSink.requestCount()
+	time.Sleep(300 * time.Millisecond)
+	assert.Equal(t, before, oldSink.requestCount(), "retired worker must not keep polling the old endpoint")
+}
+
+// exporterFor trusts the live config. Changing any routing field on the live
+// config (even without resetExporter) must rebuild the exporter and retire
+// the previous one.
+func TestExporterRouteIdentity(t *testing.T) {
+	prev := current()
+	defer setConfig(prev)
+	conf := testConfig("http://unused")
+	setConfig(conf)
+	before := exporterFor(conf)
+	for _, change := range []func(*Config){
+		func(c *Config) { c.PublicKey = "new-public" },
+		func(c *Config) { c.SecretKey = "sk-change-me" },
+		func(c *Config) { c.ProjectID = "new-project" },
+		func(c *Config) { c.Host = "http://other-unused" },
+	} {
+		next := *conf
+		change(&next)
+		// Publish without resetExporter to exercise exporterFor's own route check.
+		currentConf.Store(&next)
+		after := exporterFor(&next)
+		assert.NotSame(t, before, after)
+		assert.True(t, before.retired.Load(), "replaced exporter must be retired")
+		conf, before = &next, after
 	}
 }

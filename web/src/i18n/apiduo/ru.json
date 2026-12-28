@@ -1709,6 +1709,7 @@
     "Your discount": "Ваша скидка",
     "Offer display": "Показ предложений",
     "Hide offer display": "Скрыть предложения",
-    "Hide offer tickets and struck-through base prices on cards, rows and details, e.g. 80% off or +60% | 1.6×.": "Скрывает значки скидок и зачёркнутые базовые цены в карточках, строках и подробностях (например, 80% off или +60% | 1,6×)."
+    "Hide offer tickets and struck-through base prices on cards, rows and details, e.g. 80% off or +60% | 1.6×.": "Скрывает значки скидок и зачёркнутые базовые цены в карточках, строках и подробностях (например, 80% off или +60% | 1,6×).",
+    "Loading request and response…": "Загрузка запроса и ответа…"
   }
 }

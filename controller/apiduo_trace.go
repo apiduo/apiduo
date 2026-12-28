@@ -75,6 +75,18 @@ func GetApiduoTraceConfig(c *gin.Context) {
 // explains in words — a 404 would surface as a generic fetch failure and send
 // the operator hunting for a bug.
 func GetApiduoTraceDetail(c *gin.Context) {
+	serveApiduoTrace(c, trace.FetchObservationForRequest)
+}
+
+func GetApiduoTraceMeta(c *gin.Context) {
+	serveApiduoTrace(c, trace.FetchObservationMeta)
+}
+
+func GetApiduoTraceIO(c *gin.Context) {
+	serveApiduoTrace(c, trace.FetchObservationIO)
+}
+
+func serveApiduoTrace(c *gin.Context, fetch func(string, string) (*trace.Observation, error)) {
 	if c.GetInt("role") < common.RoleRootUser && !trace.TraceViewerAllowed(c.GetInt("id")) {
 		c.JSON(http.StatusForbidden, gin.H{
 			"success": false,
@@ -97,7 +109,7 @@ func GetApiduoTraceDetail(c *gin.Context) {
 		return
 	}
 
-	obs, err := trace.FetchObservationForRequest(id, requestID)
+	obs, err := fetch(id, requestID)
 	switch {
 	case errors.Is(err, trace.ErrTraceDisabled):
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": nil, "reason": "disabled"})

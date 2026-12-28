@@ -1765,6 +1765,7 @@
     "Your discount": "個人折扣",
     "Offer display": "優惠展示",
     "Hide offer display": "隱藏優惠展示",
-    "Hide offer tickets and struck-through base prices on cards, rows and details, e.g. 80% off or +60% | 1.6×.": "隱藏模型卡片、表格與詳情頁上的優惠票券與劃線基準價（如 -80% | 2 折、+60% | 1.6×）。"
+    "Hide offer tickets and struck-through base prices on cards, rows and details, e.g. 80% off or +60% | 1.6×.": "隱藏模型卡片、表格與詳情頁上的優惠票券與劃線基準價（如 -80% | 2 折、+60% | 1.6×）。",
+    "Loading request and response…": "正在載入請求與回應…"
   }
 }

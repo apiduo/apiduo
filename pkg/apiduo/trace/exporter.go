@@ -29,6 +29,8 @@ const (
 )
 
 type exporter struct {
+	route        Config
+	retired      atomic.Bool
 	queueMeta    chan *Snapshot
 	queueContent chan *Snapshot
 
@@ -46,31 +48,54 @@ var (
 	defaultsOnce sync.Once
 )
 
-// exporterFor returns the exporter for the current config, building it (and
-// its queues) on first use. Tests swap configs via setConfig, which resets
-// the exporter.
+func (c *Config) sameExportRoute(other *Config) bool {
+	return c.Host == other.Host && c.PublicKey == other.PublicKey &&
+		c.SecretKey == other.SecretKey && c.ProjectID == other.ProjectID
+}
+
+// exporterFor returns the exporter for the LIVE export route. The conf
+// argument is only a fallback for the degenerate case where no config has
+// been loaded yet: a request that captured the previous config just before a
+// switch must never resurrect the old endpoint as the global exporter (that
+// would alternate currentExp between old and new on every interleaved
+// request and leak a worker per rebuild). Such a request's span enters the
+// live exporter, while a worker that was already running when the switch
+// happened is retired and exits after draining its queue (see resetExporter).
 func exporterFor(conf *Config) *exporter {
 	exporterMu.Lock()
 	defer exporterMu.Unlock()
-	if currentExp == nil || cap(currentExp.queueMeta) != conf.QueueMeta || cap(currentExp.queueContent) != conf.QueueContent {
+	live := current()
+	if live == nil {
+		live = conf
+	}
+	if currentExp == nil || !currentExp.route.sameExportRoute(live) ||
+		cap(currentExp.queueMeta) != live.QueueMeta || cap(currentExp.queueContent) != live.QueueContent ||
+		currentExp.retired.Load() {
+		if currentExp != nil {
+			currentExp.retired.Store(true)
+		}
 		currentExp = &exporter{
-			queueMeta:    make(chan *Snapshot, conf.QueueMeta),
-			queueContent: make(chan *Snapshot, conf.QueueContent),
+			route:        *live,
+			queueMeta:    make(chan *Snapshot, live.QueueMeta),
+			queueContent: make(chan *Snapshot, live.QueueContent),
 			client: &http.Client{
-				Timeout: time.Duration(conf.TimeoutSeconds) * time.Second,
+				Timeout: time.Duration(live.TimeoutSeconds) * time.Second,
 			},
 		}
 	}
 	return currentExp
 }
 
-// resetExporter drops the current exporter so a config change rebuilds the
-// queues. In-flight worker goroutines drain their old channels and exit
-// when they see them closed-or-empty at shutdown; losing the in-flight
-// batch on a config swap is acceptable (traces are expendable).
+// resetExporter retires the current exporter so a config change rebuilds the
+// queues for the next request. The retired worker keeps draining whatever is
+// already in its channels/batch and then exits from worker(); dropping the
+// reference here is what lets the old goroutine be collected.
 func resetExporter(conf *Config) {
 	exporterMu.Lock()
-	currentExp = nil
+	if currentExp != nil {
+		currentExp.retired.Store(true)
+		currentExp = nil
+	}
 	exporterMu.Unlock()
 }
 
@@ -91,7 +116,7 @@ func (e *exporter) enqueue(sn *Snapshot) {
 		}
 		e.maybeWarnDrops()
 	}
-	e.startOnce.Do(func() { go e.worker(conf) })
+	e.startOnce.Do(func() { go e.worker(&e.route) })
 }
 
 func (e *exporter) maybeWarnDrops() {
@@ -140,6 +165,12 @@ func (e *exporter) worker(conf *Config) {
 		}
 		if len(batch) == 0 {
 			ticked = false
+			// A retired worker with an empty batch and empty queues has
+			// nothing left to drain (the drain loop above only breaks on its
+			// default branch when both channels are empty).
+			if e.retired.Load() {
+				return
+			}
 			continue
 		}
 		// Flush when the batch is full, when the interval elapsed, or when
@@ -150,6 +181,9 @@ func (e *exporter) worker(conf *Config) {
 			e.flush(conf, batch)
 			batch, batchBytes = nil, 0
 			ticked = false
+			if e.retired.Load() && len(e.queueMeta) == 0 && len(e.queueContent) == 0 {
+				return
+			}
 		}
 	}
 }
@@ -172,20 +206,26 @@ func snapshotByteSize(sn *Snapshot) int {
 func (e *exporter) flush(route *Config, batch []*Snapshot) {
 	// Two configs, two lifetimes:
 	//
-	// Routing (host, credentials) belongs to the config this worker was
-	// started with. Those only change with a restart, and a stale worker
-	// must never be re-aimed at a different endpoint mid-flight — tests
-	// swap sinks, and an operator's canary host must not receive batches
-	// queued for the old one.
+	// Keep the worker's original route so a switch cannot redirect queued spans.
 	//
 	// Per-export decisions (redaction, environment tag, release) are read
 	// live, because the console edits them and an operator who turns
 	// redaction ON must not have to restart the process for it to take
 	// effect — a compliance switch that needs a deploy is a compliance
 	// switch that will be wrong for a while.
-	body := BuildExportBodyWithMedia(liveExportConfig(route), batch)
+	state := currentConf.Load()
+	conf := liveExportConfig(route)
+	// A retired worker can still drain its previous endpoint's queue.
+	cacheable := conf.LocalCacheLimit() > 0 && conf.sameExportRoute(state.Config)
+	body, observations := buildExportBatch(conf, batch, cacheable)
 	if err := e.post(route, body); err != nil {
 		log.Printf("[apiduo-trace] export failed (%d spans dropped after retry): %v", len(batch), err)
+		return
+	}
+	for _, obs := range observations {
+		if obs.RequestID != "" && obs.TraceID != "" {
+			state.cache.putFull(observationKey(obs.TraceID, obs.RequestID), obs)
+		}
 	}
 }
 

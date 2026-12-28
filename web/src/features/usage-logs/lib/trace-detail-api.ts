@@ -25,6 +25,10 @@ For commercial licensing, please contact support@quantumnous.com
  *   2. The shape below is a whitelist mirrored from pkg/apiduo/trace/fetch.go,
  *      not the Langfuse payload. Keeping both sides in one small file makes a
  *      mismatch obvious during review.
+ *   3. The read is split into two calls: metadata (a fraction of a KB, drawn
+ *      immediately) and the request/response body (up to several MB in
+ *      body_mode=full, fetched separately so a slow body never blocks the
+ *      metrics or turns into a timeout for the whole drawer).
  */
 import { api } from '@/lib/api'
 
@@ -48,6 +52,12 @@ export interface TraceObservation {
   environment: string
   release: string
   content_sampled: boolean
+  /**
+   * Tri-state counterpart of content_sampled: "sampled" / "stripped" when the
+   * span carries the flag, "unknown" on spans written before the flag existed.
+   * Optional so an older backend stays readable.
+   */
+  content_flag?: 'sampled' | 'stripped' | 'unknown'
   request_id: string
   channel_id: string
   group: string
@@ -65,17 +75,55 @@ export interface TraceDetailResult {
   reason?: 'disabled' | 'not_found'
 }
 
-export async function getTraceDetail(
+async function getTracePath(
   traceId: string,
+  suffix: '' | '/meta' | '/io',
   requestId?: string
 ): Promise<TraceDetailResult> {
-  const query = requestId
-    ? `?request_id=${encodeURIComponent(requestId)}`
-    : ''
+  const query = requestId ? `?request_id=${encodeURIComponent(requestId)}` : ''
   const res = await api.get<{
     success: boolean
     data?: TraceObservation | null
     reason?: 'disabled' | 'not_found'
-  }>(`/api/apiduo/trace/detail/${encodeURIComponent(traceId)}${query}`)
+  }>(
+    `/api/apiduo/trace/detail/${encodeURIComponent(traceId)}${suffix}${query}`,
+    {
+      // The component dedupes by full scope (session + target + trace +
+      // request). The shared axios layer dedupes by URL only, which could hand
+      // back an in-flight response from a previous session or export target.
+      disableDuplicate: true,
+    }
+  )
   return { observation: res.data?.data ?? null, reason: res.data?.reason }
+}
+
+/**
+ * Legacy single-call read (full observation). Kept so a new frontend can fall
+ * back to it when an older backend answers 404 for /meta and /io during a
+ * rolling deploy or a rollback.
+ */
+export function getTraceDetail(
+  traceId: string,
+  requestId?: string
+): Promise<TraceDetailResult> {
+  return getTracePath(traceId, '', requestId)
+}
+
+/** Metadata without prompt/response: small, fast, enough to draw the metrics. */
+export function getTraceMeta(
+  traceId: string,
+  requestId?: string
+): Promise<TraceDetailResult> {
+  return getTracePath(traceId, '/meta', requestId)
+}
+
+/**
+ * Request/response body only. Can take seconds (and several MB) in full mode;
+ * callers render it when it arrives instead of holding the drawer on it.
+ */
+export function getTraceIO(
+  traceId: string,
+  requestId?: string
+): Promise<TraceDetailResult> {
+  return getTracePath(traceId, '/io', requestId)
 }

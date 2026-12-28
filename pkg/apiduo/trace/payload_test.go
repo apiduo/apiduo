@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // The OTLP body must be valid JSON with the fields Langfuse maps. Parse it
@@ -360,4 +363,43 @@ func TestClipPayloadLeavesFittingTextAlone(t *testing.T) {
 	if clipped || got != "hello" {
 		t.Fatalf("got %q clipped=%v", got, clipped)
 	}
+}
+
+func TestExportBatchSharesRewrittenMedia(t *testing.T) {
+	resetMediaState()
+	t.Cleanup(resetMediaState)
+	ms := newMediaServer(t)
+	conf := mediaConf(ms.URL)
+	sn := &Snapshot{
+		TraceID: TraceID("req"), RequestID: "req", SpanID: SpanID("req"), Format: "openai_image",
+		Output:      []byte(fmt.Sprintf(`{"b64_json":"%s"}`, fmt.Sprintf(inlineMediaPlaceholder, 0))),
+		InlineMedia: []InlineMediaBlob{{Slot: 0, Raw: noisePNG(t, 120, 120)}},
+		Success:     true, ContentSampled: true,
+	}
+	body, obs := buildExportBatch(conf, []*Snapshot{sn}, true)
+	require.Len(t, obs, 1)
+	spans := decodeSpans(t, body)
+	require.Len(t, spans, 1)
+	assert.Equal(t, attrValue(t, spans[0], "langfuse.observation.output"), obs[0].Output)
+	assert.Contains(t, obs[0].Output, conf.MediaBaseURL+"/api/apiduo/trace/media/"+ms.mediaID+".png")
+	assert.EqualValues(t, 1, ms.creates.Load())
+	assert.EqualValues(t, 1, ms.puts.Load())
+	assert.EqualValues(t, 1, ms.patches.Load())
+}
+
+func TestExportBatchStrippedError(t *testing.T) {
+	conf := &Config{}
+	sn := &Snapshot{TraceID: TraceID("req"), RequestID: "req", SpanID: SpanID("req"), ErrorText: "upstream failed"}
+	batch := []*Snapshot{sn}
+	body, obs := buildExportBatch(conf, batch, true)
+	assert.Equal(t, BuildExportBody(conf, batch), body)
+	assert.Equal(t, BuildExportBodyWithMedia(conf, batch), body)
+	require.Len(t, obs, 1)
+	assert.Equal(t, "ERROR", obs[0].Level)
+	assert.Equal(t, sn.ErrorText, obs[0].StatusMessage)
+	assert.Empty(t, obs[0].StartTime)
+	assert.Empty(t, obs[0].EndTime)
+	assert.Empty(t, obs[0].ChannelID)
+	assert.Equal(t, "stripped", obs[0].ContentFlag)
+	assert.False(t, obs[0].ContentSampled)
 }

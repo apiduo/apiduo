@@ -28,6 +28,8 @@ For commercial licensing, please contact support@quantumnous.com
 export interface TraceConfig {
   enabled: boolean
   host: string
+  /** Actual export target (LANGFUSE_HOST); may differ from host (console URL). */
+  export_host?: string
   project_id: string
   body_mode: 'off' | 'headtail' | 'full'
   sample_rate: number

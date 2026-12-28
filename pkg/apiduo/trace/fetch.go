@@ -37,7 +37,7 @@ var ErrObservationNotFound = errors.New("observation not found")
 // operator understands. So we map explicitly instead of passing the payload
 // through: a Langfuse field rename then breaks compilation here, not the UI.
 type Observation struct {
-	// ObservationID is the Langfuse "t-…" span id. The trace id alone opens
+	// ObservationID is the Langfuse span id. The trace id alone opens
 	// the trace list page; this is what makes the peek URL land on the exact
 	// span, which is where the prompt/answer actually live.
 	ObservationID string `json:"observation_id"`
@@ -66,7 +66,8 @@ type Observation struct {
 	// ContentSampled is false when metadata sampling kept the span but content
 	// sampling stripped input/output. The drawer must say so explicitly —
 	// an empty prompt otherwise reads as a capture bug.
-	ContentSampled bool `json:"content_sampled"`
+	ContentSampled bool   `json:"content_sampled"`
+	ContentFlag    string `json:"content_flag"` // sampled, stripped, or unknown for older spans.
 
 	// The dimensions ops filters on. Empty when the span predates the
 	// langfuse.trace.metadata.* mapping.
@@ -81,33 +82,41 @@ type Observation struct {
 // "absent" from "zero" for the numeric fields, because a 0-second TTFT and a
 // missing TTFT mean different things to the UI.
 type rawObservation struct {
-	ID               string         `json:"id"`
-	TraceID          string         `json:"traceId"`
-	Type             string         `json:"type"`
-	Name             string         `json:"name"`
-	Level            string         `json:"level"`
-	StatusMessage    string         `json:"statusMessage"`
-	StartTime        string         `json:"startTime"`
-	EndTime          string         `json:"endTime"`
-	Latency          *float64       `json:"latency"`
-	TimeToFirstToken *float64       `json:"timeToFirstToken"`
-	Model            string         `json:"model"`
-	Input            any            `json:"input"`
-	Output           any            `json:"output"`
-	InputUsage       int64          `json:"inputUsage"`
-	OutputUsage      int64          `json:"outputUsage"`
-	Environment      string         `json:"environment"`
-	Release          string         `json:"release"`
-	Metadata         map[string]any `json:"metadata"`
-	IsRoot           bool           `json:"isRootObservation"`
-	ParentID         *string        `json:"parentObservationId"`
+	ID               string          `json:"id"`
+	TraceID          string          `json:"traceId"`
+	Type             string          `json:"type"`
+	Name             string          `json:"name"`
+	Level            string          `json:"level"`
+	StatusMessage    string          `json:"statusMessage"`
+	StartTime        string          `json:"startTime"`
+	EndTime          string          `json:"endTime"`
+	Latency          *float64        `json:"latency"`
+	TimeToFirstToken *float64        `json:"timeToFirstToken"`
+	Model            string          `json:"model"`
+	Input            json.RawMessage `json:"input"`
+	Output           json.RawMessage `json:"output"`
+	InputUsage       int64           `json:"inputUsage"`
+	OutputUsage      int64           `json:"outputUsage"`
+	Environment      string          `json:"environment"`
+	Release          string          `json:"release"`
+	Metadata         map[string]any  `json:"metadata"`
+	IsRoot           bool            `json:"isRootObservation"`
+	ParentID         *string         `json:"parentObservationId"`
 }
 
 // observationFields is the minimum field set that still carries input, output,
 // usage, model and metadata. Without it the v2 list endpoint returns a summary
 // row only (the same fields the table shows), which is useless for a detail
 // view. Order matters to Langfuse's parser, not to us.
-const observationFields = "basic,io,usage,metadata,model,time,trace_context"
+const (
+	observationFields     = "basic,io,usage,metadata,model,time,trace_context"
+	observationMetaFields = "basic,usage,metadata,model,time,trace_context"
+	// metadata must ride along with io: the content_sampled flag lives there,
+	// and without it a cold /io read (cache disabled, no request_id, or io
+	// answering before meta) would classify an explicitly stripped span as
+	// "unknown" and return its body.
+	observationIOFields = "basic,io,metadata"
+)
 
 // FetchObservation returns the span that represents one request when only its
 // trace id is known. Prefer FetchObservationForRequest whenever the log row's
@@ -134,15 +143,44 @@ func FetchObservation(traceID string) (*Observation, error) {
 // behind a fixed 4 MB limit made that trace fail as a JSON parse error while
 // the row we wanted sat complete in the first few hundred kilobytes.
 func FetchObservationForRequest(traceID, requestID string) (*Observation, error) {
-	conf := current()
+	return fetchObservation(traceID, requestID, observationFields, current().FetchTimeout())
+}
+
+func FetchObservationMeta(traceID, requestID string) (*Observation, error) {
+	return fetchObservation(traceID, requestID, observationMetaFields, current().FetchTimeout())
+}
+
+func FetchObservationIO(traceID, requestID string) (*Observation, error) {
+	return fetchObservation(traceID, requestID, observationIOFields, current().IOTimeout())
+}
+
+func fetchObservation(traceID, requestID, fields string, timeout time.Duration) (*Observation, error) {
+	conf := currentConf.Load()
 	if !conf.Enabled || conf.Host == "" || conf.PublicKey == "" || conf.SecretKey == "" {
 		return nil, ErrTraceDisabled
+	}
+
+	var key string
+	if requestID != "" && conf.LocalCacheLimit() > 0 {
+		key = observationKey(traceID, requestID)
+		var cached *Observation
+		switch fields {
+		case observationMetaFields:
+			cached = conf.cache.getMeta(key)
+		case observationIOFields:
+			cached = conf.cache.getBody(key)
+		default:
+			cached = conf.cache.getFull(key)
+		}
+		if cached != nil {
+			return cached, nil
+		}
 	}
 
 	endpoint := strings.TrimSuffix(conf.Host, "/") + "/api/public/v2/observations"
 	q := url.Values{}
 	q.Set("traceId", traceID)
-	q.Set("fields", observationFields)
+	q.Set("fields", fields)
 	if requestID != "" {
 		filter, err := requestIDFilter(requestID)
 		if err != nil {
@@ -165,7 +203,7 @@ func FetchObservationForRequest(traceID, requestID string) (*Observation, error)
 	req.Header.Set("Authorization", "Basic "+auth)
 	req.Header.Set("Accept", "application/json")
 
-	client := &http.Client{Timeout: conf.FetchTimeout()}
+	client := &http.Client{Timeout: timeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("langfuse unreachable: %w", err)
@@ -185,7 +223,7 @@ func FetchObservationForRequest(traceID, requestID string) (*Observation, error)
 	// had to cap memory because it materialized the whole page; streaming
 	// decodes one observation at a time, so the peak is one row — and a row is
 	// already bounded by the capture budget. Wall clock is bounded by
-	// FetchTimeout instead.
+	// the per-read timeout instead.
 	row, err := decodeRootObservation(resp.Body)
 	if errors.Is(err, ErrObservationNotFound) {
 		return nil, ErrObservationNotFound
@@ -194,7 +232,21 @@ func FetchObservationForRequest(traceID, requestID string) (*Observation, error)
 		return nil, fmt.Errorf("langfuse response: %w", err)
 	}
 
-	return mapObservation(row), nil
+	if fields == observationMetaFields {
+		row.Input, row.Output = nil, nil
+	}
+	obs := mapObservation(row)
+	if key != "" {
+		switch fields {
+		case observationMetaFields:
+			obs = conf.cache.putMeta(key, obs)
+		case observationIOFields:
+			obs = conf.cache.putBody(key, obs)
+		default:
+			obs = conf.cache.putFull(key, obs)
+		}
+	}
+	return obs, nil
 }
 
 // requestIDFilter builds the Langfuse v2 observations metadata filter that
@@ -311,8 +363,6 @@ func mapObservation(row rawObservation) *Observation {
 		StartTime:     row.StartTime,
 		EndTime:       row.EndTime,
 		Model:         row.Model,
-		Input:         anyToText(row.Input),
-		Output:        anyToText(row.Output),
 		PromptTokens:  row.InputUsage,
 		OutputTokens:  row.OutputUsage,
 		Environment:   row.Environment,
@@ -337,30 +387,43 @@ func mapObservation(row rawObservation) *Observation {
 	// Content sampling is a tri-state: true, false, or absent (span written by
 	// a build before the flag existed). Absence falls back to "did we get any
 	// text", which is the only signal available then.
-	if sampled, ok := metaBool(meta, "attributes.apiduo.content_sampled"); ok {
+	sampled, explicit := metaBool(meta, "attributes.apiduo.content_sampled")
+	if explicit {
+		obs.ContentFlag = contentFlag(sampled)
 		obs.ContentSampled = sampled
-	} else {
+		if !sampled {
+			return obs
+		}
+	}
+	obs.Input, obs.Output = rawToText(row.Input), rawToText(row.Output)
+	if !explicit {
+		obs.ContentFlag = "unknown"
 		obs.ContentSampled = obs.Input != "" || obs.Output != ""
 	}
 
 	return obs
 }
 
-// anyToText flattens a JSON field that Langfuse may store as a string or as a
-// decoded object. Objects are re-encoded compactly: the drawer shows JSON.
-func anyToText(v any) string {
-	switch x := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return x
-	default:
-		b, err := json.Marshal(x)
-		if err != nil {
-			return ""
-		}
-		return string(b)
+func contentFlag(sampled bool) string {
+	if sampled {
+		return "sampled"
 	}
+	return "stripped"
+}
+
+// Keep structured JSON intact, including numbers that would lose precision as float64.
+func rawToText(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	if raw[0] != '"' {
+		return string(raw)
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return ""
+	}
+	return text
 }
 
 // metaString reads one metadata key as text. Langfuse stores our numeric

@@ -45,6 +45,7 @@ import {
 } from '@/components/ui/sheet'
 import { formatLogQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { LOG_TYPE_ENUM } from '../constants'
 import type { UsageLog } from '../data/schema'
@@ -58,6 +59,8 @@ import { parseLogOther } from '../lib/format'
 import { scanMedia } from '../lib/payload-media'
 import {
   getTraceDetail,
+  getTraceIO,
+  getTraceMeta,
   type TraceDetailResult,
   type TraceObservation,
 } from '../lib/trace-detail-api'
@@ -75,9 +78,11 @@ function traceIdOf(log: UsageLog): string {
 
 // The drawer is per log row, not per trace: an agent conversation often reuses
 // one trace id for every request, so two rows sharing a trace id must not
-// share the observation or the cache entry.
-function traceKey(traceId: string, requestId: string): string {
-  return requestId ? `${traceId}:${requestId}` : traceId
+// share the observation or the cache entry. The scope prefix binds entries to
+// the auth session and the Langfuse target so a SPA logout/login or a target
+// switch can never serve a previous session's cached body.
+function traceKey(scope: string, traceId: string, requestId: string): string {
+  return requestId ? `${scope}|${traceId}:${requestId}` : `${scope}|${traceId}`
 }
 
 export function ApiduoTraceCell({
@@ -92,7 +97,14 @@ export function ApiduoTraceCell({
   const prefetchTimer = useRef<number | null>(null)
   const traceId = traceIdOf(log)
   const requestId = log.request_id?.trim() ?? ''
-  const cacheKey = traceKey(traceId, requestId)
+  const authScope = useAuthStore(
+    (state) => `${state.auth.user?.id ?? ''}:${state.auth.session?.sid ?? ''}`
+  )
+  const cacheKey = traceKey(
+    `${traceConfig.host}|${traceConfig.export_host ?? ''}|${traceConfig.project_id}|${authScope}`,
+    traceId,
+    requestId
+  )
   // Escape hatch. The drawer is a convenience built on top of Langfuse, so
   // when it cannot answer — backend down, trace split across two reads, a
   // payload shape it does not understand — the operator must still be able to
@@ -109,14 +121,18 @@ export function ApiduoTraceCell({
   )
 
   // 250 ms of dwell before spending a request: sweeping the cursor down the
-  // table should not fire one read per row it crosses.
+  // table should not fire one read per row it crosses. Only the metadata
+  // (a fraction of a KB) is prefetched; the body can be megabytes and is
+  // fetched on click so hovering never downloads payloads nobody opened.
   const schedulePrefetch = () => {
-    if (!traceId || traceCache.has(cacheKey)) return
+    // Rows without a request_id fall back to the full read (no cheap meta
+    // call), so hovering them must not download a multi-megabyte body.
+    if (!traceId || requestId === '' || traceMetaCache.has(cacheKey)) return
     if (prefetchTimer.current !== null) {
       window.clearTimeout(prefetchTimer.current)
     }
     prefetchTimer.current = window.setTimeout(() => {
-      loadTrace(cacheKey, traceId, requestId).catch(() => {
+      loadTraceMeta(cacheKey, traceId, requestId).catch(() => {
         // A prefetch that fails is silent: the click path reports the error.
       })
     }, 250)
@@ -187,59 +203,211 @@ export function ApiduoTraceCell({
 }
 
 /**
- * Session-scoped cache for opened traces.
+ * Session-scoped caches for opened traces, split by part.
  *
- * A trace is immutable once written, and reading one costs a blob-store
- * round-trip on the Langfuse side (the v4 exporter parks large bodies in
- * object storage, so a 48 KB input took ~2.3 s end to end). Opening the same
- * row twice — compare a request against its response, then re-open it — must
- * not pay that twice.
+ * A trace is immutable once written, and reading one costs a Langfuse round
+ * trip (worse in body_mode=full, where a single span carries megabytes of
+ * prompt/answer). Metadata is a fraction of a KB and is prefetched on hover;
+ * the body is fetched on click and cached separately, so re-opening the same
+ * row never pays for either twice.
  *
- * A plain Map with a size cap, not a time-based cache: entries never go stale,
+ * Plain Maps with a size cap, not time-based caches: entries never go stale,
  * they just get evicted when the reader has moved on.
  */
 const TRACE_CACHE_LIMIT = 20
-const traceCache = new Map<string, TraceDetailResult>()
-// Requests already on the wire, so a hovering cursor and a click cannot start
-// two reads of the same trace.
-const inflightTraces = new Map<string, Promise<TraceDetailResult>>()
-
-function rememberTrace(id: string, value: TraceDetailResult) {
-  if (traceCache.size >= TRACE_CACHE_LIMIT) {
-    const oldest = traceCache.keys().next().value
-    if (oldest !== undefined) traceCache.delete(oldest)
-  }
-  traceCache.set(id, value)
+interface TraceBody {
+  observationId: string
+  input: string
+  output: string
+  /** Present when the io read found no body row (as opposed to a body that is legitimately empty). */
+  reason?: 'disabled' | 'not_found'
 }
 
-/**
- * Single entry point for reading a trace: memory first, then the request that
- * is already running, then a new request.
- *
- * Langfuse answers in ~1.2 s even for an empty result (host load, not query
- * time), so the same trace must never be paid for twice — not by re-opening
- * the drawer, and not by hovering a row and then clicking it.
- */
-function loadTrace(
+function emptyBody(): TraceBody {
+  return { observationId: '', input: '', output: '' }
+}
+
+// Stripped spans have no body: either the backend's explicit tri-state flag,
+// or (older backend without content_flag) an explicit content_sampled=false.
+function isStrippedObs(obs: TraceObservation | null | undefined): boolean {
+  if (!obs) return false
+  if (obs.content_flag === 'stripped') return true
+  return obs.content_flag === undefined && !obs.content_sampled
+}
+
+function isDifferentObservation(obs: TraceObservation, body: TraceBody) {
+  return Boolean(
+    body.reason === undefined &&
+    obs.observation_id &&
+    body.observationId &&
+    obs.observation_id !== body.observationId
+  )
+}
+
+function metaOnly(obs: TraceObservation): TraceObservation {
+  return { ...obs, input: '', output: '' }
+}
+
+function bodyFromObservation(obs: TraceObservation): TraceBody {
+  if (isStrippedObs(obs)) {
+    return { observationId: obs.observation_id, input: '', output: '' }
+  }
+  return {
+    observationId: obs.observation_id,
+    input: obs.input,
+    output: obs.output,
+  }
+}
+
+const traceMetaCache = new Map<string, TraceDetailResult>()
+const traceBodyCache = new Map<string, TraceBody>()
+// Requests already on the wire, so a hovering cursor and a click cannot start
+// two reads of the same trace part. Legacy full reads are shared too: when a
+// new frontend meets an old backend (404 on /meta and /io), meta and body
+// await the same full response instead of downloading it twice.
+const inflightMeta = new Map<string, Promise<TraceDetailResult>>()
+const inflightIO = new Map<string, Promise<TraceBody>>()
+const inflightLegacy = new Map<string, Promise<TraceDetailResult>>()
+
+function rememberCapped<T>(cache: Map<string, T>, key: string, value: T) {
+  if (cache.size >= TRACE_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
+  cache.set(key, value)
+}
+
+// A new frontend can meet an older backend during a rolling deploy or a
+// rollback. /meta and /io do not exist there (404); the legacy full read does.
+function isRouteMissing(err: unknown): boolean {
+  const status = (err as { response?: { status?: number } } | null)?.response
+    ?.status
+  return status === 404
+}
+
+function loadTraceLegacy(
   cacheKey: string,
   traceId: string,
   requestId: string
 ): Promise<TraceDetailResult> {
-  const cached = traceCache.get(cacheKey)
+  const running = inflightLegacy.get(cacheKey)
+  if (running) return running
+  const request = getTraceDetail(traceId, requestId).finally(() => {
+    inflightLegacy.delete(cacheKey)
+  })
+  inflightLegacy.set(cacheKey, request)
+  return request
+}
+
+/**
+ * Single entry point for reading the metadata: memory first, then the request
+ * that is already running, then a new request. Only a real answer is cached:
+ * a "not found" would hide a trace that lands a second later when the export
+ * queue catches up. Cached metadata never carries a body.
+ */
+function loadTraceMeta(
+  cacheKey: string,
+  traceId: string,
+  requestId: string
+): Promise<TraceDetailResult> {
+  const cached = traceMetaCache.get(cacheKey)
   if (cached) return Promise.resolve(cached)
 
-  const running = inflightTraces.get(cacheKey)
+  const running = inflightMeta.get(cacheKey)
   if (running) return running
 
-  const request = getTraceDetail(traceId, requestId)
+  const request = getTraceMeta(traceId, requestId)
+    .catch((err: unknown) => {
+      if (!isRouteMissing(err)) throw err
+      return loadTraceLegacy(cacheKey, traceId, requestId).then((legacy) => {
+        if (!legacy.observation) return legacy
+        rememberCapped(
+          traceBodyCache,
+          cacheKey,
+          bodyFromObservation(legacy.observation)
+        )
+        return {
+          observation: metaOnly(legacy.observation),
+          reason: legacy.reason,
+        }
+      })
+    })
     .then((result) => {
-      if (result.observation) rememberTrace(cacheKey, result)
+      if (result.observation) {
+        rememberCapped(traceMetaCache, cacheKey, result)
+      }
       return result
     })
     .finally(() => {
-      inflightTraces.delete(cacheKey)
+      inflightMeta.delete(cacheKey)
     })
-  inflightTraces.set(cacheKey, request)
+  inflightMeta.set(cacheKey, request)
+  return request
+}
+
+/**
+ * Body read. A missing body keeps its reason instead of masquerading as an
+ * empty one: "stripped by sampling" and "the trace backend has no body row"
+ * are different facts. This loader never writes traceBodyCache on the normal
+ * path — only the sheet, after reconciling with the metadata (and its
+ * observation_id), may cache a body.
+ */
+function loadTraceBody(
+  cacheKey: string,
+  traceId: string,
+  requestId: string
+): Promise<TraceBody> {
+  const cached = traceBodyCache.get(cacheKey)
+  if (cached) return Promise.resolve(cached)
+
+  const running = inflightIO.get(cacheKey)
+  if (running) return running
+
+  const request = getTraceIO(traceId, requestId)
+    .then((result): TraceBody => {
+      const obs = result.observation
+      if (!obs) {
+        return {
+          observationId: '',
+          input: '',
+          output: '',
+          reason: result.reason ?? 'not_found',
+        }
+      }
+      return {
+        observationId: obs.observation_id,
+        input: obs.input,
+        output: obs.output,
+      }
+    })
+    .catch((err: unknown) => {
+      if (!isRouteMissing(err)) throw err
+      return loadTraceLegacy(cacheKey, traceId, requestId).then(
+        (legacy): TraceBody => {
+          if (!legacy.observation) {
+            return {
+              observationId: '',
+              input: '',
+              output: '',
+              reason: legacy.reason ?? 'not_found',
+            }
+          }
+          if (!traceMetaCache.has(cacheKey)) {
+            rememberCapped(traceMetaCache, cacheKey, {
+              observation: metaOnly(legacy.observation),
+              reason: legacy.reason,
+            })
+          }
+          const body = bodyFromObservation(legacy.observation)
+          rememberCapped(traceBodyCache, cacheKey, body)
+          return body
+        }
+      )
+    })
+    .finally(() => {
+      inflightIO.delete(cacheKey)
+    })
+  inflightIO.set(cacheKey, request)
   return request
 }
 
@@ -263,13 +431,19 @@ function ApiduoTraceSheet({
   onOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation()
-  const [state, setState] = useState<
+  const [metaState, setMetaState] = useState<
     | { kind: 'idle' }
     | { kind: 'loading' }
     | { kind: 'ready'; result: TraceDetailResult }
     | { kind: 'error' }
   >({ kind: 'idle' })
-  // Opening a trace starts from what the cache already knows: a hit renders
+  const [bodyState, setBodyState] = useState<
+    | { kind: 'idle' }
+    | { kind: 'loading' }
+    | { kind: 'ready'; body: TraceBody }
+    | { kind: 'error' }
+  >({ kind: 'idle' })
+  // Opening a trace starts from what the caches already know: a hit renders
   // ready straight away, a miss starts loading. Adjusted during render so the
   // sheet never paints the previous trace before the effect below runs.
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
@@ -277,36 +451,228 @@ function ApiduoTraceSheet({
   if (requestKey !== loadedKey) {
     setLoadedKey(requestKey)
     if (requestKey !== null) {
-      const cached = traceCache.get(requestKey)
-      setState(cached ? { kind: 'ready', result: cached } : { kind: 'loading' })
+      const cachedMeta = traceMetaCache.get(requestKey)
+      const cachedBody = traceBodyCache.get(requestKey)
+      const cachedObs = cachedMeta?.observation ?? null
+      const conflict =
+        cachedObs !== null &&
+        cachedBody !== undefined &&
+        isDifferentObservation(cachedObs, cachedBody)
+      if (cachedMeta && isStrippedObs(cachedObs)) {
+        // Stripped wins over any previously cached body: there is nothing to
+        // fetch and nothing to show.
+        setMetaState({ kind: 'ready', result: cachedMeta })
+        setBodyState({ kind: 'ready', body: emptyBody() })
+      } else if (conflict) {
+        // The cached pair belongs to different spans; refetch both instead of
+        // serving a stitched row (the effect drops both cache entries).
+        setMetaState({ kind: 'loading' })
+        setBodyState({ kind: 'loading' })
+      } else {
+        setMetaState(
+          cachedMeta
+            ? { kind: 'ready', result: cachedMeta }
+            : { kind: 'loading' }
+        )
+        setBodyState(
+          cachedBody ? { kind: 'ready', body: cachedBody } : { kind: 'loading' }
+        )
+      }
+    } else {
+      // Closed rows must not pin multi-megabyte bodies in their component
+      // state; reopening restores from the bounded cache.
+      setMetaState({ kind: 'idle' })
+      setBodyState({ kind: 'idle' })
     }
   }
 
   useEffect(() => {
     if (!open) return
-
     let cancelled = false
-    // Only a real answer is cached; a "not found" would hide a trace that lands
-    // a second later when the export queue catches up.
-    loadTrace(cacheKey, traceId, requestId)
-      .then((result) => {
-        if (!cancelled) {
-          setState((prev) =>
+
+    // Rows without a request_id share one trace with other rows and have no
+    // cheap row selector: read the legacy full snapshot once instead of
+    // pairing two independent trace-root queries that could pick different
+    // spans.
+    if (requestId === '') {
+      if (traceMetaCache.has(cacheKey) && traceBodyCache.has(cacheKey)) {
+        return () => {
+          cancelled = true
+        }
+      }
+      loadTraceLegacy(cacheKey, traceId, '')
+        .then((legacy) => {
+          if (cancelled) return
+          if (!legacy.observation) {
+            setMetaState({ kind: 'ready', result: legacy })
+            setBodyState({ kind: 'ready', body: emptyBody() })
+            return
+          }
+          const meta: TraceDetailResult = {
+            observation: metaOnly(legacy.observation),
+            reason: legacy.reason,
+          }
+          rememberCapped(traceMetaCache, cacheKey, meta)
+          const body = bodyFromObservation(legacy.observation)
+          rememberCapped(traceBodyCache, cacheKey, body)
+          setBodyState({ kind: 'ready', body })
+          setMetaState({ kind: 'ready', result: meta })
+        })
+        .catch(() => {
+          if (!cancelled) setMetaState({ kind: 'error' })
+        })
+      return () => {
+        cancelled = true
+      }
+    }
+
+    // Per-open reconciliation scope shared by the two independent reads.
+    let metaSettled = false
+    let metaValue: TraceDetailResult | null = null
+    let bodySettled = false
+    let bodyValue: TraceBody | null = null
+    // Metadata says there is no body to show (stripped, or no row at all).
+    // A late io success or failure must not resurrect a body, turn a correct
+    // state into a backend error, or write the body into the cache.
+    let metaClosed = false
+
+    const reconcile = () => {
+      if (!metaSettled || !bodySettled) return
+      const metaObs = metaValue?.observation ?? null
+      if (!metaObs) return
+      if (bodyValue && isDifferentObservation(metaObs, bodyValue)) {
+        // The two reads picked different spans: drop both cache entries so a
+        // reopen refetches cleanly instead of sticking on "not found".
+        traceMetaCache.delete(cacheKey)
+        traceBodyCache.delete(cacheKey)
+        setBodyState({
+          kind: 'ready',
+          body: {
+            observationId: metaObs.observation_id,
+            input: '',
+            output: '',
+            reason: 'not_found',
+          },
+        })
+        return
+      }
+      if (!bodyValue || bodyValue.reason !== undefined) return
+      if (isStrippedObs(metaObs)) return
+      rememberCapped(traceBodyCache, cacheKey, bodyValue)
+    }
+
+    // A cached pair that disagrees (e.g. written by an earlier build) is not
+    // served again: drop both and refetch.
+    const cachedMeta = traceMetaCache.get(cacheKey)
+    const cachedBody = traceBodyCache.get(cacheKey)
+    if (
+      cachedMeta?.observation &&
+      cachedBody &&
+      isDifferentObservation(cachedMeta.observation, cachedBody)
+    ) {
+      traceMetaCache.delete(cacheKey)
+      traceBodyCache.delete(cacheKey)
+    }
+
+    const freshMeta = traceMetaCache.get(cacheKey)
+    if (!freshMeta) {
+      loadTraceMeta(cacheKey, traceId, requestId)
+        .then((result) => {
+          if (cancelled) return
+          metaSettled = true
+          metaValue = result
+          setMetaState((prev) =>
             prev.kind === 'ready' && prev.result === result
               ? prev
               : { kind: 'ready', result }
           )
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setState({ kind: 'error' })
-      })
+          const obs = result.observation
+          if (!obs) {
+            metaClosed = true
+            traceBodyCache.delete(cacheKey)
+            setBodyState({ kind: 'ready', body: emptyBody() })
+            return
+          }
+          if (isStrippedObs(obs)) {
+            metaClosed = true
+            traceBodyCache.delete(cacheKey)
+            setBodyState({
+              kind: 'ready',
+              body: {
+                observationId: obs.observation_id,
+                input: '',
+                output: '',
+              },
+            })
+            return
+          }
+          reconcile()
+        })
+        .catch(() => {
+          if (cancelled) return
+          metaSettled = true
+          setMetaState({ kind: 'error' })
+        })
+    } else {
+      metaSettled = true
+      metaValue = freshMeta
+      if (isStrippedObs(freshMeta.observation)) {
+        metaClosed = true
+        traceBodyCache.delete(cacheKey)
+      }
+    }
+
+    const cachedBodyNow = traceBodyCache.get(cacheKey)
+    if (cachedBodyNow) {
+      bodySettled = true
+      bodyValue = cachedBodyNow
+      reconcile()
+      return () => {
+        cancelled = true
+      }
+    }
+    if (!metaClosed) {
+      loadTraceBody(cacheKey, traceId, requestId)
+        .then((body) => {
+          if (cancelled || metaClosed) return
+          bodySettled = true
+          bodyValue = body
+          setBodyState({ kind: 'ready', body })
+          reconcile()
+        })
+        .catch(() => {
+          if (cancelled || metaClosed) return
+          setBodyState({ kind: 'error' })
+        })
+    }
     return () => {
       cancelled = true
     }
   }, [open, traceId, requestId, cacheKey])
 
-  const obs = state.kind === 'ready' ? state.result.observation : null
+  const metaResult = metaState.kind === 'ready' ? metaState.result : null
+  const metaObs = metaResult?.observation ?? null
+  const rawBody = bodyState.kind === 'ready' ? bodyState.body : null
+  // Two reads of the same row can disagree when a shared trace changes between
+  // the meta and io queries: never stitch a body from a different observation
+  // onto this metadata.
+  let body = rawBody
+  if (rawBody && metaObs && isDifferentObservation(metaObs, rawBody)) {
+    body = {
+      observationId: metaObs.observation_id,
+      input: '',
+      output: '',
+      reason: 'not_found',
+    }
+  }
+  const strippedMeta = isStrippedObs(metaObs)
+  const obs: TraceObservation | null = metaObs
+    ? {
+        ...metaObs,
+        input: strippedMeta ? '' : (body?.input ?? ''),
+        output: strippedMeta ? '' : (body?.output ?? ''),
+      }
+    : null
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -359,13 +725,13 @@ function ApiduoTraceSheet({
         </SheetHeader>
 
         <div className='flex-1 space-y-5 overflow-y-auto px-4 py-4'>
-          {state.kind === 'loading' && (
+          {metaState.kind === 'loading' && (
             <p className='text-muted-foreground text-sm'>
               {t('Loading trace…')}
             </p>
           )}
 
-          {state.kind === 'error' && (
+          {metaState.kind === 'error' && (
             <Notice tone='error' title={t('Trace backend unavailable')}>
               {t(
                 'The gateway could not reach the trace store. The log row itself is unaffected.'
@@ -374,7 +740,7 @@ function ApiduoTraceSheet({
             </Notice>
           )}
 
-          {state.kind === 'ready' && state.result.reason === 'disabled' && (
+          {metaResult?.reason === 'disabled' && (
             <Notice tone='info' title={t('Trace export is turned off')}>
               {t(
                 'Turn it on in System Settings → Observability to collect traces.'
@@ -382,7 +748,7 @@ function ApiduoTraceSheet({
             </Notice>
           )}
 
-          {state.kind === 'ready' && state.result.reason === 'not_found' && (
+          {metaResult?.reason === 'not_found' && (
             <Notice
               tone='info'
               title={t('No trace was recorded for this request')}
@@ -394,14 +760,34 @@ function ApiduoTraceSheet({
             </Notice>
           )}
 
-          {obs && <TraceBody obs={obs} log={log} />}
+          {obs && (
+            <TraceBody
+              obs={obs}
+              log={log}
+              bodyState={bodyState}
+              bodyReason={body?.reason}
+              consoleUrl={consoleUrl}
+            />
+          )}
         </div>
       </SheetContent>
     </Sheet>
   )
 }
 
-function TraceBody({ obs, log }: { obs: TraceObservation; log: UsageLog }) {
+function TraceBody({
+  obs,
+  log,
+  bodyState,
+  bodyReason,
+  consoleUrl,
+}: {
+  obs: TraceObservation
+  log: UsageLog
+  bodyState: { kind: 'idle' | 'loading' | 'ready' | 'error' }
+  bodyReason?: 'disabled' | 'not_found'
+  consoleUrl: string | null
+}) {
   const { t } = useTranslation()
   const total = obs.latency_s || log.use_time || 0
   // A TTFT greater than the total means the two timestamps disagree (a probe
@@ -420,7 +806,18 @@ function TraceBody({ obs, log }: { obs: TraceObservation; log: UsageLog }) {
   // settlement path (async tasks, MJ, channel tests) that never receives a
   // request body at all, so "sampling stripped it" is simply false there.
   const settlement = /^consume\b/.test(obs.name)
-  const hasBody = obs.content_sampled || obs.input !== '' || obs.output !== ''
+  const bodyReady = bodyState.kind === 'ready'
+  const bodyLoading = bodyState.kind === 'loading'
+  const bodyFailed = bodyState.kind === 'error'
+  // Tri-state from the backend's content_flag. An explicit "stripped" (or an
+  // older backend's content_sampled=false) wins even if a body somehow
+  // arrived; only "unknown" falls back to the old "text here" heuristic.
+  const stripped = isStrippedObs(obs)
+  let contentSampled = !stripped
+  if (obs.content_flag === 'unknown') {
+    contentSampled =
+      obs.content_sampled || obs.input !== '' || obs.output !== ''
+  }
 
   return (
     <>
@@ -470,7 +867,7 @@ function TraceBody({ obs, log }: { obs: TraceObservation; log: UsageLog }) {
         <Metric label={t('Cost')} value={formatLogQuota(log.quota)} />
       </section>
 
-      {!obs.content_sampled && (
+      {!contentSampled && bodyReady && bodyReason === undefined && (
         <Notice tone='info' title={t('Content was not captured')}>
           {settlement
             ? t(
@@ -479,6 +876,20 @@ function TraceBody({ obs, log }: { obs: TraceObservation; log: UsageLog }) {
             : t(
                 'Metadata sampling kept the span but content sampling stripped the body. Raise the content rate in System Settings → Observability if you need prompts for this model.'
               )}
+        </Notice>
+      )}
+
+      {bodyReady && bodyReason === 'not_found' && (
+        <Notice tone='info' title={t('No trace was recorded for this request')}>
+          <FallbackLink url={consoleUrl} />
+        </Notice>
+      )}
+
+      {bodyReady && bodyReason === 'disabled' && (
+        <Notice tone='info' title={t('Trace export is turned off')}>
+          {t(
+            'Turn it on in System Settings → Observability to collect traces.'
+          )}
         </Notice>
       )}
 
@@ -491,9 +902,26 @@ function TraceBody({ obs, log }: { obs: TraceObservation; log: UsageLog }) {
         </section>
       )}
 
+      {/* 正文单独加载：指标先出来，正文到了再画；正文慢或失败只影响这一块，
+          不回滚上面的指标。 */}
+      {bodyLoading && (
+        <p className='text-muted-foreground text-sm'>
+          {t('Loading request and response…')}
+        </p>
+      )}
+
+      {bodyFailed && (
+        <Notice tone='error' title={t('Trace backend unavailable')}>
+          {t(
+            'The gateway could not reach the trace store. The log row itself is unaffected.'
+          )}
+          <FallbackLink url={consoleUrl} />
+        </Notice>
+      )}
+
       {/* 正文没有就不画两个空框：抽屉宽度只有 520px，两个 "Not captured"
           占了首屏一半，却不比上面那句解释多说一个字。 */}
-      {hasBody && (
+      {bodyReady && !stripped && obs.input !== '' && (
         <section>
           <SectionTitle meta={t('Input')}>{t('Request')}</SectionTitle>
           <PayloadView
@@ -504,7 +932,7 @@ function TraceBody({ obs, log }: { obs: TraceObservation; log: UsageLog }) {
         </section>
       )}
 
-      {hasBody && (
+      {bodyReady && !stripped && obs.output !== '' && (
         <section>
           <SectionTitle meta={t('Output')}>{t('Response')}</SectionTitle>
           <PayloadView
