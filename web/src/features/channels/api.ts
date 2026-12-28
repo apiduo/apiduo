@@ -26,7 +26,10 @@ import type { LocalizedTextValue } from '@/lib/localized-text'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 // APIDUO:endpoint-probe:BEGIN
-import type { AutofillProbeResponse } from './lib/advanced-custom-autofill'
+import type {
+  AutofillProbePayload,
+  AutofillProbeResponse,
+} from './lib/advanced-custom-autofill'
 // APIDUO:endpoint-probe:END
 import type { PriorityMove, PriorityOrder } from './lib/channel-priority-order'
 import type { InferenceStatus } from './lib/inference-status'
@@ -753,7 +756,7 @@ export async function fetchModels(data: {
  */
 export async function probeChannelEndpoints(
   id: number,
-  data?: { model?: string }
+  data?: AutofillProbePayload
 ): Promise<AutofillProbeResponse> {
   const res = await api.post(
     `/api/channel/${id}/probe_endpoints`,
@@ -766,13 +769,9 @@ export async function probeChannelEndpoints(
 /**
  * Probe the three text endpoints of an unsaved Advanced Custom channel form.
  */
-export async function probeDraftChannelEndpoints(data: {
-  base_url: string
-  key?: string
-  model?: string
-  proxy?: string
-  header_override?: string
-}): Promise<AutofillProbeResponse> {
+export async function probeDraftChannelEndpoints(
+  data: AutofillProbePayload & { base_url: string }
+): Promise<AutofillProbeResponse> {
   const res = await api.post(
     '/api/channel/probe_endpoints',
     data,

@@ -74,11 +74,13 @@ type probeEndpointsData struct {
 }
 
 type probeEndpointsRequest struct {
-	BaseURL        *string `json:"base_url"`
-	Key            string  `json:"key"`
-	Model          string  `json:"model"`
-	Proxy          *string `json:"proxy"`
-	HeaderOverride *string `json:"header_override"`
+	BaseURL         *string                   `json:"base_url"`
+	Key             string                    `json:"key"`
+	Model           string                    `json:"model"`
+	Proxy           *string                   `json:"proxy"`
+	HeaderOverride  *string                   `json:"header_override"`
+	PrimaryEndpoint *string                   `json:"primary_endpoint"`
+	AdvancedCustom  *dto.AdvancedCustomConfig `json:"advanced_custom"`
 }
 
 // probeRouteAuth is the credential placement a probe request should mirror:
@@ -92,7 +94,10 @@ type probeRouteAuth struct {
 }
 
 // ProbeChannelEndpoints probes the three text endpoints of a saved Advanced
-// Custom channel with its stored base URL, key and proxy/TLS settings.
+// Custom channel. Anything left empty falls back to the stored channel; the
+// request may carry the editor's unsaved form values (base_url, key, proxy,
+// header override, primary endpoint, route table) so probing reflects what the
+// operator sees before saving. Nothing is written back.
 func ProbeChannelEndpoints(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
@@ -110,7 +115,12 @@ func ProbeChannelEndpoints(c *gin.Context) {
 	}
 	request := probeEndpointsRequest{}
 	_ = c.ShouldBindJSON(&request)
-	data := probeUpstreamEndpoints(channel, probeRequestModel(channel, request.Model), nil)
+	probeChannel, err := applyProbeRequestOverrides(channel, request)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	data := probeUpstreamEndpoints(probeChannel, probeRequestModel(probeChannel, request.Model), nil)
 	recordManageAudit(c, "channel.probe_endpoints", map[string]any{
 		"channel_id": channel.Id,
 		"mode":       "saved",
@@ -147,19 +157,13 @@ func ProbeDraftChannelEndpoints(c *gin.Context) {
 			return
 		}
 	}
-	channel := &model.Channel{
+	channel, err := applyProbeRequestOverrides(&model.Channel{
 		Type:    constant.ChannelTypeAdvancedCustom,
-		Key:     firstNonEmptyKeyLine(request.Key),
 		BaseURL: &baseURL,
-	}
-	if proxy != "" {
-		settings := channel.GetSetting()
-		settings.Proxy = proxy
-		channel.SetSetting(settings)
-	}
-	if request.HeaderOverride != nil {
-		raw := strings.TrimSpace(*request.HeaderOverride)
-		channel.HeaderOverride = &raw
+	}, request)
+	if err != nil {
+		common.ApiError(c, err)
+		return
 	}
 	data := probeUpstreamEndpoints(channel, probeRequestModel(channel, request.Model), guard)
 	recordManageAudit(c, "channel.probe_endpoints", map[string]any{
@@ -240,6 +244,66 @@ func newProbeDraftGuard(proxy string) func(string) error {
 		}
 		return nil
 	}
+}
+
+// applyProbeRequestOverrides returns a copy of channel carrying the form
+// values sent with a probe request. Empty base_url/key overrides keep the
+// stored value; pointer fields (proxy, header override, primary endpoint) and
+// advanced_custom apply as sent. The stored channel is never modified or saved.
+func applyProbeRequestOverrides(channel *model.Channel, request probeEndpointsRequest) (*model.Channel, error) {
+	probeChannel := *channel
+	if request.BaseURL != nil {
+		baseURL := strings.TrimRight(strings.TrimSpace(*request.BaseURL), "/")
+		if baseURL != "" {
+			if err := validateProbeBaseURL(baseURL); err != nil {
+				return nil, err
+			}
+			probeChannel.BaseURL = &baseURL
+		}
+	}
+	if key := firstNonEmptyKeyLine(request.Key); key != "" {
+		probeChannel.Key = key
+		probeChannel.ChannelInfo.IsMultiKey = false
+	}
+	if request.Proxy != nil {
+		settings := probeChannel.GetSetting()
+		settings.Proxy = strings.TrimSpace(*request.Proxy)
+		probeChannel.SetSetting(settings)
+	}
+	if request.HeaderOverride != nil {
+		raw := strings.TrimSpace(*request.HeaderOverride)
+		probeChannel.HeaderOverride = &raw
+	}
+	if request.PrimaryEndpoint != nil || request.AdvancedCustom != nil {
+		otherSettings, err := probeOtherSettingsWithOverrides(probeChannel.OtherSettings, request.PrimaryEndpoint, request.AdvancedCustom)
+		if err != nil {
+			return nil, err
+		}
+		probeChannel.OtherSettings = otherSettings
+	}
+	return &probeChannel, nil
+}
+
+// probeOtherSettingsWithOverrides merges the form's primary endpoint and route
+// table into the channel's stored other-settings JSON for the probe copy only.
+func probeOtherSettingsWithOverrides(current string, primaryEndpoint *string, advancedCustom *dto.AdvancedCustomConfig) (string, error) {
+	settings := dto.ChannelOtherSettings{}
+	if strings.TrimSpace(current) != "" {
+		if err := common.UnmarshalJsonStr(current, &settings); err != nil {
+			return "", errors.New("channel settings are not valid JSON")
+		}
+	}
+	if primaryEndpoint != nil {
+		settings.PrimaryEndpoint = strings.TrimSpace(*primaryEndpoint)
+	}
+	if advancedCustom != nil {
+		settings.AdvancedCustom = advancedCustom
+	}
+	encoded, err := common.Marshal(settings)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
 }
 
 func probeRequestModel(channel *model.Channel, requested string) string {

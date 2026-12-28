@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type {
+  AdvancedCustomConfig,
   AdvancedCustomConverter,
   AdvancedCustomRoute,
   AdvancedCustomRouteAuth,
@@ -71,6 +72,20 @@ export type AutofillProbeResponse = {
   success: boolean
   message?: string
   data?: AutofillProbeData
+}
+
+/**
+ * 探测请求体（两个探测接口共用）。已保存渠道里留空/省略的字段沿用存储值，
+ * 传入的字段按表单当前编辑值覆盖（不会写回渠道）；草稿渠道直接使用这些字段。
+ */
+export type AutofillProbePayload = {
+  base_url?: string
+  key?: string
+  model?: string
+  proxy?: string
+  header_override?: string
+  primary_endpoint?: string
+  advanced_custom?: AdvancedCustomConfig
 }
 
 /** UI state of one probe run in the route editor. */

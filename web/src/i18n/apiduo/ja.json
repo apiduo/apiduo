@@ -1739,6 +1739,7 @@
     "Probe failed": "プローブに失敗しました",
     "Unsupported": "未対応",
     "Probed": "プローブ済み",
-    "base_url already includes an API path (such as /v1). Probes and forwarding append /v1/… to it and reach /v1/v1/…; keep base_url to the host or vendor prefix and put the endpoint path in the route.": "base_url に API パス（/v1 など）が含まれています。プローブと転送はさらに /v1/… を付加するため /v1/v1/… になります。base_url はドメイン（またはベンダーのプレフィックス）までにとどめ、エンドポイントのパスはルートの upstream_path に記述してください。"
+    "base_url already includes an API path (such as /v1). Probes and forwarding append /v1/… to it and reach /v1/v1/…; keep base_url to the host or vendor prefix and put the endpoint path in the route.": "base_url に API パス（/v1 など）が含まれています。プローブと転送はさらに /v1/… を付加するため /v1/v1/… になります。base_url はドメイン（またはベンダーのプレフィックス）までにとどめ、エンドポイントのパスはルートの upstream_path に記述してください。",
+    "Probe again": "再プローブ"
   }
 }

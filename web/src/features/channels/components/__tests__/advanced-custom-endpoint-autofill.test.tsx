@@ -106,15 +106,24 @@ test('probes a saved channel, fills missing routes, undoes and saves the routes'
     screen.getByRole('button', { name: /Probe upstream endpoints/ })
   )
   await waitFor(() =>
-    expect(probeChannelEndpoints).toHaveBeenCalledWith(42, {
-      model: 'deepseek-v4.1-flash-1214',
-    })
+    expect(probeChannelEndpoints).toHaveBeenCalledWith(
+      42,
+      expect.objectContaining({
+        base_url: 'https://ai.rainyun.com',
+        key: 'sk-channel-key',
+        model: 'deepseek-v4.1-flash-1214',
+      })
+    )
   )
   expect(probeDraftChannelEndpoints).not.toHaveBeenCalled()
   expect(
     await screen.findByText('POST {} → 400 · Model name not specified')
   ).toBeVisible()
-  expect(screen.getByRole('button', { name: /Probed/ })).toBeDisabled()
+  // A completed probe keeps the button usable as "Probe again".
+  expect(screen.getByRole('button', { name: /Probe again/ })).toBeEnabled()
+  expect(
+    screen.queryByRole('button', { name: /Probed/ })
+  ).not.toBeInTheDocument()
 
   await user.click(screen.getByRole('button', { name: /Fill missing routes/ }))
   expect(
@@ -156,6 +165,87 @@ test('probes a saved channel, fills missing routes, undoes and saves the routes'
   ])
 })
 
+test('re-probes with unsaved form edits and drops stale results when inputs change', async () => {
+  const user = userEvent.setup()
+  vi.mocked(probeChannelEndpoints).mockResolvedValue(nativeChatProbe)
+
+  const baseProps = {
+    open: true,
+    value: chatOnlyConfig,
+    onOpenChange: vi.fn(),
+    onSave: vi.fn(),
+    channelId: 42,
+    channelModels: 'model-a,model-b',
+  }
+  const { rerender } = render(
+    <AdvancedCustomEditorDialog
+      {...baseProps}
+      baseUrl='https://edited.example'
+      apiKey='sk-typed'
+      proxy='http://127.0.0.1:3128'
+      headerOverride='{"X-Test":"1"}'
+    />
+  )
+
+  await user.click(
+    screen.getByRole('button', { name: /Probe upstream endpoints/ })
+  )
+  await waitFor(() =>
+    expect(probeChannelEndpoints).toHaveBeenCalledWith(
+      42,
+      expect.objectContaining({
+        base_url: 'https://edited.example',
+        key: 'sk-typed',
+        model: 'model-a',
+        proxy: 'http://127.0.0.1:3128',
+        header_override: '{"X-Test":"1"}',
+        advanced_custom: {
+          advanced_routes: [
+            expect.objectContaining({
+              incoming_path: '/v1/chat/completions',
+            }),
+          ],
+        },
+      })
+    )
+  )
+  expect(
+    await screen.findByText('POST {} → 400 · Model name not specified')
+  ).toBeVisible()
+
+  // Re-probe from the completed state keeps sending the form values.
+  await user.click(screen.getByRole('button', { name: /Probe again/ }))
+  await waitFor(() => expect(probeChannelEndpoints).toHaveBeenCalledTimes(2))
+
+  // Editing a probed input invalidates the previous verdict and asks to probe again.
+  rerender(
+    <AdvancedCustomEditorDialog
+      {...baseProps}
+      baseUrl='https://other.example'
+      apiKey='sk-typed'
+      proxy='http://127.0.0.1:3128'
+      headerOverride='{"X-Test":"1"}'
+    />
+  )
+  await waitFor(() =>
+    expect(
+      screen.queryByText('POST {} → 400 · Model name not specified')
+    ).toBeNull()
+  )
+  expect(
+    screen.getByRole('button', { name: /Probe upstream endpoints/ })
+  ).toBeEnabled()
+
+  await user.click(
+    screen.getByRole('button', { name: /Probe upstream endpoints/ })
+  )
+  await waitFor(() => expect(probeChannelEndpoints).toHaveBeenCalledTimes(3))
+  expect(probeChannelEndpoints).toHaveBeenLastCalledWith(
+    42,
+    expect.objectContaining({ base_url: 'https://other.example' })
+  )
+})
+
 test('probes a draft form and reports authentication failures without touching routes', async () => {
   const user = userEvent.setup()
   vi.mocked(probeDraftChannelEndpoints).mockResolvedValue({
@@ -190,11 +280,13 @@ test('probes a draft form and reports authentication failures without touching r
     screen.getByRole('button', { name: /Probe upstream endpoints/ })
   )
   await waitFor(() =>
-    expect(probeDraftChannelEndpoints).toHaveBeenCalledWith({
-      base_url: 'https://ai.rainyun.com',
-      key: 'sk-bad-key',
-      model: 'deepseek-v4.1-flash-1214',
-    })
+    expect(probeDraftChannelEndpoints).toHaveBeenCalledWith(
+      expect.objectContaining({
+        base_url: 'https://ai.rainyun.com',
+        key: 'sk-bad-key',
+        model: 'deepseek-v4.1-flash-1214',
+      })
+    )
   )
   expect(probeChannelEndpoints).not.toHaveBeenCalled()
   expect(

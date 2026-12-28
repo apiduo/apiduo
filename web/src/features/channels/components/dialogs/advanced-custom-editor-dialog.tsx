@@ -132,6 +132,7 @@ import {
   buildAutofillPlan,
   findProbeAuthFailure,
   getAutofillEndpointLabel,
+  type AutofillProbePayload,
   type AutofillProbeState,
 } from '../../lib/advanced-custom-autofill'
 /* APIDUO:endpoint-autofill:END */
@@ -170,8 +171,12 @@ type AdvancedCustomEditorDialogProps = {
   // APIDUO:endpoint-autofill:BEGIN
   /** 已保存渠道的 id；为 0 表示新建渠道，探测走草稿接口。 */
   channelId?: number
-  /** 表单里的渠道密钥，仅新建渠道探测时使用（已保存渠道用存储的密钥）。 */
+  /** 表单里的渠道密钥（未改动时为空，探测沿用已保存渠道的存储密钥）。 */
   apiKey?: string
+  /** 表单里的渠道代理；随探测请求发送，未传则沿用已保存渠道的设置。 */
+  proxy?: string
+  /** 表单里的 header 覆盖；随探测请求发送。 */
+  headerOverride?: string
   // APIDUO:endpoint-autofill:END
 }
 
@@ -335,6 +340,8 @@ export function AdvancedCustomEditorDialog({
   // APIDUO:endpoint-autofill:BEGIN
   channelId = 0,
   apiKey = '',
+  proxy,
+  headerOverride,
   // APIDUO:endpoint-autofill:END
 }: AdvancedCustomEditorDialogProps) {
   const { t } = useTranslation()
@@ -429,6 +436,26 @@ export function AdvancedCustomEditorDialog({
     return firstModel || ''
   }, [channelModels])
   const baseUrlPathWarning = baseUrlHasApiPathSuffix(baseUrl)
+  // 探测结果与表单输入绑定：任何影响探测目标的未保存编辑都会作废旧结果（并忽略在途响应）。
+  const probeInputsKey = useMemo(
+    () =>
+      JSON.stringify([
+        channelId,
+        (baseUrl || '').trim(),
+        (apiKey || '').trim(),
+        (channelModels || '').trim(),
+        (proxy || '').trim(),
+        (headerOverride || '').trim(),
+      ]),
+    [channelId, baseUrl, apiKey, channelModels, proxy, headerOverride]
+  )
+  const lastProbeInputsRef = useRef(probeInputsKey)
+  useEffect(() => {
+    if (lastProbeInputsRef.current === probeInputsKey) return
+    lastProbeInputsRef.current = probeInputsKey
+    probeRequestRef.current += 1
+    setProbeState({ status: 'idle' })
+  }, [probeInputsKey])
   // APIDUO:endpoint-autofill:END
   const usedIncomingPaths = useMemo(
     () => new Set(routeGroups.map((routeGroup) => routeGroup.incomingPath)),
@@ -815,14 +842,23 @@ export function AdvancedCustomEditorDialog({
     const requestToken = probeRequestRef.current + 1
     probeRequestRef.current = requestToken
     setProbeState({ status: 'probing' })
+    const payload: AutofillProbePayload & { base_url: string } = {
+      base_url: (baseUrl || '').trim(),
+      key: (apiKey || '').trim(),
+      model: autofillFirstModel,
+      advanced_custom: normalizedConfig,
+    }
+    if (proxy !== undefined) payload.proxy = proxy.trim()
+    if (headerOverride !== undefined) {
+      payload.header_override = headerOverride.trim()
+    }
+    if (primaryEndpoint !== undefined) {
+      payload.primary_endpoint = primaryEndpoint.trim()
+    }
     try {
       const response = channelId
-        ? await probeChannelEndpoints(channelId, { model: autofillFirstModel })
-        : await probeDraftChannelEndpoints({
-            base_url: (baseUrl || '').trim(),
-            key: (apiKey || '').trim(),
-            model: autofillFirstModel,
-          })
+        ? await probeChannelEndpoints(channelId, payload)
+        : await probeDraftChannelEndpoints(payload)
       if (probeRequestRef.current !== requestToken) return
       if (!response.success || !response.data) {
         setProbeState({
@@ -932,7 +968,7 @@ export function AdvancedCustomEditorDialog({
   if (probeInProgress) {
     autofillProbeButtonLabel = t('Probing…')
   } else if (probeCompleted) {
-    autofillProbeButtonLabel = t('Probed')
+    autofillProbeButtonLabel = t('Probe again')
   }
   let autofillFillButtonLabel: string = t('Fill missing routes')
   if (autofillAllSet) {
@@ -1253,7 +1289,7 @@ export function AdvancedCustomEditorDialog({
                         onClick={() => {
                           void probeUpstreamEndpoints()
                         }}
-                        disabled={probeInProgress || probeCompleted}
+                        disabled={probeInProgress}
                       >
                         <Send data-icon='inline-start' />
                         {autofillProbeButtonLabel}

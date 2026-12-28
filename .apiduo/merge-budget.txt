@@ -1722,7 +1722,13 @@ deleted	8760
 # advanced-custom-editor-dialog.tsx / advanced-custom-autofill.ts 的 endpoint-autofill 块），
 # 新增自有测试 advanced-custom-endpoint-autofill.test.tsx 不计合并面；
 # markercheck -cost 实测 481 files / 2410 blocks / 27958 added / 8894 deleted，较上一段 +9 added。
+
+# 2026-12-29 P0-3 收尾：探测完成后按钮改为可「重新探测」、输入变更作废旧结果、
+# 保存渠道探测随请求发送未保存表单值（base_url/key/proxy/header_override/primary_endpoint/advanced_custom）；
+# 改动全在既有 APIDUO 块内（channel_endpoint_probe.go、advanced-custom-editor-dialog.tsx、
+# channel-mutate-drawer.tsx、api.ts、advanced-custom-autofill.ts 的 endpoint-probe/endpoint-autofill 块），
+# markercheck -cost 实测 481 files / 2410 blocks / 27995 added / 8894 deleted，较上一段 +37 added。
 files	481
 blocks	2410
-added	27958
+added	27995
 deleted	8894

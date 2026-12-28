@@ -384,7 +384,7 @@ func TestProbeSavedChannelUsesStoredKeyAndModel(t *testing.T) {
 	}
 	require.NoError(t, db.Create(channel).Error)
 
-	response, _ := callProbeSaved(t, strconv.Itoa(channel.Id), probeEndpointsRequest{Key: "request-key-must-be-ignored"})
+	response, _ := callProbeSaved(t, strconv.Itoa(channel.Id), probeEndpointsRequest{})
 	require.True(t, response.Success, response.Message)
 	assert.Equal(t, "stored-model", response.Data.Model)
 	assert.Equal(t, probeStateNative, response.Data.Endpoints[probeEndpointKeyChat].State)
@@ -640,4 +640,149 @@ func TestProbeSavedChannelRecordsAudit(t *testing.T) {
 	assert.Equal(t, probeStateNative, endpoints[probeEndpointKeyMessages])
 	assert.NotContains(t, entry.Content, secret)
 	assert.NotContains(t, fmt.Sprint(entry.Other.Op.Params), secret)
+}
+
+func TestProbeSavedChannelUsesUnsavedFormOverrides(t *testing.T) {
+	storedServer, storedCalls := newProbeTestServer(t, func(w http.ResponseWriter, _ *http.Request, _ string) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"stored server"}}`))
+	})
+	formServer, formCalls := newProbeTestServer(t, func(w http.ResponseWriter, _ *http.Request, _ string) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"form server"}}`))
+	})
+	routes := []dto.AdvancedCustomRoute{{
+		IncomingPath: "/v1/chat/completions",
+		UpstreamPath: "/v1/chat/completions",
+		Converter:    "none",
+		Auth:         &dto.AdvancedCustomRouteAuth{Type: dto.AdvancedCustomAuthTypeHeader, Name: "Authorization", Value: "Bearer {api_key}"},
+	}}
+	channel := createProbeTestChannel(t, "probe-form-overrides", "stored-key", storedServer.URL, routes)
+
+	formBaseURL := formServer.URL + "/"
+	formPrimary := ""
+	formConfig := &dto.AdvancedCustomConfig{Routes: []dto.AdvancedCustomRoute{{
+		IncomingPath: "/v1/chat/completions",
+		UpstreamPath: "/v1/chat/completions",
+		Converter:    "none",
+		Auth:         &dto.AdvancedCustomRouteAuth{Type: dto.AdvancedCustomAuthTypeHeader, Name: "x-form-key", Value: "{api_key}"},
+	}}}
+	response, raw := callProbeSaved(t, strconv.Itoa(channel.Id), probeEndpointsRequest{
+		BaseURL:         &formBaseURL,
+		Key:             "typed-form-key",
+		Model:           "form-model",
+		PrimaryEndpoint: &formPrimary,
+		AdvancedCustom:  formConfig,
+	})
+	require.True(t, response.Success, response.Message)
+	assert.Equal(t, "form-model", response.Data.Model)
+	assert.Equal(t, probeStateNative, response.Data.Endpoints[probeEndpointKeyChat].State)
+	assert.NotContains(t, raw, "typed-form-key")
+
+	assert.Empty(t, storedCalls(), "the stored base URL must not be contacted when the form overrides it")
+	formRecorded := formCalls()
+	require.Len(t, formRecorded, 3)
+	byPath := map[string]probeTestCall{}
+	for _, call := range formRecorded {
+		byPath[call.Path] = call
+	}
+	chat := byPath["/v1/chat/completions"]
+	assert.Equal(t, "typed-form-key", chat.Headers.Get("x-form-key"), "form route auth is used for the probe")
+	assert.Empty(t, chat.Headers.Get("Authorization"))
+	// Endpoints without a matching form route fall back to the form's explicit
+	// route auth (the credential style is shared across endpoints).
+	messages := byPath["/v1/messages"]
+	assert.Equal(t, "typed-form-key", messages.Headers.Get("x-form-key"))
+	assert.Empty(t, messages.Headers.Get("Authorization"))
+
+	// Probe must never persist form overrides onto the stored channel.
+	stored, err := model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, storedServer.URL, stored.GetBaseURL())
+	assert.Equal(t, "stored-key", stored.Key)
+	assert.Equal(t, "stored-model", stored.Models)
+	assert.NotContains(t, stored.OtherSettings, "x-form-key")
+}
+
+func TestProbeSavedChannelEmptyOverridesKeepStoredValues(t *testing.T) {
+	server, calls := newProbeTestServer(t, func(w http.ResponseWriter, _ *http.Request, path string) {
+		if path == "/v1/chat/completions" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Model name not specified"}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"message":"Invalid URL"}}`))
+	})
+	channel := createProbeTestChannel(t, "probe-empty-overrides", "stored-key", server.URL, []dto.AdvancedCustomRoute{{
+		IncomingPath: "/v1/chat/completions",
+		UpstreamPath: "/v1/chat/completions",
+		Converter:    "none",
+	}})
+
+	empty := "   "
+	response, _ := callProbeSaved(t, strconv.Itoa(channel.Id), probeEndpointsRequest{BaseURL: &empty, Key: "  "})
+	require.True(t, response.Success, response.Message)
+	assert.Equal(t, "stored-model", response.Data.Model)
+	assert.Equal(t, probeStateNative, response.Data.Endpoints[probeEndpointKeyChat].State)
+	recorded := calls()
+	require.Len(t, recorded, 3)
+	for _, call := range recorded {
+		assert.Equal(t, "Bearer stored-key", call.Headers.Get("Authorization"), call.Path)
+	}
+}
+
+func TestProbeSavedChannelRejectsInvalidOverrideBaseURL(t *testing.T) {
+	server, calls := newProbeTestServer(t, func(w http.ResponseWriter, _ *http.Request, _ string) {
+		w.WriteHeader(http.StatusOK)
+	})
+	channel := createProbeTestChannel(t, "probe-invalid-override", "stored-key", server.URL, []dto.AdvancedCustomRoute{{
+		IncomingPath: "/v1/chat/completions",
+		UpstreamPath: "/v1/chat/completions",
+		Converter:    "none",
+	}})
+
+	bad := "ftp://example.com"
+	response, _ := callProbeSaved(t, strconv.Itoa(channel.Id), probeEndpointsRequest{BaseURL: &bad})
+	assert.False(t, response.Success)
+	assert.Contains(t, response.Message, "http")
+	assert.Empty(t, calls(), "an invalid override must fail before any request is sent")
+}
+
+func TestProbeDraftChannelUsesRouteAuthAndPrimaryEndpointFromForm(t *testing.T) {
+	setupProbeDB(t)
+	server, calls := newProbeTestServer(t, func(w http.ResponseWriter, _ *http.Request, _ string) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"Model name not specified"}}`))
+	})
+	primary := "/v1/responses"
+	config := &dto.AdvancedCustomConfig{Routes: []dto.AdvancedCustomRoute{
+		{
+			IncomingPath: "/v1/chat/completions",
+			Converter:    "none",
+			Auth:         &dto.AdvancedCustomRouteAuth{Type: dto.AdvancedCustomAuthTypeHeader, Name: "x-draft-key", Value: "{api_key}"},
+		},
+	}}
+	response, raw := callProbeDraft(t, probeEndpointsRequest{
+		BaseURL:         &server.URL,
+		Key:             "draft-key",
+		PrimaryEndpoint: &primary,
+		AdvancedCustom:  config,
+	})
+	require.True(t, response.Success, response.Message)
+	assert.NotContains(t, raw, "draft-key")
+	recorded := calls()
+	require.Len(t, recorded, 3)
+	byPath := map[string]probeTestCall{}
+	for _, call := range recorded {
+		byPath[call.Path] = call
+	}
+	chat := byPath["/v1/chat/completions"]
+	assert.Equal(t, "draft-key", chat.Headers.Get("x-draft-key"))
+	assert.Empty(t, chat.Headers.Get("Authorization"))
+	// Endpoints without a matching route fall back to the channel's explicit
+	// route auth (the credential style is shared across endpoints).
+	responses := byPath["/v1/responses"]
+	assert.Equal(t, "draft-key", responses.Headers.Get("x-draft-key"))
+	assert.Empty(t, responses.Headers.Get("Authorization"))
 }

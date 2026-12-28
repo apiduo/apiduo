@@ -5544,6 +5544,8 @@ export function ChannelMutateDrawer({
           // APIDUO:endpoint-autofill:BEGIN
           channelId={channelId || 0}
           apiKey={formValues.key}
+          proxy={formValues.proxy}
+          headerOverride={formValues.header_override}
           // APIDUO:endpoint-autofill:END
           // APIDUO:primary-endpoint:BEGIN
           baseUrl={formValues.base_url}
