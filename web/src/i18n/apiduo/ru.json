@@ -1751,6 +1751,7 @@
     "invalid probe request": "некорректный запрос проверки",
     "invalid header override": "некорректное переопределение заголовка",
     "failed to build HTTP client": "не удалось создать HTTP-клиент",
-    "model name is required to probe the Gemini endpoint": "для проверки эндпоинта Gemini требуется имя модели"
+    "model name is required to probe the Gemini endpoint": "для проверки эндпоинта Gemini требуется имя модели",
+    "Automatically grant 1 reset credit when none are left": "Автоматически начислить 1 попытку сброса, если попыток не осталось"
   }
 }

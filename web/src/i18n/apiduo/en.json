@@ -1742,6 +1742,7 @@
     "invalid probe request": "invalid probe request",
     "invalid header override": "invalid header override",
     "failed to build HTTP client": "failed to build HTTP client",
-    "model name is required to probe the Gemini endpoint": "model name is required to probe the Gemini endpoint"
+    "model name is required to probe the Gemini endpoint": "model name is required to probe the Gemini endpoint",
+    "Automatically grant 1 reset credit when none are left": "Automatically grant 1 reset credit when none are left"
   }
 }

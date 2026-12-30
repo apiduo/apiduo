@@ -330,6 +330,28 @@ export async function grantCodingPlanResets(
   return requireServerSuccess(res.data).data as CodingPlanGrantResetResult
 }
 
+/** POST /api/apiduo/admin/coding/subscriptions/:id/reset（代客刷一次清窗卡）的返回体。 */
+export type CodingPlanAdminResetResult = {
+  subscription: CodingPlanCurrentSubscription
+  granted: boolean
+  reset_total: number
+  reset_used: number
+  reset_remaining: number
+  window_generation: number
+}
+
+/** 管理员代客消耗一次窗口重置次数清空短/长窗；grantIfEmpty 为 true 时无卡先自动赠送 1 次再消耗。 */
+export async function adminResetCodingPlanSubscription(
+  subscriptionId: number,
+  payload: { grant_if_empty?: boolean; reason?: string } = {}
+): Promise<CodingPlanAdminResetResult> {
+  const res = await api.post<ApiResponse<CodingPlanAdminResetResult>>(
+    `/api/apiduo/admin/coding/subscriptions/${subscriptionId}/reset`,
+    payload
+  )
+  return requireServerSuccess(res.data).data as CodingPlanAdminResetResult
+}
+
 export async function updateCodingPlanConcurrency(
   subscriptionId: number,
   payload: CodingPlanConcurrencyUpdate

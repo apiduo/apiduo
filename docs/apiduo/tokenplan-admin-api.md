@@ -14,11 +14,37 @@
 | PUT    | `/plans/:id`                | `billing:write` | 部分更新计划，返回保存后的管理视图 |
 | DELETE | `/plans/:id`                | `billing:write` | 删除无引用的计划，返回 id          |
 | PUT    | `/settings`                 | `billing:write` | 修改全局开关、展示名称、币种、品牌、通用模型或模型展示顺序 |
-| POST   | `/subscriptions/:id/resets` | `billing:write` | 给订阅增加重置次数，传正整数 count |
+| POST   | `/subscriptions/:id/resets` | `billing:write` | 给订阅增加重置次数（发卡），传正整数 count |
+| POST   | `/subscriptions/:id/reset`  | `billing:write` | 代客刷一次重置卡立即清空短/长窗（单数 reset） |
 | GET    | `/readiness`                | `billing:read`  | 查询开售条件，未确认合规时也可读   |
 
-计划路径的 id 是计划 ID。追加重置次数使用用户订阅 ID，超时后先核实结果再重试。
+计划路径的 id 是计划 ID。重置接口使用用户订阅 ID，超时后先核实结果再重试。
 列表包含普通订阅计划，操作前核对 id、title 和 coding_enabled。
+
+## 代客刷重置卡（清窗）
+
+`POST /subscriptions/:id/reset`（单数）与发卡接口 `/resets`（复数）对称：直接以管理员身份代客消耗 1 次窗口重置卡，立即清空该订阅的短窗口与长窗口滚动占用（`window_5h_used` / `window_week_used` 归零）。
+
+- **语义与用户侧 `/api/apiduo/coding-plan/subscriptions/:id/reset` 完全一致**：走 `model.ApplyCodingPlanReset`（gate hold、窗口代际 `coding_window_generation` +1、清空 Redis 窗口键、pending 收尾）；**不动套餐周期总额度 `amount_used`、不恢复账单、不影响在途并发租约**。Team 订阅同样支持。
+- **请求体（可空）**：
+  - `grant_if_empty`（布尔，默认 `false`）：剩余重置次数为 0 时，为 `true` 则先自动赠送 1 次再立即消耗（终态卡数 `total +1, used +1`）；为 `false` 时无卡返回 `code: "coding_reset_unavailable"`。
+  - `reason`（字符串，可选，≤200 字符）：记入审计 `other.op.params.reason`。
+- **鉴权**：管理员 `AdminAuth` + PAT scope `billing:write`（浏览器管理员会话同样可用）。普通用户（含 role=1 携带 `wallet:write` 或 `billing:write` PAT）一律拒绝；`billing:read` 也被拒绝。
+- **响应 `data`**：
+  - `granted`：本次是否自动补发过卡；
+  - `reset_total` / `reset_used` / `reset_remaining` / `window_generation`；
+  - `subscription`：清窗后的订阅实时视图（与用户侧返回结构一致，含已归零的 `window_5h_used`、`window_week_used`）。
+- **错误码**（HTTP 200 + `success: false`，读取 `code`）：`invalid_subscription_id`（id 非正整数）、`invalid_reset_request`（JSON 非法、`grant_if_empty` 非布尔或 reason 超长）、`coding_subscription_missing`（订阅不存在或非 Coding 订阅）、`coding_subscription_expired`（已过期或取消）、`coding_reset_unavailable`（无剩余卡且未开 `grant_if_empty`）、`coding_gate_unavailable`（已有重置在处理中或 Redis/Gate 暂不可用）、`coding_reset_pending` 场景由 `coding_gate_unavailable` 表达。
+- **幂等与重试**：与发卡不同，重复成功调用会**再消耗 1 张卡**；响应超时后先查询 `/api/user/admin-coding/:uid` 或重读订阅 `coding_last_reset_at` / `window_generation` 确认是否已执行，不要直接重试。
+- **审计**：每次成功写入 `coding_plan.reset_apply`（category=`operation`，含 `target_user_id`、`user_subscription_id`、`granted`、`generation`、卡数与 `reason`）；开启 `grant_if_empty` 补发卡时同时保留发卡侧的卡数变化记录。
+
+```sh
+base="${APIDUO_BASE_URL%/}/api/apiduo/admin/coding"
+curl -sS -X POST -H "Authorization: Bearer $APIDUO_PAT" \
+  -H 'Content-Type: application/json' \
+  -d '{"grant_if_empty":true,"reason":"客户周限已满，代客放开"}' \
+  "$base/subscriptions/$USER_SUBSCRIPTION_ID/reset"
+```
 
 ## 部分更新
 

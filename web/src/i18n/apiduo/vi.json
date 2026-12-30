@@ -1751,6 +1751,7 @@
     "invalid probe request": "yêu cầu thăm dò không hợp lệ",
     "invalid header override": "ghi đè header không hợp lệ",
     "failed to build HTTP client": "không thể tạo HTTP client",
-    "model name is required to probe the Gemini endpoint": "cần tên mô hình để thăm dò endpoint Gemini"
+    "model name is required to probe the Gemini endpoint": "cần tên mô hình để thăm dò endpoint Gemini",
+    "Automatically grant 1 reset credit when none are left": "Tự động tặng 1 lượt đặt lại khi đã hết lượt"
   }
 }

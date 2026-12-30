@@ -1802,6 +1802,7 @@
     "invalid probe request": "探测请求无效",
     "invalid header override": "header 覆盖配置无效",
     "failed to build HTTP client": "无法创建 HTTP 客户端",
-    "model name is required to probe the Gemini endpoint": "探测 Gemini 端点需要模型名"
+    "model name is required to probe the Gemini endpoint": "探测 Gemini 端点需要模型名",
+    "Automatically grant 1 reset credit when none are left": "无剩余清窗次数时自动赠送 1 次"
   }
 }

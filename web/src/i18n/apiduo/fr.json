@@ -1749,6 +1749,7 @@
     "invalid probe request": "requête d'analyse invalide",
     "invalid header override": "remplacement d'en-tête invalide",
     "failed to build HTTP client": "impossible de créer le client HTTP",
-    "model name is required to probe the Gemini endpoint": "un nom de modèle est requis pour analyser le point de terminaison Gemini"
+    "model name is required to probe the Gemini endpoint": "un nom de modèle est requis pour analyser le point de terminaison Gemini",
+    "Automatically grant 1 reset credit when none are left": "Accorder automatiquement 1 crédit de réinitialisation s’il n’en reste aucun"
   }
 }

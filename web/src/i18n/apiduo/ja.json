@@ -1753,6 +1753,7 @@
     "invalid probe request": "無効なプローブリクエスト",
     "invalid header override": "無効なヘッダー上書き設定",
     "failed to build HTTP client": "HTTP クライアントを作成できませんでした",
-    "model name is required to probe the Gemini endpoint": "Gemini エンドポイントのプローブにはモデル名が必要です"
+    "model name is required to probe the Gemini endpoint": "Gemini エンドポイントのプローブにはモデル名が必要です",
+    "Automatically grant 1 reset credit when none are left": "残り回数がない場合はリセット回数を自動で1回付与する"
   }
 }
