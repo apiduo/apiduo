@@ -100,6 +100,9 @@ func maskURLQuery(rawQuery string) string {
 // https://docs.example.org/errors -> unchanged
 // https://auth.example.org/token?client_secret=s -> https://auth.example.org/token?client_secret=***
 func MaskSensitiveInfo(str string, upstreamURLs ...string) string {
+	// APIDUO:public-error-redact:BEGIN
+	str = MaskCredentialTokens(str)
+	// APIDUO:public-error-redact:END
 	// Mask API keys (e.g., "api_key:AIzaSyAAAaUooTUni8AdaOkSRMda30n_Q4vrV70" -> "api_key:***")
 	str = maskApiKeyPattern.ReplaceAllString(str, "${1}api_key:***${3}")
 

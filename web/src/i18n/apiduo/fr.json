@@ -1911,6 +1911,10 @@
     "Channel key view rate limit exceeded, please try again later": "Consultation trop fréquente des clés de canal, veuillez réessayer plus tard",
     "Channel key view is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.": "La vue de la clé de canal n'est pas autorisée depuis une IP différente de celle de la session de connexion. Reconnectez-vous depuis ce réseau pour continuer.",
     "This Discovery URL is not allowed for security reasons": "Cette URL de découverte n'est pas autorisée pour des raisons de sécurité",
-    "Discovery response is too large (maximum 2 MiB)": "La réponse Discovery est trop volumineuse (maximum 2 MiB)"
+    "Discovery response is too large (maximum 2 MiB)": "La réponse Discovery est trop volumineuse (maximum 2 MiB)",
+    "Channel credential target mismatch": "La clé de canal ne peut être utilisée qu'avec sa destination enregistrée",
+    "Channel destination changes require sensitive-write permission": "Modifier la destination ou le proxy d'un canal existant nécessite l'autorisation des paramètres sensibles",
+    "Changing channel base URL is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.": "Impossible de modifier l'URL de base du canal depuis une IP différente de la session. Reconnectez-vous depuis ce réseau.",
+    "Probe destination is not allowed": "L'adresse de destination du test n'est pas autorisée"
   }
 }

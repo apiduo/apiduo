@@ -90,6 +90,7 @@ func callProbeSaved(t *testing.T, id string, body any) (probeResponseEnvelope, s
 	ctx.Params = gin.Params{{Key: "id", Value: id}}
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/channel/"+id+"/probe_endpoints", bytes.NewReader(raw))
 	ctx.Request.Header.Set("Content-Type", "application/json")
+	ctx.Set("role", common.RoleRootUser)
 	ProbeChannelEndpoints(ctx)
 	var response probeResponseEnvelope
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))

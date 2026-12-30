@@ -1915,6 +1915,10 @@
     "Channel key view rate limit exceeded, please try again later": "チャネルキーの表示回数が上限に達しました。しばらくしてから再試してください",
     "Channel key view is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.": "ログインセッションとは異なる IP からのチャネルキー表示は許可されていません。このネットワークから再度ログインして続行してください。",
     "This Discovery URL is not allowed for security reasons": "セキュリティ上の理由により、この Discovery URL は許可されていません",
-    "Discovery response is too large (maximum 2 MiB)": "Discovery のレスポンスが大きすぎます（最大 2 MiB）"
+    "Discovery response is too large (maximum 2 MiB)": "Discovery のレスポンスが大きすぎます（最大 2 MiB）",
+    "Channel credential target mismatch": "チャネルキーは保存された接続先でのみ使用できます",
+    "Channel destination changes require sensitive-write permission": "既存チャネルの接続先やプロキシの変更には機微設定の権限が必要です",
+    "Changing channel base URL is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.": "ログインセッションと異なるIPからのチャネルベースURL変更はできません。このネットワークで再ログインしてください。",
+    "Probe destination is not allowed": "プローブ先のアドレスは許可されていません"
   }
 }

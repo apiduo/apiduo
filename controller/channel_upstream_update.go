@@ -371,6 +371,9 @@ func sendFetchModelsRequest(method string, requestURL string, channel *model.Cha
 	if err != nil {
 		return nil, err
 	}
+	// APIDUO:credential-egress:BEGIN
+	client = channelFetchModelsEgressHTTPClient(client, requestURL)
+	// APIDUO:credential-egress:END
 	return client.Do(request)
 }
 

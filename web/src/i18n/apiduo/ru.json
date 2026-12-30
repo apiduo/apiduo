@@ -1913,6 +1913,10 @@
     "Channel key view rate limit exceeded, please try again later": "Слишком частый просмотр ключей каналов, повторите попытку позже",
     "Channel key view is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.": "Просмотр ключа канала с IP-адреса, отличного от IP сеанса входа, запрещён. Войдите заново из этой сети, чтобы продолжить.",
     "This Discovery URL is not allowed for security reasons": "По соображениям безопасности этот URL Discovery запрещён",
-    "Discovery response is too large (maximum 2 MiB)": "Ответ Discovery слишком большой (максимум 2 МиБ)"
+    "Discovery response is too large (maximum 2 MiB)": "Ответ Discovery слишком большой (максимум 2 МиБ)",
+    "Channel credential target mismatch": "Ключ канала можно использовать только с сохранённым адресом",
+    "Channel destination changes require sensitive-write permission": "Изменение адреса или прокси существующего канала требует права на чувствительные настройки",
+    "Changing channel base URL is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.": "Изменение базового URL канала с другого IP запрещено. Войдите заново из этой сети.",
+    "Probe destination is not allowed": "Целевой адрес проверки запрещён"
   }
 }

@@ -31,9 +31,10 @@ var (
 )
 
 func adminDiscoveryProtection() (*common.SSRFProtection, bool, error) {
-	fetchSetting := system_setting.GetFetchSetting()
+	// Port allowlist follows fetch_setting.AllowedPorts (default 80,443,8080,8443),
+	// while private/reserved IPs stay blocked independently of any global toggle.
 	allowedPorts := []string{"80", "443", "8080", "8443"}
-	if fetchSetting != nil && len(fetchSetting.AllowedPorts) > 0 {
+	if fetchSetting := system_setting.GetFetchSetting(); fetchSetting != nil && len(fetchSetting.AllowedPorts) > 0 {
 		allowedPorts = fetchSetting.AllowedPorts
 	}
 
@@ -102,7 +103,7 @@ func FetchProtectedAdminHTTPResponse(ctx context.Context, rawURL string, timeout
 		}
 	}
 	portNum, err := strconv.Atoi(port)
-	if err != nil || protection.ValidateNetworkTarget(host, portNum) != nil {
+	if err != nil || protection.ValidateNetworkTarget(host, portNum) != nil || adminIsDisguisedPrivateIP(host) || adminLooksLikeNonCanonicalNumericIP(host) {
 		return nil, ErrProtectedFetchBlockedURL
 	}
 
@@ -133,7 +134,11 @@ func FetchProtectedAdminHTTPResponse(ctx context.Context, rawURL string, timeout
 			if req.URL == nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") || req.URL.User != nil {
 				return ErrProtectedFetchBlockedURL
 			}
-			if err := protection.ValidateNetworkTarget(req.URL.Hostname(), portOfURL(req.URL)); err != nil {
+			host := req.URL.Hostname()
+			if adminLooksLikeNonCanonicalNumericIP(host) || adminIsDisguisedPrivateIP(host) {
+				return ErrProtectedFetchBlockedURL
+			}
+			if err := protection.ValidateNetworkTarget(host, portOfURL(req.URL)); err != nil {
 				return ErrProtectedFetchBlockedURL
 			}
 			return nil
@@ -222,7 +227,7 @@ func (d *adminFetchDialer) DialContext(ctx context.Context, network, addr string
 		return nil, ErrProtectedFetchBlockedURL
 	}
 	port, err := strconv.Atoi(portText)
-	if err != nil || protection.ValidateNetworkTarget(host, port) != nil {
+	if err != nil || protection.ValidateNetworkTarget(host, port) != nil || adminIsDisguisedPrivateIP(host) {
 		return nil, ErrProtectedFetchBlockedURL
 	}
 
@@ -288,7 +293,6 @@ func adminNetworkAllowsIP(network string, ip net.IP) bool {
 		return true
 	}
 }
-
 
 // verifyConnectedPeerIP checks the ACTUAL remote IP of the established socket
 // against SSRF policy so parser/DNS differences can never route a connection to
@@ -365,4 +369,44 @@ func adminIsAllDigitsOrHexPrefixed(s string) bool {
 		}
 	}
 	return true
+}
+
+// adminIsDisguisedPrivateIP catches IPv6 transition forms (IPv4-compatible ::/96,
+// local-use NAT64 64:ff9b:1::/48, 6to4 2002::/16) whose embedded IPv4 address is
+// private/loopback/link-local, plus numeric IPs with a trailing root dot.
+func adminIsDisguisedPrivateIP(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if v4 := ip.To4(); v4 != nil {
+		p, _, err := adminDiscoveryProtection()
+		return err != nil || p.ValidateResolvedIP(host, v4) != nil
+	}
+	b := ip.To16()
+	if b == nil {
+		return true
+	}
+	embedded := func(v4 net.IP) bool {
+		p, _, err := adminDiscoveryProtection()
+		return err != nil || p.ValidateResolvedIP(host, v4) != nil
+	}
+	// IPv4-compatible ::a.b.c.d (excluding :: and ::1 which are already caught)
+	if b[0] == 0 && b[1] == 0 && b[2] == 0 && b[3] == 0 && b[4] == 0 && b[5] == 0 &&
+		!(b[12] == 0 && b[13] == 0 && b[14] == 0 && b[15] <= 1) {
+		return embedded(net.IPv4(b[12], b[13], b[14], b[15]))
+	}
+	// 6to4 2002:VVVV:VVVV::/48
+	if b[0] == 0x20 && b[1] == 0x02 {
+		return embedded(net.IPv4(b[2], b[3], b[4], b[5]))
+	}
+	// Local-use NAT64 64:ff9b:1::/48 (RFC 8215): embedded IPv4 in last 32 bits
+	if b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b[4] == 0x00 && b[5] == 0x01 {
+		return embedded(net.IPv4(b[12], b[13], b[14], b[15]))
+	}
+	return false
 }

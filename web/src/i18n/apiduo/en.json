@@ -1904,6 +1904,10 @@
     "Channel key view rate limit exceeded, please try again later": "Channel key view rate limit exceeded, please try again later",
     "Channel key view is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.": "Channel key view is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.",
     "This Discovery URL is not allowed for security reasons": "This Discovery URL is not allowed for security reasons",
-    "Discovery response is too large (maximum 2 MiB)": "Discovery response is too large (maximum 2 MiB)"
+    "Discovery response is too large (maximum 2 MiB)": "Discovery response is too large (maximum 2 MiB)",
+    "Channel credential target mismatch": "Channel credential target mismatch",
+    "Channel destination changes require sensitive-write permission": "Channel destination changes require sensitive-write permission",
+    "Changing channel base URL is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.": "Changing channel base URL is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.",
+    "Probe destination is not allowed": "Probe destination is not allowed"
   }
 }

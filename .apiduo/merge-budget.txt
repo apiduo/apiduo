@@ -1762,7 +1762,20 @@ deleted	8904
 #   2) controller/custom_oauth.go：裸 http.Client 替换为受保护 SSRF fetch（1 块，替换原有裸请求代码块）。
 #   3) controller/network_error_test.go：原用例断言打 127.0.0.1 本地测试服务返回网络错误；SSRF 拦截后文案变为安全拦截提示，须同步更新断言（仍不泄露 IP/端口）。
 #   4) controller/security_enrollment_test.go：测试建会话 IP 为 127.0.0.1，原 httptest 默认 RemoteAddr 为 192.0.2.1，须对齐模拟来源 IP 以保持测的是 proof 防重放本身。
-files	489
-blocks	2432
-added	28306
-deleted	8915
+
+# 2026-12-31 凌晨：蓝队/Codex 红队对抗复测发现凭据外发侧门并封堵。
+# +1 文件（channel_upstream_update.go）/ +2 块（router/channel-router.go 与
+# channel_upstream_update.go 各 1 块，文件块数分别为 2 与 1，均 ≤3）：在
+# /channel 组挂接凭据目标绑定中间件（拦截非敏感权限改 base_url 探测打内网、
+# 存储 Key 发往非已存 origin）及模型拉取跨 origin 重定向禁止跟随。
+# controller/channel.go 与 log_writer.go 0 新增块（log_final.go 不计上游预算）。
+# 2026-12-31 凌晨追加：上游 401 回显 Key 明文返回给 ChannelOperate 管理员（TestChannel
+# 实测返回 Incorrect API key provided: sk-...），将凭据脱敏下沉到 kitutil 与
+# common.PublicError 出口（零新增标记块，blocks 保持 2434），另含 draft probe proxy
+# 权限校验与日志 Other 脱敏。files +4 / added +53 / deleted +6，无新增标记块。
+# 2026-12-31 凌晨补：上述出口修改全部包进 APIDUO:public-error-redact 标记块，满足
+# markercheck 未标记行门禁（files=494，blocks +6=2440，各文件块数均 ≤3，added=28378）。
+files	494
+blocks	2440
+added	28378
+deleted	8921

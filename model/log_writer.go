@@ -1107,7 +1107,7 @@ func (i *clickHouseLogInserter) Insert(ctx context.Context, rows []*Log) error {
 			row.Ip,
 			row.RequestId,
 			row.UpstreamRequestId,
-			row.Other,
+			RedactLogOtherSecrets(row.Other),
 			// APIDUO:coding-log-attribution:BEGIN
 			int64(row.CodingSubscriptionId),
 			int64(row.CodingSeatId),

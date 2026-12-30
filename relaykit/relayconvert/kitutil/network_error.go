@@ -28,7 +28,9 @@ func PublicErrorText(message string) string {
 	if networkDiagnostic.MatchString(message) {
 		return NetworkErrorMessage
 	}
-	return message
+	// APIDUO:public-error-redact:BEGIN
+	return MaskCredentialTokens(message)
+	// APIDUO:public-error-redact:END
 }
 
 // IsNetworkError recognizes wrapped transport failures before formatting

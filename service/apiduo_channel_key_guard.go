@@ -38,6 +38,40 @@ const (
 	channelKeyQuotaRedisPrefix      = "security:channel_key_view:"
 	channelKeyReservationContextKey = "channel_key_quota_reservation_token"
 
+	// Read-only variant used by PeekChannelKeyViewQuota: never mutates fields or TTL.
+	channelKeyQuotaPeekLua = `
+local hash_key = KEYS[1]
+local now_ms = tonumber(ARGV[1])
+local window_ms = tonumber(ARGV[2])
+local channel_id = ARGV[5]
+local items = redis.call("HGETALL", hash_key)
+local cutoff = now_ms - window_ms
+local seen_channels = {}
+local total = 0
+local distinct = 0
+local i = 1
+while i <= #items do
+    local val = items[i + 1]
+    local sep = string.find(val, ":", 1, true)
+    if sep then
+        local ts = tonumber(string.sub(val, 1, sep - 1)) or 0
+        local ch = string.sub(val, sep + 1)
+        if ts > cutoff then
+            total = total + 1
+            if not seen_channels[ch] then
+                seen_channels[ch] = true
+                distinct = distinct + 1
+            end
+        end
+    end
+    i = i + 2
+end
+if seen_channels[channel_id] ~= nil then
+    return {1}
+end
+return {0}
+`
+
 	// Hash layout: field = reservation token, value = "<now_ms>:<channel_id>".
 	// Checking and inserting a reservation happen in ONE atomic Lua invocation so
 	// concurrent callers cannot all pass a read-only precheck before anyone commits
@@ -214,17 +248,18 @@ func releaseChannelKeyQuotaToken(userID int, token string) {
 	if userID <= 0 || token == "" {
 		return
 	}
+	// Always release the local slot idempotently first: a reservation that fell
+	// back to local memory during a Redis blip must not leak after Redis recovers.
+	releaseLocalChannelKeyQuota(userID, token)
 	if common.RedisEnabled && common.RDB != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		key := channelKeyQuotaRedisPrefix + strconv.Itoa(userID) + ":reservations"
 		err := common.RDB.Eval(ctx, channelKeyQuotaReleaseLua, []string{key}, token).Err()
 		cancel()
-		if err == nil {
-			return
+		if err != nil {
+			common.SysError(common.LogText("channel key view quota Redis release failed: %s", err.Error()))
 		}
-		common.SysError(common.LogText("channel key view quota Redis release failed, releasing local token: %s", err.Error()))
 	}
-	releaseLocalChannelKeyQuota(userID, token)
 }
 
 // CheckChannelKeyViewQuotaPrecheck atomically reserves a window slot BEFORE
@@ -272,15 +307,45 @@ func FinalizeChannelKeyViewQuota(c *gin.Context, disclosed bool) {
 }
 
 // PeekChannelKeyViewQuota is a read-only check used by tests/diagnostics; runtime
-// enforcement uses atomic CheckChannelKeyViewQuotaPrecheck instead.
+// enforcement uses atomic CheckChannelKeyViewQuotaPrecheck instead. It never
+// inserts temporary entries or extends the Redis key TTL.
 func PeekChannelKeyViewQuota(userID, channelID int) error {
-	token := reserveChannelKeyQuotaToken()
-	allowed, err := evalChannelKeyQuotaReserve(userID, channelID, channelKeyGuardSettings(), time.Now(), token)
-	if err != nil {
-		return err
+	if userID <= 0 {
+		return ErrChannelKeyViewQuotaExceeded
 	}
-	releaseChannelKeyQuotaToken(userID, token)
-	if !allowed {
+	cfg := channelKeyGuardSettings()
+	nowMs := time.Now().UnixMilli()
+	if common.RedisEnabled && common.RDB != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		key := channelKeyQuotaRedisPrefix + strconv.Itoa(userID) + ":reservations"
+		res, err := common.RDB.Eval(ctx, channelKeyQuotaPeekLua, []string{key}, nowMs, cfg.windowSec*1000, 0, 0, strconv.Itoa(channelID)).Result()
+		cancel()
+		if err == nil {
+			if arr, ok := res.([]any); ok && len(arr) >= 1 {
+				if flag, ok := arr[0].(int64); ok && flag == 1 {
+					return nil
+				}
+			}
+			return ErrChannelKeyViewQuotaExceeded
+		}
+		common.SysError(common.LogText("channel key view quota Redis peek failed, checking local window: %s", err.Error()))
+	}
+	cutoffMs := nowMs - int64(cfg.windowSec)*1000
+	localChannelKeyMu.Lock()
+	activeTotal := 0
+	seen := make(map[int]struct{})
+	if live, ok := localChannelKeyReservations[userID]; ok {
+		for _, r := range live {
+			if r.atMs > cutoffMs {
+				activeTotal++
+				seen[r.channelID] = struct{}{}
+			}
+		}
+	}
+	localChannelKeyMu.Unlock()
+	_, already := seen[channelID]
+	distinct := len(seen)
+	if activeTotal >= cfg.totalMax || (!already && distinct >= cfg.distinctMax) {
 		return ErrChannelKeyViewQuotaExceeded
 	}
 	return nil
@@ -293,12 +358,13 @@ func ValidateChannelKeySessionIP(userID int, sessionID string, clientIP string) 
 	if !channelKeyGuardSettings().enforceIPChk {
 		return nil
 	}
-	if sessionID == "" || clientIP == "" {
-		return nil
-	}
 	if _, isPATSession := model.ParseAccessTokenSessionID(sessionID); isPATSession {
 		// PAT credentials are bound by their own allow_ips list and scope checks.
 		return nil
+	}
+	// Browser sessions must fail closed when any binding input is missing.
+	if sessionID == "" || clientIP == "" {
+		return ErrChannelKeyViewIPChanged
 	}
 	session, err := model.GetUserSessionCached(sessionID)
 	if err != nil || session == nil {
@@ -306,23 +372,19 @@ func ValidateChannelKeySessionIP(userID int, sessionID string, clientIP string) 
 		// do not release channel credentials.
 		return ErrChannelKeyViewIPChanged
 	}
-	sessionIP := session.IP
-	if sessionIP == "" {
-		return nil
-	}
 	parseAddr := func(raw string) netip.Addr {
-		if addr, err := netip.ParseAddr(raw); err == nil {
+		if addr, err := netip.ParseAddr(strings.TrimSpace(raw)); err == nil {
 			return addr.Unmap()
 		}
-		if addrPort, err := netip.ParseAddrPort(raw); err == nil {
+		if addrPort, err := netip.ParseAddrPort(strings.TrimSpace(raw)); err == nil {
 			return addrPort.Addr().Unmap()
 		}
 		return netip.Addr{}
 	}
-	sa := parseAddr(sessionIP)
+	sa := parseAddr(session.IP)
 	ca := parseAddr(clientIP)
 	if !sa.IsValid() || !ca.IsValid() {
-		return nil
+		return ErrChannelKeyViewIPChanged
 	}
 	if sa == ca {
 		return nil

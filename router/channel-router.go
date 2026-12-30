@@ -40,6 +40,9 @@ func joinPaths(absolutePath, relativePath string) string {
 func registerChannelRoutes(apiRouter *gin.RouterGroup) {
 	channelRoute := apiRouter.Group("/channel")
 	channelRoute.Use(middleware.AdminAuth())
+	// APIDUO:credential-egress:BEGIN
+	channelRoute.Use(controller.ChannelCredentialEgressMiddleware())
+	// APIDUO:credential-egress:END
 
 	channelRoute.POST("/:id/key",
 		middleware.RootAuth(),

@@ -18,7 +18,9 @@ func PublicErrorFieldsJSON(raw string) string {
 		if PublicErrorText(raw) != raw {
 			return "{}"
 		}
-		return raw
+		// APIDUO:public-error-redact:BEGIN
+		return RedactSecretsText(raw)
+		// APIDUO:public-error-redact:END
 	}
 
 	var out strings.Builder
@@ -57,18 +59,26 @@ func PublicErrorFieldsJSON(raw string) string {
 				}
 				return true
 			})
+		// APIDUO:public-error-redact:BEGIN
 		case gjson.String:
 			if diagnostic {
 				if public := PublicErrorText(value.Str); public != value.Str {
-					replace(value, strconv.Quote(public))
+					replace(value, strconv.Quote(RedactSecretsText(public)))
+				} else if redacted := RedactSecretsText(value.Str); redacted != value.Str {
+					replace(value, strconv.Quote(redacted))
 				}
+			} else if redacted := RedactSecretsText(value.Str); redacted != value.Str {
+				replace(value, strconv.Quote(redacted))
 			}
+			// APIDUO:public-error-redact:END
 		}
 	}
 	root := gjson.Parse(raw)
 	visit(root, root.Type == gjson.String)
 	if last == 0 {
-		return raw
+		// APIDUO:public-error-redact:BEGIN
+		return RedactSecretsText(raw)
+		// APIDUO:public-error-redact:END
 	}
 	out.WriteString(raw[last:])
 	return out.String()

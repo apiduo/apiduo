@@ -123,6 +123,11 @@ type probeRouteAuth struct {
 // header override, primary endpoint, route table) so probing reflects what the
 // operator sees before saving. Nothing is written back.
 func ProbeChannelEndpoints(c *gin.Context) {
+	// APIDUO:credential-egress:BEGIN
+	if !checkChannelProbeEgressAllowed(c) {
+		return
+	}
+	// APIDUO:credential-egress:END
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		common.ApiError(c, err)
@@ -150,6 +155,10 @@ func ProbeChannelEndpoints(c *gin.Context) {
 		"mode":       "saved",
 		"model":      data.Model,
 		"endpoints":  probeEndpointStateSummary(data),
+		// APIDUO:credential-egress:BEGIN
+		"target_base_url": sanitizedBaseURLForAudit(probeChannel.GetBaseURL()),
+		"proxy_used":      probeChannel.GetSetting().Proxy != "" && probeChannel.GetSetting().Proxy != channel.GetSetting().Proxy,
+		// APIDUO:credential-egress:END
 	})
 	common.ApiSuccess(c, data)
 }
@@ -157,6 +166,11 @@ func ProbeChannelEndpoints(c *gin.Context) {
 // ProbeDraftChannelEndpoints probes an unsaved channel form: nothing is read
 // from or written to the database.
 func ProbeDraftChannelEndpoints(c *gin.Context) {
+	// APIDUO:credential-egress:BEGIN
+	if !checkChannelProbeDraftEgressAllowed(c) {
+		return
+	}
+	// APIDUO:credential-egress:END
 	request := probeEndpointsRequest{}
 	if err := c.ShouldBindJSON(&request); err != nil {
 		common.ApiError(c, err)
@@ -588,6 +602,9 @@ func probeOneEndpoint(parent context.Context, timeout time.Duration, channel *mo
 	if err != nil {
 		return probeEndpointResult{State: probeStateUnknown, Detail: "failed to build HTTP client", DetailCode: probeDetailClientUnavailable}
 	}
+	// APIDUO:credential-egress:BEGIN
+	client = safeProbeHTTPClient(client, baseURL)
+	// APIDUO:credential-egress:END
 	if guard != nil {
 		guarded := *client
 		guarded.CheckRedirect = func(req *http.Request, via []*http.Request) error {

@@ -208,6 +208,15 @@ func saveTaskLogIntent(tx *gorm.DB, taskID int64, key string, payload any) error
 			event["attempt"], event["public_task_id"] = r.attempt, r.initialTask
 		}
 	}
+	if event, ok := payload.(taskBillingPayload); ok {
+		normalizeLogTextFields(&event.Delta)
+		if event.Fallback != nil {
+			cp := *event.Fallback
+			normalizeLogTextFields(&cp)
+			event.Fallback = &cp
+		}
+		payload = event
+	}
 	data, err := common.Marshal(payload)
 	if err != nil {
 		return err
@@ -226,6 +235,8 @@ func saveTaskLogIntent(tx *gorm.DB, taskID int64, key string, payload any) error
 // The nullable SQL unique key fences a late writer even after the claim expires.
 // Pre-upgrade adjustments have only the deterministic request id.
 func deliverTaskLog(db *gorm.DB, entry *Log, key string) error {
+	rawBeforeRedact := *entry
+	normalizeLogTextFields(entry)
 	if !common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		query := db.Model(&Log{}).Where("task_event_key = ?", key)
 		if key == entry.RequestId {
@@ -240,8 +251,7 @@ func deliverTaskLog(db *gorm.DB, entry *Log, key string) error {
 	}
 	// 账期由 outbox 冻结的时间决定；同秒的其他事件由排序键区分。
 	db = db.WithContext(strictLogContext(db.Statement.Context, clickhouse.Settings{"wait_for_async_insert": 1}))
-	normalizeLogTextFields(entry)
-	found, offset, err := clickHouseTaskLogMatch(db, entry)
+	found, offset, err := clickHouseTaskLogMatch(db, entry, &rawBeforeRedact)
 	if err != nil {
 		return err
 	}
@@ -254,7 +264,7 @@ func deliverTaskLog(db *gorm.DB, entry *Log, key string) error {
 	if err := db.Omit("task_event_key").Create(entry).Error; err != nil {
 		return err
 	}
-	found, offset, err = clickHouseTaskLogMatch(db, entry)
+	found, offset, err = clickHouseTaskLogMatch(db, entry, &rawBeforeRedact)
 	if err != nil {
 		return err
 	}
@@ -265,7 +275,8 @@ func deliverTaskLog(db *gorm.DB, entry *Log, key string) error {
 }
 
 // 旧版最多尝试原秒及后续七秒。优先匹配原秒，顺延记录须人工核对账期。
-func clickHouseTaskLogMatch(db *gorm.DB, entry *Log) (bool, int64, error) {
+// extra 兼容升级前已写入 ClickHouse 但尚未确认 outbox 的未脱敏原文行，避免重投重复插入。
+func clickHouseTaskLogMatch(db *gorm.DB, entry *Log, extra ...*Log) (bool, int64, error) {
 	end := min(entry.CreatedAt, math.MaxInt64-7) + 7
 	var existing []Log
 	err := db.WithContext(strictLogContext(db.Statement.Context, clickhouse.Settings{"wait_for_async_insert": 1})).Table(logQueryTableForORM()).
@@ -277,6 +288,11 @@ func clickHouseTaskLogMatch(db *gorm.DB, entry *Log) (bool, int64, error) {
 	for i := range existing {
 		if logEventFieldsEqual(&existing[i], entry) {
 			return true, existing[i].CreatedAt - entry.CreatedAt, nil
+		}
+		for _, cand := range extra {
+			if cand != nil && logEventFieldsEqual(&existing[i], cand) {
+				return true, existing[i].CreatedAt - entry.CreatedAt, nil
+			}
 		}
 	}
 	return false, 0, nil

@@ -49,13 +49,58 @@ func PublicError(err error) error {
 		if kitutil.IsNetworkError(err) {
 			return message
 		}
-		return err
+		// APIDUO:public-error-redact:BEGIN
+		return redactedPublicError(err)
 	}
 	if kitutil.IsNetworkError(err) {
 		return NewMessage(kitutil.NetworkErrorMessage)
 	}
-	return err
+	return redactedPublicError(err)
 }
+
+// redactedPublicError strips token-family credentials that providers echo back in
+// failure messages (e.g. OpenAI 401 "Incorrect API key provided: sk-...") from
+// both *Message keys/params and plain error text before returning to consoles.
+func redactedPublicError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if message, ok := errors.AsType[*Message](err); ok {
+		newKey := RedactSecretsText(message.Key)
+		var newParams map[string]any
+		if len(message.Params) > 0 {
+			newParams = make(map[string]any, len(message.Params))
+			changed := false
+			for k, v := range message.Params {
+				if s, ok := v.(string); ok {
+					rs := RedactSecretsText(s)
+					if rs != s {
+						changed = true
+					}
+					newParams[k] = rs
+				} else {
+					newParams[k] = v
+				}
+			}
+			if !changed {
+				newParams = message.Params
+			}
+		}
+		if newKey == message.Key && (len(newParams) == 0 || fmt.Sprint(newParams) == fmt.Sprint(message.Params)) {
+			return err
+		}
+		m := NewMessage(newKey, newParams)
+		return m
+	}
+	txt := err.Error()
+	red := RedactSecretsText(txt)
+	if red == txt {
+		return err
+	}
+	return errors.New(red)
+}
+
+// APIDUO:public-error-redact:END
 
 // PublicErrorText handles a failure that a provider or an older record
 // supplies as text.
