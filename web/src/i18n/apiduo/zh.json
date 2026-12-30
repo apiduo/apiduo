@@ -1789,6 +1789,7 @@
     "Plan total": "套餐总额度",
     "Purchased (order)": "订单购买",
     "Reason (optional)": "原因（选填）",
+    "Reason (required)": "原因（必填）",
     "Recorded in audit log": "将记入操作审计日志",
     "Rolling window usage": "滚动窗口用量",
     "Seat": "席位",

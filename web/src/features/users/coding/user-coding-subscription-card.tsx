@@ -509,7 +509,7 @@ export function UserCodingSubscriptionCard(props: Props) {
               </div>
               <div className='space-y-1.5'>
                 <Label htmlFor={`conc-reason-${sub.id}`}>
-                  {t('Reason (optional)')}
+                  {t('Reason (required)')}
                 </Label>
                 <Input
                   id={`conc-reason-${sub.id}`}

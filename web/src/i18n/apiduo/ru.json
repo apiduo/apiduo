@@ -1789,6 +1789,7 @@
     "Plan total": "Общий лимит тарифа",
     "Purchased (order)": "Куплено (заказ)",
     "Reason (optional)": "Причина (необязательно)",
+    "Reason (required)": "Причина (обязательно)",
     "Recorded in audit log": "Будет записано в журнал аудита",
     "Rolling window usage": "Использование скользящего окна",
     "Seat": "Место",

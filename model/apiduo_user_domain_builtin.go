@@ -48,9 +48,9 @@ func (p *walletDomainProvider) Summaries(ctx context.Context, userIDs []int) map
 		return out
 	}
 	type walletRow struct {
-		Id    int
-		Quota int64
-		Used  int64
+		Id        int
+		Quota     int64
+		UsedQuota int64 `gorm:"column:used_quota"`
 	}
 	var rows []walletRow
 	if err := DB.WithContext(ctx).Model(&User{}).Select("id, quota, used_quota").Where("id IN ?", userIDs).Scan(&rows).Error; err != nil {
@@ -71,7 +71,7 @@ func (p *walletDomainProvider) Summaries(ctx context.Context, userIDs []int) map
 	}
 	lowThreshold := walletLowBalanceThreshold()
 	for _, r := range rows {
-		walletUsed := r.Used - codingMap[r.Id]
+		walletUsed := r.UsedQuota - codingMap[r.Id]
 		if walletUsed < 0 {
 			walletUsed = 0
 		}

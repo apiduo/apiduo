@@ -212,3 +212,36 @@ func TestDomainValidationErrorCarriesCommonMessage(t *testing.T) {
 	require.True(t, errors.As(err, &msg))
 	assert.Equal(t, "Field {{field}} must be a valid number", msg.Key)
 }
+
+func TestWalletDomainSummarySplitsUsedQuota(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&User{}, &UserSubscription{}))
+
+	prevDB := DB
+	DB = db
+	defer func() { DB = prevDB }()
+
+	require.NoError(t, db.Create(&User{Id: 9001, Username: "w_plain", AffCode: "wpa1", Role: 1, Status: 1, Quota: 5_000_000, UsedQuota: 3_000_000}).Error)
+	require.NoError(t, db.Create(&User{Id: 9002, Username: "w_mix", AffCode: "wmx1", Role: 1, Status: 1, Quota: 2_000_000, UsedQuota: 1_000_000}).Error)
+	require.NoError(t, db.Create(&User{Id: 9003, Username: "w_zero", AffCode: "wzr1", Role: 1, Status: 1, Quota: 0, UsedQuota: 0}).Error)
+	require.NoError(t, db.Create(&UserSubscription{UserId: 9002, PlanId: 4, AmountTotal: 25_000_000, AmountUsed: 600_000, Status: "active", StartTime: 1, EndTime: 9e9, CodingEnabled: true}).Error)
+
+	sums := (&walletDomainProvider{}).Summaries(context.Background(), []int{9001, 9002, 9003})
+	require.Contains(t, sums, 9001)
+	require.Contains(t, sums, 9002)
+	require.Contains(t, sums, 9003)
+
+	raw1, ok := sums[9001].Raw.(map[string]int64)
+	require.True(t, ok)
+	assert.Equal(t, int64(5_000_000), raw1["balance"])
+	assert.Equal(t, int64(3_000_000), raw1["used"], "纯按量用户 used 必须等于 used_quota，不能因列名别名缺失变成 0")
+
+	raw2, ok := sums[9002].Raw.(map[string]int64)
+	require.True(t, ok)
+	assert.Equal(t, int64(400_000), raw2["used"], "有套餐用户钱包已用 = used_quota - coding_used = 1,000,000 - 600,000")
+	assert.Equal(t, int64(600_000), raw2["coding_used"])
+
+	assert.Equal(t, "exhausted", sums[9003].Status)
+	assert.Equal(t, "ok", sums[9001].Status)
+}
