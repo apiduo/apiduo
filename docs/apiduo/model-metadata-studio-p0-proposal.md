@@ -298,3 +298,62 @@ Spec ──▶ ToCatalogDoc       （模型广场：卡片、详情参数表、�
 
 - 在 apiduo 本路线落地前，外部工作台可使用「`/api/pricing` + `/api/models` 契约骨架」并在用户填写推理 Key 时可选调用 MCP `models.list` 作为**显式标注来源（`source: "mcp_profile"`）的补充层**，不静默混入契约。
 - 待 `/api/apiduo/model-catalog` 上线后，外部工作台**删除所有跨接口拼接与 MCP 补元数据的过渡代码**，只消费 `/api/apiduo/model-catalog`（因为它与 MCP 本就同源，前端不再充当元数据调和者）。
+
+---
+
+## 附录 C：上游 `paramConstraints` 原生扩展提案（P3：逐步替代过渡补充表）
+
+### C.1 动机
+
+P0/P1 已在本仓落地执行能力画像回流（见 PR #2 `feat/unified-model-metadata`）。其中：
+
+- **视频 `resolution.enum`、`enum_labels` 与模型图标**：已直接运行期调用插件 `Meta.UsageForModel(declared)` 与 `Meta.Icon` 读取，无静态誊抄。
+- **插件 `UsageSchema` 未覆盖的执行边界**（`maxRefImages`、`size.presets`、`minPixels`/`maxPixels`、`maxDuration`）：目前由 `model/apiduo_plugin_capability_facts.go` 的过渡补充表提供，并配 `TestPluginCapabilityFactsMatchPluginEngine` 在 CI 中直接运行插件 JS 真实校验函数校验一致。
+
+为让过渡补充表彻底退役（避免双份事实维护），向 QuantumNous/new-api 上游提出如下纯增量、向后兼容的 schema 扩展。
+
+### C.2 建议契约（向后兼容、全部 `omitempty`）
+
+在 `pluginkit` 的 `UsageFieldSchema`（或模型级 `Meta` 可选方法 `ModelParamConstraints(model string) map[string]ParamConstraint`）中增加可选约束描述：
+
+```go
+// ParamConstraint expresses executable input limits of a model for one parameter.
+// All fields optional; absent fields mean "unconstrained / unknown" (never default to 0).
+type ParamConstraint struct {
+    Supported   *bool               `json:"supported,omitempty"`
+    MaxItems    *int                `json:"max_items,omitempty"`
+    MinItems    *int                `json:"min_items,omitempty"`
+    Min         *float64            `json:"min,omitempty"`
+    Max         *float64            `json:"max,omitempty"`
+    Enum        []string            `json:"enum,omitempty"`
+    Presets     []string            `json:"presets,omitempty"`      // e.g. size tiers ["1K","1.5K","2K"]
+    ValueFormat string              `json:"value_format,omitempty"` // "pixels" | "tier" | "pixels_or_tier"
+    MinPixels   *int64              `json:"min_pixels,omitempty"`
+    MaxPixels   *int64              `json:"max_pixels,omitempty"`
+    Pattern     string              `json:"pattern,omitempty"`
+    EnumOpen    bool                `json:"enum_open,omitempty"`    // values outside enum allowed if pattern/pixel bounds match
+}
+```
+
+例如 doubao 插件在声明图片模型能力时返回：
+
+```json
+{
+  "image": {"supported": true, "max_items": 10},
+  "size": {
+    "presets": ["1K", "1.5K", "2K"],
+    "value_format": "pixels_or_tier",
+    "min_pixels": 3686400,
+    "max_pixels": 8294400,
+    "pattern": "^[1-9]\\d{2,4}x[1-9]\\d{2,4}$",
+    "enum_open": true
+  },
+  "duration": {"min": 4, "max": 15}
+}
+```
+
+### C.3 兼容与退役规则
+
+1. 上游未声明 `paramConstraints` 时，宿主网关行为与现状完全一致（字段零值，`omitempty` 不序列化）。
+2. apiduo 消费侧优先级：`paramConstraints`（上游原生声明）> 过渡补充表（仅补缺失字段）> 通用模板。两者存在时取更严值，不放宽任何一侧。
+3. 过渡补充表的退役判据：上游 PR 合入并完成一次 apiduo 上游同步后，若全部相关模型在 `paramConstraints` 中声明了对应约束且 `TestPluginCapabilityFactsMatchPluginEngine` 验证通过，即删除 `model/apiduo_plugin_capability_facts.go` 中的静态数值表，仅保留动态聚合逻辑。
