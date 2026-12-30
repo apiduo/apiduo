@@ -127,17 +127,18 @@
 
 | 字段 | 类型 | 计算口径 |
 |---|---|---|
-| `task_usage_billing` | `bool,omitempty` | `pricing.BillingMode == tiered_expr` 且该模型在该契约操作下走 `relay_task.go` 任务计费路径时为 `true`。若同一模型不同 operation 结算路径不同，以契约级 `task_usage_billing` 为准 |
-| `billing_usage_examples` | 现有 `[]jsplugin.UsageExample` | 当插件未提供 examples 且 `BillingUsageSchema` 非空时，按 `setting/billing_setting/tiered_billing.go` 已有的参考向量（`{"count":1,"factor":1,"seconds":1,"tokens":0}` 起步 + 该模型表达式 `UsedUsageKeys` 涉及的量纲给出典型向量，如 `seconds:5, factor:1`）用 `billingexpr.RunExprWithRequest` **实跑**表达式生成示例与输出值 |
+| `task_usage_billing` | `bool,omitempty` | `pricing.BillingMode == tiered_expr` 且该模型在该契约操作下走 `relay_task.go` 任务计费路径时为 `true`（若同时采纳契约级 A，两者保持一致或仅保留契约级）。 |
+| `billing_usage_examples` | 现有 `[]jsplugin.UsageExample`（结构 `{label: string, facts: map[string]any}`，见 `pluginkit/meta.go:453`） | 当插件未提供 examples 且 `BillingUsageSchema` 非空时，按表达式实际使用的 `UsedUsageKeys` 补齐基准向量（`count:1, factor:1, seconds:5, tokens:1000000` 等）填入 `facts`。**严禁往 `UsageExample` 加 `cost` 字段**（结构只有 `label` 和 `facts`）。 |
+| `task_price_preview`（新增可选对象） | `{ "usd": number, "basis_facts": map[string]any, "note": string }` | 用 `billingexpr.RunExprWithRequest` 把 `basis_facts` 代入真实表达式**实跑**得到的美元输出值。客户端不必自带表达式解析器就能算出基准美元价（如 `{usd: 0.05, basis_facts: {seconds:5, factor:1}}` 表示 5 秒基准 $0.05）。 |
 
-`jsplugin.UsageExample` 的结构以 `pluginkit` 中现有定义为准，实施时直接复用，不新造结构；示例输出必须附带单位说明（若 `UsageExample` 只有 `facts` 与 `cost` 字段，建议在该结构体或文档里明确 `cost` 是**美元原值**还是 quota，二者选一并在 `billingexpr/expr.md` 同步注明，避免示例本身产生二义）。
+> `task_price_preview.note` 固定写明「基准参考价，不含渠道 Billing.Factors 动态倍率与分组折扣」；若表达式执行失败（如依赖非常规 facts）则省略该字段，不伪造 `0`。
 
 **C. `factor` 的不确定性在契约 `params` 或告警中可识别**（若已有 `conditional` 机制可表达则复用，不新增字段）：明确文档约定「公开接口不含渠道 `Billing.Factors` 的具体倍率；含 `u("factor")` 的表达式示例只代表 `factor=1` 的基准价，非实际上限」。
 
 ### 为什么这样改符合 apiduo 计费纪律
 
 - 全部字段都是**派生只读投影**，不新增数据库列、不改变 `quotaConversion`、不碰预扣/结算/退款路径，不触碰 `.agents/rules/billing.md` 中的任何安全不变量。
-- 示例价格由 `billingexpr.RunExprWithRequest` 直接跑真实表达式得出，与网关结算使用同一引擎，不会出现「文档价格与实扣价格两套口径」。
+- `task_price_preview.usd` 由 `billingexpr.RunExprWithRequest` 直接跑真实表达式得出，与网关结算使用同一引擎，不会出现「文档价格与实扣价格两套口径」；也不往 `UsageExample` 塞非法字段，避开 `validateUsageExamples` 校验。
 - 客户端判断规则收敛为一条：`task_usage_billing === true` 时按 `exprOutput × QuotaPerUnit` 估算美元成本，否则按 v1 `/1e6` 规则；含 `factor` 时按参考下限展示并提示存在动态倍率。
 
 ### 最小落点预估
@@ -145,7 +146,7 @@
 | 文件 | 改动 | 上游合并面 |
 |---|---|---|
 | `pkg/modelregistry/summary.go`（自有模板系统） | `ContractSummary` 加 `TaskUsageBilling bool \`json:"task_usage_billing,omitempty"\``（若采纳 A） | 0 |
-| `model/pricing.go` 现有 `// APIDUO:task-usage-facts:BEGIN ... END` 块内 | 补 `task_usage_billing` 赋值与空 examples 时的参考示例生成（放在标记块内部，**不新增块**） | 0（在现有自有块内消化） |
+| `model/pricing.go` 现有 `// APIDUO:task-usage-facts:BEGIN ... END` 块内 | 补 `task_usage_billing`、`task_price_preview` 赋值与空 examples 时的参考 facts 生成（放在标记块内部，**不新增块**） | 0（在现有自有块内消化） |
 | `docs/apiduo/model-contracts.md` + `pkg/billingexpr/expr.md` | 补一段「`task_usage_billing` 与示例 `cost` 单位口径」说明 | 0（自有文档） |
 
 ---
