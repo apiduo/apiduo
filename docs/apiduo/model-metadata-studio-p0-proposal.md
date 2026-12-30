@@ -167,3 +167,34 @@
    - 建议先只在新接口开，不动 `/api/pricing` 现有缓存头。
 3. **`task_usage_billing` 放契约级还是模型行级**：若同一模型同时有 `chat.completions`（非任务）和 `video.ark.create`（任务）契约，放 `ContractSummary` 更精确。
    - 建议契约级为主（`ContractSummary.task_usage_billing`），模型行上的 `billing_usage_examples` 作为该模型任务用量的参考示例。
+
+---
+
+## 附录 A：契约 ↔ Web 调试界面 / 工作台的结构体与枚举映射规范
+
+> 目的：保证 apiduo 下发的 `operation_contracts` 在任何 Web 界面（自家 Playground、广场调试页、Studio 工具台）中渲染出的控件、枚举值类型、必填校验和最终提交 JSON **完全一致**。
+
+### A.1 消费端硬约束（客户端已按此实现）
+
+1. **线协议只认 `EffectiveParam` 的实际导出字段**：
+   - `type / item_type / enum / min / max / min_chars / max_chars / min_items / max_items / properties / default / required / note / source`。
+   - **严禁读取 `params[key].example`**：`pkg/modelregistry/merge.go:28` 的 `example` 是小写未导出字段，序列化时会被丢弃，线上恒为 `undefined`（见 A.2 第 1 条修正建议）。
+2. **枚举值类型保真**：
+   - `enum: [1, 2]` 提交给上游的必须是 JSON number，绝不能因为 HTML `<select>` 返回字符串就变成 `"2"`；客户端采用「带类型前缀 DOM key（如 `n:1` / `s:1`）→ 原始 JSON 值」的映射还原，并用 `===` 严格相等做枚举域校验。
+3. **可选参数「未启用」与「显式 false / 0」分离（`{ enabled, value }`）**：
+   - 沿用 apiduo 自家 playground `parameterEnabled` 的设计思想（`web/src/features/playground/lib/streaming/payload-builder.ts:29`）并推广到全部参数类型：可选参数默认 `enabled=false`（不发字段，交由上游默认值处理）；开启后即使值为 `false` 或 `0` 也必须原样发送。
+   - 初始化只取 `spec.default`；非必填参数无 `default` 时**不得**擅自取 `enum[0]` 预填。
+4. **参数三态分组**：严格区分 `required`（`required[]` ∪ `spec.required`）、`conditional`（列在 `conditional[]` 中的参数，归「条件支持」折叠区并加提示）、`optional`。conditional 参数不自动判必填。
+5. **`object` 与 `array<object>` 不得静默丢弃**：
+   - 有 `properties` 的（如 `generationConfig`、`response_format`）按子 `ParamSpec` 递归展开或 JSON 编辑；无 `properties` 或 `item_type==='object'` 的（如 `messages`、`contents`、`tools`）走带语法校验的 JSON 编辑器。
+6. **白名单与清洗**：只发送契约 `params` 声明的键；`model_selector` 三态处理（`none` 绝不带 `model`，`path` 写入路径段）；所有出口强制删除 `callback_url`（`ApiduoArkCallbackGuard` 会直接 400）。
+
+### A.2 建议 apiduo 顺手修复的 2 个契约序列化问题（非 P0 阻塞，可并入 P0-3 或单独小 PR）
+
+1. **建议给 `EffectiveParam` 增加导出的 `Example` 字段（`pkg/modelregistry/merge.go:13-29`）**：
+   - 现状：模板 JSON 和 delta 里的 `ParamSpec.Example`（导出，`spec.go:31`）在合并时被存进了小写私有 `EffectiveParam.example`（`merge.go:166`），只在 `Example()` 函数里用于生成顶层 `ContractSummary.example` 骨架，**单参数上看不到 `example`**。
+   - 影响：Web 调试界面无法把 `"example": "alloy"` 或 `"1024x1024"` 显示成输入框 `placeholder` / 示例提示，用户只能看 `note`。
+   - 建议改法：给 `EffectiveParam` 加导出字段 `Example any \`json:"example,omitempty"\``，在 `merge.go` 构造 `EffectiveParam` 处赋 `Example: base.Example`（并在 delta 覆盖 `patch.Example` 时同步更新），仅加可选 JSON 字段，不影响 `Example()` 现有逻辑。
+2. **文档明确 `ContractSummary.example` 中字符串占位符是 `"..."`**：
+   - `pkg/modelregistry/example.go` 对无 example/default/enum 的 string 用 `strings.Repeat(".", n)` 生成占位符，且顶层 `example` 只包含 `required` 或带 `default` 的参数。
+   - 建议 `docs/apiduo/model-contracts.md` 写明：「`example` 仅作请求体结构示例，其 `"..."` 为占位符，客户端不得直接作为默认提示词提交。」
