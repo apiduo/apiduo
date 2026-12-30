@@ -1908,6 +1908,9 @@
     "Embeddings": "Nhúng vector",
     "Billing group": "Nhóm tính giá",
     "Most used": "Phổ biến nhất",
-    "Logo URL": "URL logo"
+    "Logo URL": "URL logo",
+    "Channel key view rate limit exceeded, please try again later": "Xem khóa kênh quá thường xuyên, vui lòng thử lại sau",
+    "Channel key view is not allowed from a different IP than the sign-in session": "IP hiện tại khác với IP của phiên đăng nhập, đã chặn xem khóa kênh",
+    "This Discovery URL is not allowed for security reasons": "Vì lý do bảo mật, URL Discovery này không được phép"
   }
 }

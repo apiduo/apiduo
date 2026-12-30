@@ -171,19 +171,12 @@ func FetchCustomOAuthDiscovery(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
 	defer cancel()
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	// APIDUO:admin-url-ssrf-guard:BEGIN
+	resp, err := fetchDiscoveryURLSafe(c, ctx, targetURL)
 	if err != nil {
-		common.ApiErrorT(c, "Invalid Discovery URL. Only http and https are supported")
 		return
 	}
-	httpReq.Header.Set("Accept", "application/json")
-
-	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		common.ApiErrorT(c, "Unable to connect to {{provider}} server, please try again later", providerParams("OIDC"))
-		return
-	}
+	// APIDUO:admin-url-ssrf-guard:END
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {

@@ -1752,3 +1752,17 @@ files	485
 blocks	2427
 added	28284
 deleted	8904
+
+# 2026-12-30 安全对抗 P0 升级（渠道 Key 防批量拖库 + OAuth Discovery 防 SSRF）：
+# 核心防护逻辑全部放在自有新文件（service/apiduo_channel_key_guard.go、service/apiduo_protected_url_fetch.go、
+# model/apiduo_log_secret_redact.go、middleware/apiduo_channel_key_guard.go、controller/apiduo_oauth_discovery_guard.go
+# 及对应自有测试文件），日志写库脱敏挂在自有文件 model/log_final.go 的既有 normalizeLogTextFields 内（不占上游预算）。
+# 上游文件改动共 4 处（2 处运行代码 + 2 处同步更新原有测试断言/模拟来源 IP）：
+#   1) middleware/secure_verification.go：proof 前配额预检 + proof 后 IP 绑定复核（2 块，无替代位置，中间隔着上游 proof 校验行）。
+#   2) controller/custom_oauth.go：裸 http.Client 替换为受保护 SSRF fetch（1 块，替换原有裸请求代码块）。
+#   3) controller/network_error_test.go：原用例断言打 127.0.0.1 本地测试服务返回网络错误；SSRF 拦截后文案变为安全拦截提示，须同步更新断言（仍不泄露 IP/端口）。
+#   4) controller/security_enrollment_test.go：测试建会话 IP 为 127.0.0.1，原 httptest 默认 RemoteAddr 为 192.0.2.1，须对齐模拟来源 IP 以保持测的是 proof 防重放本身。
+files	489
+blocks	2432
+added	28306
+deleted	8915

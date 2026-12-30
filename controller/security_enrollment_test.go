@@ -1119,6 +1119,9 @@ func TestSecurityEnrollmentPasskeyProofProtectsChannelKeyRead(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			request := httptest.NewRequest("POST", test.path, nil)
+			// APIDUO:channel-key-guard:BEGIN
+			request.RemoteAddr = "127.0.0.1:12345" // match CreateLoginSession(..., "127.0.0.1", ...) in test setup
+			// APIDUO:channel-key-guard:END
 			request.Header.Set("Authorization", "Bearer "+rotation.AccessToken)
 			request.Header.Set("X-Security-Proof", test.proof)
 			result := httptest.NewRecorder()

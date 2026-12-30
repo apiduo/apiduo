@@ -1908,6 +1908,9 @@
     "Embeddings": "Эмбеддинги",
     "Billing group": "Группа тарификации",
     "Released": "Выпуск",
-    "Most used": "По популярности"
+    "Most used": "По популярности",
+    "Channel key view rate limit exceeded, please try again later": "Слишком частый просмотр ключей каналов, повторите попытку позже",
+    "Channel key view is not allowed from a different IP than the sign-in session": "Текущий IP отличается от IP сессии входа, просмотр ключей канала заблокирован",
+    "This Discovery URL is not allowed for security reasons": "По соображениям безопасности этот URL Discovery запрещён"
   }
 }

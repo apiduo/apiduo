@@ -82,7 +82,9 @@ func TestServiceOutagesHideConnectionDetails(t *testing.T) {
 		{"SMTP", "/api/verification?email=reader@example.org", "", `"success":true`, SendEmailVerification},
 		{"WeChat", "/api/oauth/wechat?code=private-test-code", "", public, WeChatAuth},
 		{"Turnstile", "/api/verification?turnstile=private-test-code", "", "Turnstile verification failed", middleware.TurnstileCheck()},
-		{"OIDC", "/api/custom-oauth-provider/discovery", fmt.Sprintf(`{"well_known_url":%q}`, server.URL+"/private-test-code"), "Unable to connect to OIDC server", FetchCustomOAuthDiscovery},
+		// APIDUO:admin-url-ssrf-guard:BEGIN
+		{"OIDC", "/api/custom-oauth-provider/discovery", fmt.Sprintf(`{"well_known_url":%q}`, server.URL+"/private-test-code"), "This Discovery URL is not allowed for security reasons", FetchCustomOAuthDiscovery},
+		// APIDUO:admin-url-ssrf-guard:END
 		{"Ollama stream", "/api/channel/ollama/pull/stream", `{"channel_id":1,"model_name":"demo"}`, public, OllamaPullModelStream},
 		{"ratio sync", "/api/ratio_sync/fetch", fmt.Sprintf(`{"upstreams":[{"name":"local","base_url":%q}],"timeout":1}`, server.URL), public, FetchUpstreamRatios},
 	} {

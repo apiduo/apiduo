@@ -26,9 +26,22 @@ func SecureVerificationRequired() gin.HandlerFunc {
 			c.AbortWithStatus(http.StatusInternalServerError)
 			return
 		}
+		// APIDUO:channel-key-guard:BEGIN
+		if code, msg := service.CheckChannelKeyViewQuotaPrecheck(c.GetInt("id"), channelID); code != "" {
+			AbortChannelKeyViewGuard(c, code, msg)
+			return
+		}
+		// APIDUO:channel-key-guard:END
 		if RequireSecurityProof(c, service.VerificationOperation{Scope: service.VerificationScopeChannelKeyRead, Context: context}) == nil {
 			return
 		}
+		// APIDUO:channel-key-guard:BEGIN
+		if code, msg := service.CheckChannelKeyViewIPAfterProof(c.GetString("session_id"), c.ClientIP()); code != "" {
+			AbortChannelKeyViewGuard(c, code, msg)
+			return
+		}
+		defer RecordChannelKeyViewIfOK(c, channelID)
+		// APIDUO:channel-key-guard:END
 		c.Set("secure_verified", true)
 		c.Next()
 	}

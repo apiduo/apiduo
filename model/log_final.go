@@ -58,6 +58,9 @@ func normalizeLogTextFields(log *Log) {
 	} {
 		*field = strings.ToValidUTF8(*field, "\uFFFD")
 	}
+	// Redact credentials before any SQL / ClickHouse / outbox write so raw DB reads
+	// (including external SQL access) never expose upstream keys or passwords.
+	log.Content = RedactLogSecrets(log.Content)
 }
 
 // logQueryTable is the FROM target for log aggregations. ClickHouse needs

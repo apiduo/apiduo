@@ -1906,6 +1906,9 @@
     "Streaming": "Diffusion en continu",
     "Vision": "Compréhension d'images",
     "Embeddings": "Plongements",
-    "Released": "Sortie"
+    "Released": "Sortie",
+    "Channel key view rate limit exceeded, please try again later": "Consultation trop fréquente des clés de canal, veuillez réessayer plus tard",
+    "Channel key view is not allowed from a different IP than the sign-in session": "L'adresse IP actuelle diffère de celle de la session, consultation des clés bloquée",
+    "This Discovery URL is not allowed for security reasons": "Cette URL de découverte n'est pas autorisée pour des raisons de sécurité"
   }
 }
