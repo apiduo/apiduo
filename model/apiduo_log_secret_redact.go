@@ -18,14 +18,21 @@ var (
 		regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{16,}`),
 		regexp.MustCompile(`\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}`),
 		regexp.MustCompile(`\bark-[A-Za-z0-9_-]{20,}`),
-		regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
+		regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{12,20}\b`),
 		regexp.MustCompile(`\bLTAI[A-Za-z0-9]{12,}`),
-		regexp.MustCompile(`\bAIza[A-Za-z0-9_-]{35}\b`),
+		regexp.MustCompile(`\bAIza[A-Za-z0-9_-]{30,40}\b`),
 		regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{20,}`),
-		// Query parameters like ?key=... or &access_token=... or client_secret=...
-		regexp.MustCompile(`(?i)([?&](?:api[_-]?key|key|access_token|refresh_token|client_secret|secret|password|token)=)[^\s&"'<>\\]{8,}`),
-		// JSON-style credential fields inside stringified upstream error bodies
-		regexp.MustCompile(`(?i)("(?:password|passwd|api_key|apiKey|client_secret|access_token|refresh_token|secret_key)"\s*:\s*")([^"\\]{6,})(")`),
+		// Query params (?key= / &token=) AND inline key=value pairs in upstream
+		// error messages (e.g. "auth failed: secret_key=xxx; password=yyy").
+		// Key prefix allows ? & whitespace quote ( { ; or start of string so
+		// model_name= / request_id= style normal fields are untouched.
+		regexp.MustCompile(`(?i)((?:[?&\s"'(;,{]|^)(?:api[_-]?key|key|secret[_-]?key|access[_-]?key|access_token|refresh_token|id_token|client_secret|secret|password|passwd|token|auth_token)=)[^\s&"'<>\\;]{6,}`),
+		// JSON or JSON-escaped-inside-string at arbitrary escaping depth
+		// ("password":"..." / \"password\":\"...\" / \\"secret_key\\":\\"...\\")
+		regexp.MustCompile(`(?i)((?:\\+)?"(?:password|passwd|api_key|apiKey|client_secret|access_token|refresh_token|secret_key|secretKey)(?:\\+)?"\s*:\s*(?:\\+)?")([^"\\]{4,})((?:\\+)?")`),
+		// Colon-separated strong credential fields in upstream error lines (password: xxx / api_key: xxx),
+		// deliberately excluding generic 'token:' which appears in normal prose like "token: invalid".
+		regexp.MustCompile(`(?i)((?:[\s"';({]|^)(?:password|passwd|secret_key|client_secret)\s*:\s+)[^\s"',;{}]{6,}`),
 	}
 
 	logRedactReplacements = []string{
@@ -38,6 +45,7 @@ var (
 		`gh***_***`,
 		`${1}***`,
 		`${1}***${3}`,
+		`${1}***`,
 	}
 )
 
@@ -58,7 +66,7 @@ func RedactLogSecrets(s string) string {
 }
 
 func containsSecretHint(s string) bool {
-	for _, marker := range []string{"sk-", "ark-", "AKIA", "LTAI", "AIza", "gh", "Bearer", "bearer", "key=", "Key=", "token=", "Token=", "secret=", "Secret=", "password", "PASSWORD", "-----BEGIN", "api_key", "apiKey"} {
+	for _, marker := range []string{"sk-", "ark-", "AKIA", "ASIA", "LTAI", "AIza", "gh", "Bearer", "bearer", "key=", "Key=", "KEY=", "token=", "Token=", "TOKEN=", "secret", "Secret", "SECRET", "password", "passwd", "PASSWORD", "-----BEGIN"} {
 		if containsASCII(s, marker) {
 			return true
 		}

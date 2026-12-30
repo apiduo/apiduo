@@ -11,6 +11,9 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
+	"math/rand"
+	"strings"
 )
 
 // Channel key view guard.
@@ -25,7 +28,7 @@ import (
 //  2. Session-IP consistency check for channel key disclosure (optional allowlist).
 var (
 	ErrChannelKeyViewQuotaExceeded = errors.New("Channel key view rate limit exceeded, please try again later")
-	ErrChannelKeyViewIPChanged     = errors.New("Channel key view is not allowed from a different IP than the sign-in session")
+	ErrChannelKeyViewIPChanged     = errors.New("Channel key view is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.")
 )
 
 const (
@@ -33,39 +36,69 @@ const (
 	defaultChannelKeyDistinctLimit  = 10
 	defaultChannelKeyTotalCallLimit = 15
 	channelKeyQuotaRedisPrefix      = "security:channel_key_view:"
-	channelKeyQuotaLuaScript        = `
-local calls_key = KEYS[1]
-local distinct_key = KEYS[2]
+	channelKeyReservationContextKey = "channel_key_quota_reservation_token"
+
+	// Hash layout: field = reservation token, value = "<now_ms>:<channel_id>".
+	// Checking and inserting a reservation happen in ONE atomic Lua invocation so
+	// concurrent callers cannot all pass a read-only precheck before anyone commits
+	// (closing the peek-then-commit TOCTOU race). Entries expire with the window,
+	// so a crashed process never leaks permanent quota slots.
+	channelKeyQuotaReserveLua = `
+local hash_key = KEYS[1]
 local now_ms = tonumber(ARGV[1])
 local window_ms = tonumber(ARGV[2])
 local max_total = tonumber(ARGV[3])
 local max_distinct = tonumber(ARGV[4])
 local channel_id = ARGV[5]
-local commit = ARGV[6] == "1"
+local token = ARGV[6]
+
+local items = redis.call("HGETALL", hash_key)
 local cutoff = now_ms - window_ms
+local expired = {}
+local seen_channels = {}
+local total = 0
+local distinct = 0
 
-redis.call("ZREMRANGEBYSCORE", calls_key, "-inf", cutoff)
-redis.call("ZREMRANGEBYSCORE", distinct_key, "-inf", cutoff)
-
-local total_count = redis.call("ZCARD", calls_key)
-local distinct_count = redis.call("ZCARD", distinct_key)
-local already_in_window = redis.call("ZSCORE", distinct_key, channel_id)
-
-if total_count >= max_total then
-    return {0, total_count, distinct_count}
+local i = 1
+while i <= #items do
+    local field = items[i]
+    local val = items[i + 1]
+    local sep = string.find(val, ":", 1, true)
+    local ts = 0
+    local ch = ""
+    if sep then
+        ts = tonumber(string.sub(val, 1, sep - 1)) or 0
+        ch = string.sub(val, sep + 1)
+    end
+    if ts <= cutoff then
+        table.insert(expired, field)
+    else
+        total = total + 1
+        if not seen_channels[ch] then
+            seen_channels[ch] = true
+            distinct = distinct + 1
+        end
+    end
+    i = i + 2
 end
-if (not already_in_window) and distinct_count >= max_distinct then
-    return {0, total_count, distinct_count}
+
+if #expired > 0 then
+    redis.call("HDEL", hash_key, unpack(expired))
 end
 
-if commit == "1" then
-    redis.call("ZADD", calls_key, now_ms, tostring(now_ms) .. ":" .. channel_id .. ":" .. math.random())
-    redis.call("ZADD", distinct_key, now_ms, channel_id)
-    local ttl_sec = math.ceil(window_ms / 1000)
-    redis.call("EXPIRE", calls_key, ttl_sec)
-    redis.call("EXPIRE", distinct_key, ttl_sec)
+local already_seen = seen_channels[channel_id] ~= nil
+if total >= max_total or ((not already_seen) and distinct >= max_distinct) then
+    return {0}
 end
-return {1, total_count, distinct_count}
+
+redis.call("HSET", hash_key, token, tostring(now_ms) .. ":" .. channel_id)
+redis.call("EXPIRE", hash_key, math.ceil(window_ms / 1000) + 5)
+return {1, total + 1, distinct + (already_seen and 0 or 1)}
+`
+
+	channelKeyQuotaReleaseLua = `
+local removed = redis.call("HDEL", KEYS[1], ARGV[1])
+return removed
 `
 )
 
@@ -98,91 +131,116 @@ func channelKeyGuardSettings() channelKeyGuardConfig {
 	return cfg
 }
 
-type localChannelKeyWindow struct {
-	timestamps []int64
-	channels   map[int]int64
+type localChannelKeyReservation struct {
+	channelID int
+	atMs      int64
 }
 
 var (
-	localChannelKeyMu      sync.Mutex
-	localChannelKeyWindows = make(map[int]*localChannelKeyWindow)
+	localChannelKeyMu           sync.Mutex
+	localChannelKeyReservations = make(map[int]map[string]localChannelKeyReservation)
 )
 
-func pruneLocalChannelKeyWindow(w *localChannelKeyWindow, nowMs, cutoffMs int64) {
-	keepStart := 0
-	for keepStart < len(w.timestamps) && w.timestamps[keepStart] <= cutoffMs {
-		keepStart++
-	}
-	w.timestamps = append([]int64(nil), w.timestamps[keepStart:]...)
-
-	for chID, lastMs := range w.channels {
-		if lastMs <= cutoffMs {
-			delete(w.channels, chID)
+func pruneLocalChannelKeyReservations(entries map[string]localChannelKeyReservation, cutoffMs int64) {
+	for token, r := range entries {
+		if r.atMs <= cutoffMs {
+			delete(entries, token)
 		}
 	}
 }
 
-func evalLocalChannelKeyQuota(userID, channelID int, cfg channelKeyGuardConfig, now time.Time, commit bool) (bool, error) {
+func localChannelKeyCounts(entries map[string]localChannelKeyReservation, channelID int) (int, int, bool) {
+	seen := make(map[int]struct{}, len(entries))
+	for _, r := range entries {
+		seen[r.channelID] = struct{}{}
+	}
+	_, already := seen[channelID]
+	return len(entries), len(seen), already
+}
+
+func reserveLocalChannelKeyQuota(userID, channelID int, cfg channelKeyGuardConfig, now time.Time, token string) (bool, error) {
 	localChannelKeyMu.Lock()
 	defer localChannelKeyMu.Unlock()
-
+	entries := localChannelKeyReservations[userID]
+	if entries == nil {
+		entries = make(map[string]localChannelKeyReservation)
+		localChannelKeyReservations[userID] = entries
+	}
 	nowMs := now.UnixMilli()
-	cutoffMs := nowMs - int64(cfg.windowSec)*1000
-	w, ok := localChannelKeyWindows[userID]
-	if !ok {
-		w = &localChannelKeyWindow{channels: make(map[int]int64)}
-		localChannelKeyWindows[userID] = w
+	pruneLocalChannelKeyReservations(entries, nowMs-int64(cfg.windowSec)*1000)
+	total, distinct, already := localChannelKeyCounts(entries, channelID)
+	if total >= cfg.totalMax || (!already && distinct >= cfg.distinctMax) {
+		return false, nil
 	}
-	pruneLocalChannelKeyWindow(w, nowMs, cutoffMs)
-
-	allowed := len(w.timestamps) < cfg.totalMax && (w.channels[channelID] > 0 || len(w.channels) < cfg.distinctMax)
-	if !allowed || !commit {
-		return allowed, nil
-	}
-	w.timestamps = append(w.timestamps, nowMs)
-	w.channels[channelID] = nowMs
+	entries[token] = localChannelKeyReservation{channelID: channelID, atMs: nowMs}
 	return true, nil
 }
 
-func evalChannelKeyQuota(userID, channelID int, cfg channelKeyGuardConfig, now time.Time, commit bool) (bool, error) {
+func releaseLocalChannelKeyQuota(userID int, token string) {
+	localChannelKeyMu.Lock()
+	defer localChannelKeyMu.Unlock()
+	if entries, ok := localChannelKeyReservations[userID]; ok {
+		delete(entries, token)
+	}
+}
+
+func reserveChannelKeyQuotaToken() string {
+	return strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + strconv.Itoa(rand.Intn(1<<30))
+}
+
+func evalChannelKeyQuotaReserve(userID, channelID int, cfg channelKeyGuardConfig, now time.Time, token string) (bool, error) {
 	if userID <= 0 {
 		return false, nil
 	}
 	if common.RedisEnabled && common.RDB != nil {
-		commitFlag := "0"
-		if commit {
-			commitFlag = "1"
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		prefix := channelKeyQuotaRedisPrefix + strconv.Itoa(userID)
-		res, err := common.RDB.Eval(ctx, channelKeyQuotaLuaScript, []string{prefix + ":calls", prefix + ":distinct"},
-			now.UnixMilli(), cfg.windowSec*1000, cfg.totalMax, cfg.distinctMax, strconv.Itoa(channelID), commitFlag).Result()
+		key := channelKeyQuotaRedisPrefix + strconv.Itoa(userID) + ":reservations"
+		res, err := common.RDB.Eval(ctx, channelKeyQuotaReserveLua, []string{key},
+			now.UnixMilli(), cfg.windowSec*1000, cfg.totalMax, cfg.distinctMax, strconv.Itoa(channelID), token).Result()
 		if err == nil {
-			if arr, ok := res.([]any); ok && len(arr) > 0 {
+			if arr, ok := res.([]any); ok && len(arr) >= 1 {
 				if flag, ok := arr[0].(int64); ok {
 					return flag == 1, nil
 				}
 			}
 		}
-		// Redis unavailable: fall back to local in-process window so the guard never fails open.
+		common.SysError(common.LogText("channel key view quota Redis reserve failed, falling back to local window: %s", err.Error()))
 	}
-	return evalLocalChannelKeyQuota(userID, channelID, cfg, now, commit)
+	return reserveLocalChannelKeyQuota(userID, channelID, cfg, now, token)
 }
 
-// CheckChannelKeyViewAllowed runs before proof consumption: returns (code, message)
-// on rejection or ("", "") when the request may proceed to proof verification.
-// CheckChannelKeyViewQuotaPrecheck runs before proof consumption so a throttled
-// caller does not burn a valid TOTP/proof. IP checks run AFTER proof verification
-// to avoid leaking session existence through distinct error codes.
-func CheckChannelKeyViewQuotaPrecheck(userID, channelID int) (string, string) {
-	if err := PeekChannelKeyViewQuota(userID, channelID); err != nil {
+func releaseChannelKeyQuotaToken(userID int, token string) {
+	if userID <= 0 || token == "" {
+		return
+	}
+	if common.RedisEnabled && common.RDB != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		key := channelKeyQuotaRedisPrefix + strconv.Itoa(userID) + ":reservations"
+		err := common.RDB.Eval(ctx, channelKeyQuotaReleaseLua, []string{key}, token).Err()
+		cancel()
+		if err == nil {
+			return
+		}
+		common.SysError(common.LogText("channel key view quota Redis release failed, releasing local token: %s", err.Error()))
+	}
+	releaseLocalChannelKeyQuota(userID, token)
+}
+
+// CheckChannelKeyViewQuotaPrecheck atomically reserves a window slot BEFORE
+// proof consumption so a throttled caller does not burn a TOTP/proof and concurrent
+// callers cannot over-run the quota. The reservation token is kept in gin.Context.
+func CheckChannelKeyViewQuotaPrecheck(c *gin.Context, userID, channelID int) (string, string) {
+	token := reserveChannelKeyQuotaToken()
+	allowed, err := evalChannelKeyQuotaReserve(userID, channelID, channelKeyGuardSettings(), time.Now(), token)
+	if err != nil || !allowed {
 		return "CHANNEL_KEY_QUOTA_EXCEEDED", ErrChannelKeyViewQuotaExceeded.Error()
 	}
+	c.Set(channelKeyReservationContextKey, strconv.Itoa(userID)+":"+token)
 	return "", ""
 }
 
-// CheckChannelKeyViewIPAfterProof runs after proof consumption; returns non-empty
+// CheckChannelKeyViewIPAfterProof runs after proof verification; returns non-empty
 // (code, message) if the current client IP does not match the login session IP.
 func CheckChannelKeyViewIPAfterProof(sessionID, clientIP string) (string, string) {
 	if err := ValidateChannelKeySessionIP(0, sessionID, clientIP); err != nil {
@@ -191,25 +249,44 @@ func CheckChannelKeyViewIPAfterProof(sessionID, clientIP string) (string, string
 	return "", ""
 }
 
-// PeekChannelKeyViewQuota performs a read-only quota precheck before consuming a
-// one-time proof, so a throttled user is not forced to burn another TOTP code.
+// FinalizeChannelKeyViewQuota keeps the reservation when a key was actually
+// disclosed (HTTP 200 + success:true) and releases it otherwise.
+func FinalizeChannelKeyViewQuota(c *gin.Context, disclosed bool) {
+	handle := c.GetString(channelKeyReservationContextKey)
+	if handle == "" {
+		return
+	}
+	c.Set(channelKeyReservationContextKey, "")
+	if disclosed {
+		return
+	}
+	uidStr, token, ok := strings.Cut(handle, ":")
+	if !ok {
+		return
+	}
+	uid, err := strconv.Atoi(uidStr)
+	if err != nil {
+		return
+	}
+	releaseChannelKeyQuotaToken(uid, token)
+}
+
+// PeekChannelKeyViewQuota is a read-only check used by tests/diagnostics; runtime
+// enforcement uses atomic CheckChannelKeyViewQuotaPrecheck instead.
 func PeekChannelKeyViewQuota(userID, channelID int) error {
-	allowed, err := evalChannelKeyQuota(userID, channelID, channelKeyGuardSettings(), time.Now(), false)
+	token := reserveChannelKeyQuotaToken()
+	allowed, err := evalChannelKeyQuotaReserve(userID, channelID, channelKeyGuardSettings(), time.Now(), token)
 	if err != nil {
 		return err
 	}
+	releaseChannelKeyQuotaToken(userID, token)
 	if !allowed {
 		return ErrChannelKeyViewQuotaExceeded
 	}
 	return nil
 }
 
-// CommitChannelKeyViewQuota records a successful channel key disclosure in the
-// per-user sliding window.
-func CommitChannelKeyViewQuota(userID, channelID int) {
-	_, _ = evalChannelKeyQuota(userID, channelID, channelKeyGuardSettings(), time.Now(), true)
-}
-
+// ValidateChannelKeySessionIP rejects disclosure when a browser session was
 // ValidateChannelKeySessionIP rejects disclosure when a browser session was
 // created from a different client IP (e.g. JWT replayed through Tor/proxy exits).
 func ValidateChannelKeySessionIP(userID int, sessionID string, clientIP string) error {

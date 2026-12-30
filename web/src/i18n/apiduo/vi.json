@@ -1911,7 +1911,8 @@
     "Most used": "Phổ biến nhất",
     "Logo URL": "URL logo",
     "Channel key view rate limit exceeded, please try again later": "Xem khóa kênh quá thường xuyên, vui lòng thử lại sau",
-    "Channel key view is not allowed from a different IP than the sign-in session": "IP hiện tại khác với IP của phiên đăng nhập, đã chặn xem khóa kênh",
-    "This Discovery URL is not allowed for security reasons": "Vì lý do bảo mật, URL Discovery này không được phép"
+    "Channel key view is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.": "Không được phép xem khóa kênh từ địa chỉ IP khác với phiên đăng nhập. Hãy đăng nhập lại từ mạng này để tiếp tục.",
+    "This Discovery URL is not allowed for security reasons": "Vì lý do bảo mật, URL Discovery này không được phép",
+    "Discovery response is too large (maximum 2 MiB)": "Phản hồi Discovery quá lớn (tối đa 2 MiB)"
   }
 }

@@ -1962,7 +1962,8 @@
     "Most used": "按热度",
     "Logo URL": "Logo 地址",
     "Channel key view rate limit exceeded, please try again later": "查看渠道密钥过于频繁，请稍后再试",
-    "Channel key view is not allowed from a different IP than the sign-in session": "当前 IP 与登录会话所在 IP 不一致，已拦截渠道密钥查看",
-    "This Discovery URL is not allowed for security reasons": "出于安全原因，该 Discovery 地址不被允许（已拦截内网或受限地址）"
+    "Channel key view is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.": "当前 IP 与登录会话所在 IP 不一致，已拦截渠道密钥查看。请在当前网络重新登录后再试",
+    "This Discovery URL is not allowed for security reasons": "出于安全原因，该 Discovery 地址不被允许（已拦截内网或受限地址）",
+    "Discovery response is too large (maximum 2 MiB)": "Discovery 响应过大（最大允许 2 MiB），已拒绝读取"
   }
 }

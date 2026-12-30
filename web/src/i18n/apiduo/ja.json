@@ -1913,7 +1913,8 @@
     "Most used": "人気順",
     "Logo URL": "ロゴ URL",
     "Channel key view rate limit exceeded, please try again later": "チャネルキーの表示回数が上限に達しました。しばらくしてから再試してください",
-    "Channel key view is not allowed from a different IP than the sign-in session": "現在の IP がログインセッションの IP と異なるため、チャネルキーの表示をブロックしました",
-    "This Discovery URL is not allowed for security reasons": "セキュリティ上の理由により、この Discovery URL は許可されていません"
+    "Channel key view is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.": "ログインセッションとは異なる IP からのチャネルキー表示は許可されていません。このネットワークから再度ログインして続行してください。",
+    "This Discovery URL is not allowed for security reasons": "セキュリティ上の理由により、この Discovery URL は許可されていません",
+    "Discovery response is too large (maximum 2 MiB)": "Discovery のレスポンスが大きすぎます（最大 2 MiB）"
   }
 }

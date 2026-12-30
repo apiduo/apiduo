@@ -27,10 +27,11 @@ func SecureVerificationRequired() gin.HandlerFunc {
 			return
 		}
 		// APIDUO:channel-key-guard:BEGIN
-		if code, msg := service.CheckChannelKeyViewQuotaPrecheck(c.GetInt("id"), channelID); code != "" {
+		if code, msg := service.CheckChannelKeyViewQuotaPrecheck(c, c.GetInt("id"), channelID); code != "" {
 			AbortChannelKeyViewGuard(c, code, msg)
 			return
 		}
+		defer RecordChannelKeyViewIfOK(c, channelID) // deferred before proof/IP so failures/panics release the reservation
 		// APIDUO:channel-key-guard:END
 		if RequireSecurityProof(c, service.VerificationOperation{Scope: service.VerificationScopeChannelKeyRead, Context: context}) == nil {
 			return
@@ -40,7 +41,6 @@ func SecureVerificationRequired() gin.HandlerFunc {
 			AbortChannelKeyViewGuard(c, code, msg)
 			return
 		}
-		defer RecordChannelKeyViewIfOK(c, channelID)
 		// APIDUO:channel-key-guard:END
 		c.Set("secure_verified", true)
 		c.Next()

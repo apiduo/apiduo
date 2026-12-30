@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -22,6 +23,13 @@ func fetchDiscoveryURLSafe(c *gin.Context, ctx context.Context, targetURL string
 		msg := "This Discovery URL is not allowed for security reasons"
 		c.Set("security_error_code", code)
 		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage(msg), gin.H{"code": code})
+		return nil, err
+	}
+	if errors.Is(err, service.ErrProtectedFetchTooLarge) {
+		code := "OIDC_DISCOVERY_RESPONSE_TOO_LARGE"
+		msg := "Discovery response is too large (maximum 2 MiB)"
+		c.Set("security_error_code", code)
+		common.ApiErrorStatus(c, http.StatusBadGateway, common.NewMessage(msg), gin.H{"code": code})
 		return nil, err
 	}
 	common.ApiErrorT(c, "Unable to connect to {{provider}} server, please try again later", providerParams("OIDC"))

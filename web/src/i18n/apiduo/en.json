@@ -1902,7 +1902,8 @@
     "Grants a new quota grant batch to this user on the selected site (does not modify existing batches) and writes an immutable ledger entry and audit log.": "Grants a new quota grant batch to this user on the selected site (does not modify existing batches) and writes an immutable ledger entry and audit log.",
     "e.g. 1000": "e.g. 1000",
     "Channel key view rate limit exceeded, please try again later": "Channel key view rate limit exceeded, please try again later",
-    "Channel key view is not allowed from a different IP than the sign-in session": "Channel key view is not allowed from a different IP than the sign-in session",
-    "This Discovery URL is not allowed for security reasons": "This Discovery URL is not allowed for security reasons"
+    "Channel key view is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.": "Channel key view is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.",
+    "This Discovery URL is not allowed for security reasons": "This Discovery URL is not allowed for security reasons",
+    "Discovery response is too large (maximum 2 MiB)": "Discovery response is too large (maximum 2 MiB)"
   }
 }

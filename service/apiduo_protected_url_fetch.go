@@ -116,11 +116,7 @@ func FetchProtectedAdminHTTPResponse(ctx context.Context, rawURL string, timeout
 		ResponseHeaderTimeout: timeout,
 		ForceAttemptHTTP2:     false,
 		DisableCompression:    false,
-		DialContext: (&protectedFetchDialer{
-			resolver:      adminFetchResolverForTest,
-			dialContext:   adminFetchDialForTest(),
-			getProtection: adminDiscoveryProtection,
-		}).DialContext,
+		DialContext:           (&adminFetchDialer{getProtection: adminDiscoveryProtection}).DialContext,
 	}
 	if common.TLSInsecureSkipVerify {
 		transport.TLSClientConfig = common.InsecureTLSConfig.Clone()
@@ -132,7 +128,7 @@ func FetchProtectedAdminHTTPResponse(ctx context.Context, rawURL string, timeout
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
-				return errors.New("too many redirects")
+				return ErrProtectedFetchBlockedURL
 			}
 			if req.URL == nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") || req.URL.User != nil {
 				return ErrProtectedFetchBlockedURL
@@ -154,7 +150,7 @@ func FetchProtectedAdminHTTPResponse(ctx context.Context, rawURL string, timeout
 
 	resp, err := safeClient.Do(httpReq)
 	if err != nil {
-		if errors.Is(err, ErrProtectedFetchBlockedURL) || strings.Contains(err.Error(), "private IP") || strings.Contains(err.Error(), "not allowed") || strings.Contains(err.Error(), "blacklist") || strings.Contains(err.Error(), "whitelist") {
+		if errors.Is(err, ErrProtectedFetchBlockedURL) {
 			return nil, ErrProtectedFetchBlockedURL
 		}
 		return nil, errors.New("Unable to connect to the remote server securely")
@@ -206,4 +202,167 @@ func adminFetchDialForTest() func(ctx context.Context, network, addr string) (ne
 		return adminFetchDialContextForTest
 	}
 	return (&net.Dialer{Timeout: 8 * time.Second}).DialContext
+}
+
+// adminFetchDialer resolves and validates every candidate IP before dialing and
+// connects to the validated IP address directly (no second unverified DNS lookup).
+// Policy rejections are returned as ErrProtectedFetchBlockedURL without embedding
+// host/IP details in the error string; operational failures stay plain errors.
+type adminFetchDialer struct {
+	getProtection func() (*common.SSRFProtection, bool, error)
+}
+
+func (d *adminFetchDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	protection, enabled, err := d.getProtection()
+	if err != nil || !enabled {
+		return nil, ErrProtectedFetchBlockedURL
+	}
+	host, portText, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, ErrProtectedFetchBlockedURL
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || protection.ValidateNetworkTarget(host, port) != nil {
+		return nil, ErrProtectedFetchBlockedURL
+	}
+
+	dialFn := adminFetchDialForTest()
+	if ip := net.ParseIP(host); ip != nil {
+		conn, dialErr := dialFn(ctx, network, net.JoinHostPort(ip.String(), portText))
+		if dialErr != nil {
+			return nil, ErrProtectedFetchUnreachable
+		}
+		return verifyConnectedPeerIP(conn, protection, host, nil)
+	}
+
+	if adminLooksLikeNonCanonicalNumericIP(host) {
+		common.SysError(common.LogText("admin OIDC discovery blocked: non-canonical numeric IP literal rejected"))
+		return nil, ErrProtectedFetchBlockedURL
+	}
+
+	var resolver ssrfResolver = net.DefaultResolver
+	if adminFetchResolverForTest != nil {
+		resolver = adminFetchResolverForTest
+	}
+	addresses, lookupErr := resolver.LookupIPAddr(ctx, host)
+	if lookupErr != nil || len(addresses) == 0 {
+		return nil, ErrProtectedFetchUnreachable
+	}
+	candidateIPs := make([]net.IP, 0, len(addresses))
+	allowedSet := make(map[string]struct{}, len(addresses))
+	for _, ipAddr := range addresses {
+		ip := ipAddr.IP
+		if ip == nil {
+			continue
+		}
+		if protection.ValidateResolvedIP(host, ip) != nil {
+			common.SysError(common.LogText("admin OIDC discovery blocked: domain resolves to disallowed IP"))
+			return nil, ErrProtectedFetchBlockedURL
+		}
+		allowedSet[ip.String()] = struct{}{}
+		if adminNetworkAllowsIP(network, ip) {
+			candidateIPs = append(candidateIPs, ip)
+		}
+	}
+	if len(candidateIPs) == 0 {
+		return nil, ErrProtectedFetchUnreachable
+	}
+	for _, ip := range candidateIPs {
+		conn, dialErr := dialFn(ctx, network, net.JoinHostPort(ip.String(), portText))
+		if dialErr == nil {
+			return verifyConnectedPeerIP(conn, protection, host, allowedSet)
+		}
+	}
+	return nil, ErrProtectedFetchUnreachable
+}
+
+var ErrProtectedFetchUnreachable = errors.New("Unable to connect to the remote server securely")
+
+func adminNetworkAllowsIP(network string, ip net.IP) bool {
+	switch network {
+	case "tcp4":
+		return ip.To4() != nil
+	case "tcp6":
+		return ip.To4() == nil
+	default:
+		return true
+	}
+}
+
+
+// verifyConnectedPeerIP checks the ACTUAL remote IP of the established socket
+// against SSRF policy so parser/DNS differences can never route a connection to
+// a loopback or private address.
+func verifyConnectedPeerIP(conn net.Conn, protection *common.SSRFProtection, host string, allowed map[string]struct{}) (net.Conn, error) {
+	if conn == nil {
+		return nil, ErrProtectedFetchUnreachable
+	}
+	remote := conn.RemoteAddr()
+	if remote == nil {
+		_ = conn.Close()
+		return nil, ErrProtectedFetchBlockedURL
+	}
+	hostOnly := remote.String()
+	if h, _, err := net.SplitHostPort(remote.String()); err == nil {
+		hostOnly = h
+	}
+	ip := net.ParseIP(hostOnly)
+	if ip == nil || protection.ValidateResolvedIP(host, ip) != nil {
+		common.SysError(common.LogText("admin OIDC discovery blocked: connected peer IP failed policy check"))
+		_ = conn.Close()
+		return nil, ErrProtectedFetchBlockedURL
+	}
+	if allowed != nil {
+		if _, ok := allowed[ip.String()]; !ok {
+			_ = conn.Close()
+			return nil, ErrProtectedFetchBlockedURL
+		}
+	}
+	return conn, nil
+}
+
+// adminLooksLikeNonCanonicalNumericIP detects non-standard numeric host literals
+// (octal 0177.0.0.1, hex 0x7f000001, integer 2130706433, short 127.1) that libc
+// getaddrinfo and pure-Go DNS resolvers interpret differently.
+func adminLooksLikeNonCanonicalNumericIP(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "" || net.ParseIP(host) != nil {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	if len(labels) == 1 {
+		return adminIsAllDigitsOrHexPrefixed(labels[0])
+	}
+	if len(labels) >= 2 && len(labels) <= 3 {
+		for _, label := range labels {
+			if !adminIsAllDigitsOrHexPrefixed(label) {
+				return false
+			}
+		}
+		return true
+	}
+	// 4 labels that failed net.ParseIP (e.g. 0177.0.0.1, 256.1.1.1, 127.0.0.1.): if all labels are numeric, treat as malformed IP and block.
+	allNumeric := true
+	for _, label := range labels {
+		if !adminIsAllDigitsOrHexPrefixed(label) {
+			allNumeric = false
+			break
+		}
+	}
+	return allNumeric
+}
+
+func adminIsAllDigitsOrHexPrefixed(s string) bool {
+	if s == "" {
+		return false
+	}
+	if strings.HasPrefix(s, "0x") {
+		return true
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }

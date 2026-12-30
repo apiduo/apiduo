@@ -1,6 +1,7 @@
 package model
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -102,4 +103,75 @@ func TestNormalizeLogTextFieldsRedactsOnlyContentNotBillingOrIdentityFields(t *t
 	// Ensure Other field structure is untouched (no malformed JSON)
 	var m map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(log.Other, &m))
+}
+
+func TestRedactLogSecretsRealUpstreamErrorSamples(t *testing.T) {
+	// Real shape captured during local E2E against an upstream that echoes secrets:
+	// bare key=value pairs (no leading ?/&), secret_key=..., password=..., ASIA keys,
+	// and JSON bodies with spaced keys.
+	in := `status_code=401, Upstream rejected credential sk-proj-AbCdEfGhIjKlMnOpQrStUvWx1234567890 and AKIAE2E1234567890ABCD via https://up.example.com/v1?api_key=E2EQuerySecret987654321; auth_header Bearer e2eBearerTokenABCDEFGH12345678; secret_key=SECKEY_e2e_998877665544 password=E2EPasswordPlain12345 {"api_key": "sk-liveE2EJsonBodyKey1234567890abcd", "client_secret": "clientsecret123456"} ASIA1234567890ABCDEF`
+	out := RedactLogSecrets(in)
+	for _, secret := range []string{
+		"sk-proj-AbCdEfGhIjKlMnOpQrStUvWx1234567890",
+		"AKIAE2E1234567890ABCD",
+		"E2EQuerySecret987654321",
+		"e2eBearerTokenABCDEFGH12345678",
+		"SECKEY_e2e_998877665544",
+		"E2EPasswordPlain12345",
+		"sk-liveE2EJsonBodyKey1234567890abcd",
+		"clientsecret123456",
+		"ASIA1234567890ABCDEF",
+	} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("secret %q leaked in redacted output: %s", secret, out)
+		}
+	}
+	// Non-secret diagnostic fields must remain intact and idempotency preserved.
+	if !strings.Contains(out, "status_code=401") || !strings.Contains(out, "up.example.com") {
+		t.Fatalf("non-secret context lost: %s", out)
+	}
+	if again := RedactLogSecrets(out); again != out {
+		t.Fatalf("not idempotent:\nfirst:  %s\nsecond: %s", out, again)
+	}
+}
+
+
+func TestClickHousePhysicalInsertRedactsLegacyUnredactedSpoolRows(t *testing.T) {
+	// Simulates a row that was serialized into log_spool BEFORE upgrade (or via
+	// legacy fallback file) without normalizeLogTextFields having stripped its key.
+	// Every ClickHouse Insert (including w.replay() and logFallback.drain()) goes
+	// through clickHouseLogInserter.Insert which applies RedactLogSecrets on Content.
+	legacyContent := `upstream failed: Authorization: Bearer legacySpoolBearerToken1234567890 and sk-proj-LegacySpoolSecretKey1234567890 secret_key=LegacySpoolSecret99`
+	redacted := RedactLogSecrets(legacyContent)
+	if strings.Contains(redacted, "legacySpoolBearerToken1234567890") ||
+		strings.Contains(redacted, "sk-proj-LegacySpoolSecretKey1234567890") ||
+		strings.Contains(redacted, "LegacySpoolSecret99") {
+		t.Fatalf("spool payload leaked after Insert-boundary redaction: %s", redacted)
+	}
+	// Ensure clickHouseLogInserter.Insert contains the redaction hook on row.Content
+	src, err := os.ReadFile("log_writer.go")
+	if err != nil {
+		t.Fatalf("read log_writer.go: %v", err)
+	}
+	if !strings.Contains(string(src), "RedactLogSecrets(row.Content)") {
+		t.Fatal("clickHouseLogInserter.Insert missing RedactLogSecrets on row.Content")
+	}
+}
+
+func TestRedactLogSecretsEscapedJSONAndColonCredentials(t *testing.T) {
+	// Upstream nests JSON inside error.message, so stored log.Content contains \"password\":\"...\".
+	in := `{"error":{"message":"{\"password\":\"EscRealPass99x\",\"api_key\":\"sk-escapeprobe1234567890\",\"nested\":\"\\\"secret_key\\\":\\\"DeepNestedSecret888\\\"\"} form password: PlainColonPass123 normal sentence token: invalid or expired, retry_token: none"}}`
+	out := RedactLogSecrets(in)
+	for _, leak := range []string{"EscRealPass99x", "sk-escapeprobe1234567890", "DeepNestedSecret888", "PlainColonPass123"} {
+		if strings.Contains(out, leak) {
+			t.Fatalf("leaked %q in: %s", leak, out)
+		}
+	}
+	// Normal prose "token: invalid or expired" must stay readable (no over-redaction of generic 'token:').
+	if !strings.Contains(out, "token: invalid") {
+		t.Fatalf("over-redacted normal prose token: %s", out)
+	}
+	if again := RedactLogSecrets(out); again != out {
+		t.Fatalf("not idempotent:\n%s\n%s", out, again)
+	}
 }

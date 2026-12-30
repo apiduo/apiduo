@@ -1909,7 +1909,8 @@
     "Embeddings": "Plongements",
     "Released": "Sortie",
     "Channel key view rate limit exceeded, please try again later": "Consultation trop fréquente des clés de canal, veuillez réessayer plus tard",
-    "Channel key view is not allowed from a different IP than the sign-in session": "L'adresse IP actuelle diffère de celle de la session, consultation des clés bloquée",
-    "This Discovery URL is not allowed for security reasons": "Cette URL de découverte n'est pas autorisée pour des raisons de sécurité"
+    "Channel key view is not allowed from a different IP than the sign-in session. Sign in again from this network to continue.": "La vue de la clé de canal n'est pas autorisée depuis une IP différente de celle de la session de connexion. Reconnectez-vous depuis ce réseau pour continuer.",
+    "This Discovery URL is not allowed for security reasons": "Cette URL de découverte n'est pas autorisée pour des raisons de sécurité",
+    "Discovery response is too large (maximum 2 MiB)": "La réponse Discovery est trop volumineuse (maximum 2 MiB)"
   }
 }

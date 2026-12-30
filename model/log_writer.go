@@ -1089,7 +1089,9 @@ func (i *clickHouseLogInserter) Insert(ctx context.Context, rows []*Log) error {
 			int32(row.UserId),
 			row.CreatedAt,
 			int32(row.Type),
-			row.Content,
+			// APIDUO:log-final:BEGIN
+			RedactLogSecrets(row.Content),
+			// APIDUO:log-final:END
 			row.Username,
 			row.TokenName,
 			row.ModelName,
