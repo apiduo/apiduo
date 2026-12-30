@@ -101,8 +101,6 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 	if unlockWallet != nil {
 		unlockWallet()
 	}
-	// APIDUO:wallet-sync:END
-	// APIDUO:wallet-sync:BEGIN
 	// 释放分片锁后再恢复低余额提醒；delta > 0 才可能把余额抬回阈值。
 	if delta > 0 {
 		rearmWalletQuotaReminderIfRecovered(userID)

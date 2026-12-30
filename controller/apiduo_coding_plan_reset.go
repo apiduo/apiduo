@@ -78,28 +78,29 @@ func AdminResetCodingPlanSubscription(c *gin.Context) {
 		codingPlanTokenError(c, adminResetGateError(codingplan.CodeSubscriptionExpired, "Coding Plan subscription is not active"))
 		return
 	}
+	// 非 Root 操作者不能对同级或更高 role 的目标用户执行清窗/补卡。
+	if !canManageTargetRole(c.GetInt("role"), userRoleByID(sub.UserId)) {
+		common.ApiErrorT(c, "No permission to update users of same or higher permission level")
+		return
+	}
 	if sub.CodingResetPending {
 		codingPlanTokenError(c, adminResetGateError(codingplan.CodeGateUnavailable, "A window reset is pending processing."))
 		return
 	}
 
-	granted := false
-	if sub.CodingResetRemaining() <= 0 {
-		if !grantIfEmpty {
-			codingPlanTokenError(c, adminResetGateError(codingplan.CodeResetUnavailable, "No Coding Plan reset credits available"))
-			return
-		}
-		if _, err := model.GrantCodingPlanResets(id, 1); err != nil {
-			codingPlanTokenError(c, err)
-			return
-		}
-		granted = true
-	}
-
-	updated, err := model.ApplyCodingPlanReset(0, id)
+	updated, granted, err := model.AdminApplyCodingPlanReset(id, grantIfEmpty)
 	if err != nil {
 		codingPlanTokenError(c, err)
 		return
+	}
+	if granted {
+		// 原子补发 1 次卡同时记录发卡审计，保持卡数变化可追溯。
+		recordManageAudit(c, "coding_plan.reset_grant", map[string]any{
+			"target_user_id":       updated.UserId,
+			"user_subscription_id": updated.Id,
+			"count":                1,
+			"via":                  "admin_reset_grant_if_empty",
+		})
 	}
 
 	recordManageAudit(c, "coding_plan.reset_apply", map[string]any{
@@ -131,4 +132,13 @@ func adminResetGateError(code, message string) *model.CodingPlanGateError {
 		Retryable:  semantics.Retryable,
 		RetryAfter: semantics.RetryAfterSeconds,
 	}
+}
+
+// userRoleByID 读取目标用户角色；用户不存在时返回 RoleRootUser 触发拒绝（fail-closed）。
+func userRoleByID(uid int) int {
+	var u model.User
+	if uid <= 0 || model.DB.Select("id", "role").First(&u, uid).Error != nil {
+		return common.RoleRootUser
+	}
+	return u.Role
 }

@@ -1740,7 +1740,15 @@ deleted	8760
 
 # 2026-12-29 P2 收尾补充说明：为适配 APIDUO 标记规范，relaykit 与 adaptor/前端上游文件的改动改为独立标记块
 # （APIDUO:messages-gemini-converters），最终预算 485 files / 2429 blocks / 28287 added / 8902 deleted。
+#
+# 2026-12-30 用户管理 Coding 信息优化（前后端）：
+# 新增能力全部放在自有新文件（model/controller/middleware/apiduo_user_coding_summary*、
+# middleware/apiduo_user_coding_routes.go、web/src/features/users/coding/**）。
+# 上游文件中真正的功能挂接仅 web/src/features/users/index.tsx 两处（import 切换 + <UsersTable /> → <UsersCodingTable />），
+# 因此 files 持平（485）、deleted +2（替换 import 与组件行，8902→8904）。
+# 同时清理相邻同名 APIDUO 冗余接缝 3 处，并把 channel_authz.go 的 min_active_keys 分类移入自有 init()，
+# 使 blocks 净降 2（2429→2427）、added 净降 3（28287→28284）。
 files	485
-blocks	2429
-added	28287
-deleted	8902
+blocks	2427
+added	28284
+deleted	8904

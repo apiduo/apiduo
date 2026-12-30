@@ -16,6 +16,8 @@
 | PUT    | `/settings`                 | `billing:write` | 修改全局开关、展示名称、币种、品牌、通用模型或模型展示顺序 |
 | POST   | `/subscriptions/:id/resets` | `billing:write` | 给订阅增加重置次数（发卡），传正整数 count |
 | POST   | `/subscriptions/:id/reset`  | `billing:write` | 代客刷一次重置卡立即清空短/长窗（单数 reset） |
+| POST   | `/users/:id/subscriptions`  | `billing:write` | 代客手动开通 Token Plan（带目标角色权限校验） |
+| POST   | `/subscriptions/:id/cancel` | `billing:write` | 作废指定 Token Plan 订阅（带目标角色权限校验） |
 | GET    | `/readiness`                | `billing:read`  | 查询开售条件，未确认合规时也可读   |
 
 计划路径的 id 是计划 ID。重置接口使用用户订阅 ID，超时后先核实结果再重试。
@@ -25,18 +27,26 @@
 
 `POST /subscriptions/:id/reset`（单数）与发卡接口 `/resets`（复数）对称：直接以管理员身份代客消耗 1 次窗口重置卡，立即清空该订阅的短窗口与长窗口滚动占用（`window_5h_used` / `window_week_used` 归零）。
 
-- **语义与用户侧 `/api/apiduo/coding-plan/subscriptions/:id/reset` 完全一致**：走 `model.ApplyCodingPlanReset`（gate hold、窗口代际 `coding_window_generation` +1、清空 Redis 窗口键、pending 收尾）；**不动套餐周期总额度 `amount_used`、不恢复账单、不影响在途并发租约**。Team 订阅同样支持。
+- **语义与用户侧清窗一致，补卡与扣卡原子化**：走 `model.AdminApplyCodingPlanReset`（gate hold、单次行锁事务内完成可选补 1 次卡与扣 1 次卡、窗口代际 `coding_window_generation` +1、清空 Redis 窗口键、pending 收尾）；**不动套餐周期总额度 `amount_used`、不恢复账单、不影响在途并发租约**。Team 订阅同样支持。清窗失败整笔事务回滚，不会残留白送的卡；已有 pending 清窗时明确返回 `coding_gate_unavailable`。
 - **请求体（可空）**：
   - `grant_if_empty`（布尔，默认 `false`）：剩余重置次数为 0 时，为 `true` 则先自动赠送 1 次再立即消耗（终态卡数 `total +1, used +1`）；为 `false` 时无卡返回 `code: "coding_reset_unavailable"`。
   - `reason`（字符串，可选，≤200 字符）：记入审计 `other.op.params.reason`。
-- **鉴权**：管理员 `AdminAuth` + PAT scope `billing:write`（浏览器管理员会话同样可用）。普通用户（含 role=1 携带 `wallet:write` 或 `billing:write` PAT）一律拒绝；`billing:read` 也被拒绝。
+- **鉴权**：管理员 `AdminAuth` + PAT scope `billing:write`（浏览器管理员会话同样可用）。普通用户（含 role=1 携带 `wallet:write` 或 `billing:write` PAT）一律拒绝；`billing:read` 也被拒绝。非 Root 管理员只能操作 `role` 低于自身的用户（不能对同级 Admin 或 Root 清窗、发卡、调并发、开通或作废订阅）。
 - **响应 `data`**：
   - `granted`：本次是否自动补发过卡；
   - `reset_total` / `reset_used` / `reset_remaining` / `window_generation`；
   - `subscription`：清窗后的订阅实时视图（与用户侧返回结构一致，含已归零的 `window_5h_used`、`window_week_used`）。
 - **错误码**（HTTP 200 + `success: false`，读取 `code`）：`invalid_subscription_id`（id 非正整数）、`invalid_reset_request`（JSON 非法、`grant_if_empty` 非布尔或 reason 超长）、`coding_subscription_missing`（订阅不存在或非 Coding 订阅）、`coding_subscription_expired`（已过期或取消）、`coding_reset_unavailable`（无剩余卡且未开 `grant_if_empty`）、`coding_gate_unavailable`（已有重置在处理中或 Redis/Gate 暂不可用）、`coding_reset_pending` 场景由 `coding_gate_unavailable` 表达。
 - **幂等与重试**：与发卡不同，重复成功调用会**再消耗 1 张卡**；响应超时后先查询 `/api/user/admin-coding/:uid` 或重读订阅 `coding_last_reset_at` / `window_generation` 确认是否已执行，不要直接重试。
-- **审计**：每次成功写入 `coding_plan.reset_apply`（category=`operation`，含 `target_user_id`、`user_subscription_id`、`granted`、`generation`、卡数与 `reason`）；开启 `grant_if_empty` 补发卡时同时保留发卡侧的卡数变化记录。
+- **审计**：每次成功写入 `coding_plan.reset_apply`（category=`operation`，含 `target_user_id`、`user_subscription_id`、`granted`、`generation`、卡数与 `reason`）；`grant_if_empty` 实际补发 1 张卡时同时写入一条 `coding_plan.reset_grant` 审计。
+
+## 用户详情抽屉专用开通与作废接口
+
+用户管理详情抽屉中的「手动开通 / 作废订阅」不直接调用上游通用接口，而使用下面两个额外强制 `canManageTargetRole` 校验的接口：
+
+- `POST /api/apiduo/admin/coding/users/:id/subscriptions`：请求体 `{"plan_id": <int>}`，为指定用户开通 Coding 套餐（`:id` 为 `users.id`）。仅接受 Coding 计划，需支付合规条款已确认。
+- `POST /api/apiduo/admin/coding/subscriptions/:id/cancel`：请求体可选 `{"reason": "..."}`（≤200 字符），作废指定 Token Plan 订阅（`:id` 为 `user_subscriptions.id`），非 Coding 订阅拒绝在此作废。
+- 两者 PAT scope 均为 `billing:write`，非 Root 操作者不能对同级或更高角色（含 Root）用户操作；审计分别记录 `coding_plan.subscription_grant` 与 `coding_plan.subscription_invalidate`。
 
 ```sh
 base="${APIDUO_BASE_URL%/}/api/apiduo/admin/coding"
@@ -112,7 +122,7 @@ JSON null 等同省略。显式 0、false、空数组均参与校验。
 
 任意套餐都可将 `coding_window_5h_quota` 和 `coding_window_week_quota` 设为同一正整数，例如都填 `5000000`。不能填 0。短窗口时长仍须小于长窗口时长。要恢复独立限制，将短窗口额度调低至长窗口额度以下。
 
-短窗口内的用量已计入长窗口，因此等额时短窗口不会额外拦截请求。后端仍统计并先检查短窗口，两窗同时超额时可能返回短窗口错误。长窗口、套餐总额度、并发和 RPM 等限制仍生效。
+短窗口内的用量已计入长窗口，因此等额时后端准入完全豁免独立短窗限额（仅继续统计短窗实时占用供展示），请求只受长窗口约束。两窗同时超额时统一返回长窗限额错误码 `coding_week_window_exhausted`，不再误报 `coding_5h_window_exhausted`。短窗配额调回小于长窗配额时立即恢复独立短窗限制，无需重启或重建窗口。长窗口、套餐总额度、并发和 RPM 等限制始终生效。
 
 公开套餐页、控制台套餐列表和购买弹窗按套餐配置展示，订阅概览按订阅快照展示。等额时，默认 5 小时窗口显示「无 5 小时限制」，自定义时长显示「无单独的短窗口限制」。修改套餐不会追溯更新已有订阅快照。
 

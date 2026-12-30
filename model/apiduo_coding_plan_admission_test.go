@@ -980,9 +980,10 @@ func TestPreConsumeCodingPlanUsesCustomWindowDurations(t *testing.T) {
 	require.NoError(t, err)
 	assert.InDelta(t, (2 * time.Hour).Seconds(), longQuotaTTL.Seconds(), 30)
 
-	// 短窗 60s 超限：短窗配额 100 里已用 20，再要 85 被拒。
+	// 本用例短窗配额与长窗配额相等（均为 100），短窗独立限制按豁免规则不触发；
+	// 已用 20 再要 85（共 105 > 100）由长窗额度把关，报长窗限额错误码而非短窗错误码。
 	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "req-custom-short", 85))
-	assertCodingGateError(t, err, codingplan.Code5hWindowExhausted, 429)
+	assertCodingGateError(t, err, codingplan.CodeWeekWindowExhausted, 429)
 
 	require.NoError(t, DB.Model(&CodingPlanReservation{}).Where("request_id = ?", "req-custom-a").Update("reserved_at", GetDBTimestamp()-120).Error)
 	require.NoError(t, RebuildCodingPlanGateState(fx.sub.Id))

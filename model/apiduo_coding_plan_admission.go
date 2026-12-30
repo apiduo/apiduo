@@ -403,12 +403,14 @@ local function reserveWindows(confirmed,attempt)
   if #credits>0 and not confirmed then return 'CREDIT_EXPIRED' end
   local removed=pruneCredits(a,b,credits,pruneLimit)
   local short,long=prune(a,pruneLimit),prune(b,pruneLimit)
+  -- 短窗配额等于长窗配额（或大于 0 不成立）表示豁免独立短窗限制，仅由长窗约束。
+  local shortLimit,longLimit=tonumber(ARGV[5]) or 0,tonumber(ARGV[6]) or 0
   local result='OK_ADDED'
   if removed==pruneLimit and redis.call('ZCOUNT',expiry,'-inf',now)>0 then
     result='RESIDUE_BACKLOG'
   elseif not attempt and (redis.call('HEXISTS',inflight,id)==1 or redis.call('HEXISTS',inflight,'L'..id)==1) then
     result='DUPLICATE_REQUEST'
-  elseif center>a.cutoff and short+amount>tonumber(ARGV[5]) then
+  elseif center>a.cutoff and shortLimit>0 and shortLimit<longLimit and short+amount>shortLimit then
     result='WINDOW_5H_EXCEEDED'
   elseif long+amount>tonumber(ARGV[6]) then
     result='WINDOW_WEEK_EXCEEDED'

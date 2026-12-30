@@ -312,8 +312,6 @@ func (token *Token) Update() (err error) {
 }
 
 func (token *Token) updateInDB(db *gorm.DB) error {
-	// APIDUO:token-audit:END
-	// APIDUO:token-audit:BEGIN
 	return db.Model(token).Select("name", "status", "expired_time", "remain_quota", "unlimited_quota",
 		"model_limits_enabled", "model_limits", "allow_ips", "group", "cross_group_retry", "auto_groups",
 		"allow_user_quota_query").Updates(token).Error

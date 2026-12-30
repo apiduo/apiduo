@@ -531,8 +531,6 @@ func UpdateToken(c *gin.Context) {
 	// APIDUO:token-audit:BEGIN
 	originalParams := params
 	params = maps.Clone(params)
-	// APIDUO:token-audit:END
-	// APIDUO:token-audit:BEGIN
 	if err := cleanToken.UpdateWithAudit(c, params, previous, statusOnly != "", token.Status == common.TokenStatusEnabled, request.expectedVersion, maxTokenQuota()); err != nil {
 		common.ApiError(c, err)
 		return

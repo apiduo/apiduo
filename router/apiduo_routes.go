@@ -57,6 +57,18 @@ var apiduoModules = []apiduoModule{
 // 必须在 apiRouter 的 Use(...) 之后调用：gzip、访问令牌审计、请求体清理、
 // 全局限流四个中间件要先挂上，否则这里注册的路由会绕过它们。
 func registerApiduoRoutes(g *gin.RouterGroup) {
+	// APIDUO:user-coding-admin:BEGIN
+	// 用户管理的业务域视图：静态子路径 /admin-coding 与 /domains 优先于 /api/user/:id，不与现有路由冲突。
+	userCodingAdmin := g.Group("/user/admin-coding", middleware.DisableCache(), middleware.AdminAuth())
+	userCodingAdmin.GET("", controller.AdminListUsersWithCoding)
+	userCodingAdmin.GET("/:id", controller.AdminGetUserCodingDetail)
+	userDomainsAdmin := g.Group("/user/domains", middleware.DisableCache(), middleware.AdminAuth())
+	userDomainsAdmin.GET("", controller.AdminUserDomainDirectory)
+	userDomainsAdmin.GET("/list", controller.AdminListUsersWithDomains)
+	userDomainsAdmin.GET("/:domain/user/:uid", controller.AdminGetUserDomainDetail)
+	userDomainsAdmin.POST("/:domain/user/:uid/actions/:action", controller.AdminExecuteUserDomainAction)
+	// APIDUO:user-coding-admin:END
+
 	for _, module := range apiduoModules {
 		module.register(g)
 	}
@@ -358,9 +370,12 @@ func registerApiduoCodingPlan(g *gin.RouterGroup) {
 		group.POST("/plans", controller.AdminCreateCodingPlan)
 		group.PUT("/plans/:id", controller.AdminUpdateCodingPlan)
 		group.PUT("/settings", controller.AdminUpdateCodingPlanSettings)
-		group.POST("/subscriptions/:id/resets", controller.AdminGrantCodingPlanResets)
+		group.POST("/subscriptions/:id/resets", controller.AdminGuardSubscriptionOwnerRole(), controller.AdminGrantCodingPlanResets)
 		group.POST("/subscriptions/:id/reset", controller.AdminResetCodingPlanSubscription)
-		group.PATCH("/subscriptions/:id/concurrency", controller.AdminUpdateCodingPlanConcurrency)
+		group.PATCH("/subscriptions/:id/concurrency", controller.AdminGuardSubscriptionOwnerRole(), controller.AdminUpdateCodingPlanConcurrency)
+		// 用户详情抽屉专用的开通/作废入口：带 canManageTargetRole 角色校验（不改动上游通用订阅接口，避免越权与合并面增量）
+		group.POST("/users/:id/subscriptions", controller.AdminGrantUserCodingPlan)
+		group.POST("/subscriptions/:id/cancel", controller.AdminInvalidateUserCodingSubscription)
 		// APIDUO:coding-team:BEGIN
 		group.POST("/subscriptions/:id/gate/rebuild", controller.AdminRebuildCodingPlanGate)
 		group.GET("/subscriptions/:id/uncertain-reservations", controller.AdminListCodingPlanUncertain)
