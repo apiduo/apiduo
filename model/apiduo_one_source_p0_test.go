@@ -5,6 +5,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/modelregistry"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -83,3 +84,27 @@ func TestContractCandidatesForPureVideoMasterOnlyPublishVideo(t *testing.T) {
 		assert.NotEqual(t, "images.generate", c.Operation, "pure video master must never publish images.generate candidate")
 	}
 }
+
+func TestSuggestExtensionParamPatchAcceptedByResolve(t *testing.T) {
+	tpl, ok := modelregistry.GetTemplate("images.generate@1")
+	require.True(t, ok)
+	p1, ok1 := suggestExtensionParamPatch("watermark", map[string]any{"enum": []any{true, false}})
+	p2, ok2 := suggestExtensionParamPatch("aspect_ratio", map[string]any{"enum": []any{"1:1", "16:9"}})
+	require.True(t, ok1 && ok2)
+	merged := map[string]any{
+		"params": map[string]any{"watermark": p1, "aspect_ratio": p2},
+	}
+	raw, _ := common.Marshal(merged)
+	d, decIssues := modelregistry.DecodeDelta(raw)
+	require.Empty(t, decIssues)
+	issues := modelregistry.ValidateDelta(tpl, d)
+	require.Empty(t, issues, "extension params in suggested delta must pass ValidateDelta: %+v", issues)
+	eff, rIssues := modelregistry.Resolve(tpl, d)
+	require.Empty(t, rIssues)
+	require.Contains(t, eff.Params, "watermark")
+	require.Contains(t, eff.Params, "aspect_ratio")
+	assert.Equal(t, "boolean", eff.Params["watermark"].Type)
+	assert.Equal(t, "string", eff.Params["aspect_ratio"].Type)
+}
+
+var _ = modelregistry.Delta{}

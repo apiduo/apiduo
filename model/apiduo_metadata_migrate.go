@@ -222,9 +222,16 @@ func previewOneModelMigration(m *Model, mcp MCPProfileSnapshot) MetadataMigratio
 	for name, mcpSpec := range mcpParams {
 		ep, exists := eff.Params[name]
 		if !exists {
-			// Parameter hidden or not in contract: MCP declaration is out of bounds (do not import).
+			// Extension parameter not in the template's base param set: migrate it
+			// into delta.params as an explicit extension if it is a well-formed
+			// scalar parameter, instead of rejecting it as mcp_invalid forever.
+			// (Contract Resolve already supports extension params in delta.params.)
+			if extPatch, ok := suggestExtensionParamPatch(name, mcpSpec); ok {
+				suggestedParams[name] = extPatch
+				continue
+			}
 			mcpInvalid = true
-			reasons = append(reasons, fmt.Sprintf("MCP declares %q but contract/model facts do not support this parameter", name))
+			reasons = append(reasons, fmt.Sprintf("MCP declares %q which is neither in template params nor a valid scalar extension parameter", name))
 			continue
 		}
 		patch := map[string]any{}
@@ -764,4 +771,62 @@ func (m *Model) lifecycleStatusAt(now time.Time) string {
 		return life.State
 	}
 	return ""
+}
+
+// suggestExtensionParamPatch converts a legacy MCP profile declaration for a
+// non-template scalar parameter (e.g. watermark, resolution, aspect_ratio) into a
+// Delta-compatible patch map. Complex objects/nested options and control fields
+// are not auto-imported.
+func suggestExtensionParamPatch(name string, spec map[string]any) (map[string]any, bool) {
+	if name == "" || len(name) > 32 {
+		return nil, false
+	}
+	for i, r := range name {
+		if i == 0 {
+			if r < 'a' || r > 'z' {
+				return nil, false
+			}
+			continue
+		}
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
+			return nil, false
+		}
+	}
+	switch name {
+	case "model", "prompt", "messages", "content", "stream", "response_format":
+		return nil, false
+	}
+	// Only allow well-known safe image extension scalars to be auto-imported
+	// by the batch migration tool; arbitrary unknown keys stay manual-review.
+	allowedExt := map[string]string{
+		"watermark": "boolean", "aspect_ratio": "string", "resolution": "string",
+		"style": "string", "background": "string", "output_format": "string",
+	}
+	typ, ok := allowedExt[name]
+	if !ok {
+		return nil, false
+	}
+	patch := map[string]any{"type": typ}
+	if rawEnum, hasEnum := spec["enum"]; hasEnum {
+		enumList, isList := rawEnum.([]any)
+		if !isList || len(enumList) == 0 || len(enumList) > 256 {
+			return nil, false
+		}
+		for _, v := range enumList {
+			if !paramTypeMatches(typ, v) {
+				return nil, false
+			}
+		}
+		patch["enum"] = enumList
+	}
+	if note, ok := spec["note"].(string); ok && note != "" {
+		patch["note"] = note
+	}
+	if rawMin, ok := spec["min"].(float64); ok {
+		patch["min"] = rawMin
+	}
+	if rawMax, ok := spec["max"].(float64); ok {
+		patch["max"] = rawMax
+	}
+	return patch, true
 }
