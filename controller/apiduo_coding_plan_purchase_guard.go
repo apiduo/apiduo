@@ -1,6 +1,11 @@
 package controller
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"strings"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
@@ -10,6 +15,9 @@ import (
 // 的请求，避免先收款、回调建订阅时才失败。
 // 返回 true 表示已经写出错误响应，调用方应立即 return。
 func rejectUsedFirstPurchasePlan(c *gin.Context, userId int, plan *model.SubscriptionPlan) bool {
+	if enforceSitePlanPaymentPolicy(c, plan) {
+		return true
+	}
 	if plan == nil || !plan.FirstPurchaseOnly || userId <= 0 {
 		return false
 	}
@@ -21,6 +29,62 @@ func rejectUsedFirstPurchasePlan(c *gin.Context, userId int, plan *model.Subscri
 	if used {
 		common.ApiErrorT(c, "Purchase limit for this plan has been reached")
 		return true
+	}
+	return false
+}
+
+// enforceSitePlanPaymentPolicy blocks non-CNY / unallowed payment methods on plans owned by an independent site
+// and rejects cross-site purchase attempts where Host belongs to a different published site.
+func enforceSitePlanPaymentPolicy(c *gin.Context, plan *model.SubscriptionPlan) bool {
+	if plan == nil || plan.SiteKey == "" {
+		return false
+	}
+	// If request Host is itself a published independent site, it may only sell its own plans
+	if reqSite := model.FindPublishedSiteByHost(c.Request.Host); reqSite != nil {
+		if reqSite.SiteKey != plan.SiteKey {
+			common.ApiErrorT(c, "This plan belongs to another site and cannot be purchased from this domain")
+			return true
+		}
+	}
+	// Wallet balance purchase is forbidden for credits-kind sites or plans with AllowBalancePay=false
+	if c.FullPath() != "" && (c.Request.URL.Path == "/api/subscription/balance/pay" || !plan.AllowBalancePayValue()) {
+		common.ApiErrorT(c, "Balance payment is not allowed for this site plan")
+		return true
+	}
+	// External USD channels (stripe / creem / waffo-pancake) are forbidden on site plans
+	p := c.Request.URL.Path
+	if strings.Contains(p, "/stripe/") || strings.Contains(p, "/creem/") || strings.Contains(p, "waffo") {
+		common.ApiErrorT(c, "External currency payment channels are not supported for this site plan")
+		return true
+	}
+	// For epay endpoint: check payment method against site's settlement whitelist
+	if strings.Contains(p, "/epay/pay") {
+		method := strings.ToLower(strings.TrimSpace(c.PostForm("payment_method")))
+		if method == "" {
+			// JSON body fallback: read payment method via ShouldBindJSON copy
+			var body struct {
+				PaymentMethod string `json:"payment_method"`
+			}
+			if b, err := c.GetRawData(); err == nil && len(b) > 0 {
+				c.Request.Body = io.NopCloser(bytes.NewReader(b))
+				_ = json.Unmarshal(b, &body)
+				method = strings.ToLower(strings.TrimSpace(body.PaymentMethod))
+			}
+		}
+		doc := model.FindPublishedSiteByKey(plan.SiteKey)
+		if doc != nil && method != "" {
+			allowed := false
+			for _, m := range doc.Settlement.Methods {
+				if m == method || (m == "wechat" && method == "wxpay") || (m == "epay") {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				common.ApiErrorT(c, "This payment method is not enabled on this site")
+				return true
+			}
+		}
 	}
 	return false
 }

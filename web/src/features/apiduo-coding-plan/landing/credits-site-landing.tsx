@@ -1,0 +1,625 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { useMemo, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Check, ChevronDown, Copy, Rocket, Sparkles } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+
+import { codingPlanPath, useCodingPublicOrigin, useCodingSurface } from '../lib/surface'
+import { useCurrentSiteContext } from '../lib/site-context'
+import { CODING_PLAN_LANDING_QUERY_KEY, getCodingPlanLandingCatalog } from '../api'
+import { CodingPlanPurchaseDialog } from '../console/coding-plan-purchase-dialog'
+import { useAuthStore } from '@/stores/auth-store'
+import { copyToClipboard } from '@/lib/copy-to-clipboard'
+import type { CodingPlanLandingPlan } from '../types'
+import './credits-site-landing.css'
+
+function toHexDarkenOrSoft(hex: string, alpha: number): string {
+  const h = hex.replace('#', '')
+  if (h.length !== 6) return `rgba(0,181,120,${alpha})`
+  const r = Number.parseInt(h.slice(0, 2), 16)
+  const g = Number.parseInt(h.slice(2, 4), 16)
+  const b = Number.parseInt(h.slice(4, 6), 16)
+  return `rgba(${r},${g},${b},${alpha})`
+}
+
+function isLightHex(hex: string): boolean {
+  const h = hex.replace('#', '')
+  if (h.length !== 6) return false
+  const r = Number.parseInt(h.slice(0, 2), 16) / 255
+  const g = Number.parseInt(h.slice(2, 4), 16) / 255
+  const b = Number.parseInt(h.slice(4, 6), 16) / 255
+  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  return l > 0.62
+}
+
+function planCreditsText(plan: CodingPlanLandingPlan, q: number, unit: string): string {
+  const c = Math.round((plan.total_amount / q) * 100) / 100
+  return `${c.toLocaleString()} ${unit}`
+}
+
+export function CreditsSiteLanding() {
+  const { t } = useTranslation()
+  const site = useCurrentSiteContext()
+  const surface = useCodingSurface()
+  const publicOrigin = useCodingPublicOrigin()
+  const user = useAuthStore((s) => s.auth.user)
+  const [purchasePlan, setPurchasePlan] = useState<CodingPlanLandingPlan | null>(null)
+  const [modelFilter, setModelFilter] = useState<string>('all')
+  const [onbTab, setOnbTab] = useState<string>('')
+
+  // Live client lab state
+  const [selectedModelId, setSelectedModelId] = useState<string>('')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [scenario, setScenario] = useState<'doc' | 'code' | 'deep'>('code')
+  const [running, setRunning] = useState(false)
+  const [replyText, setReplyText] = useState('')
+  const [lastCost, setLastCost] = useState<number | null>(null)
+  const timerRef = useRef<number | null>(null)
+
+  const catalogQuery = useQuery({
+    queryKey: CODING_PLAN_LANDING_QUERY_KEY,
+    queryFn: getCodingPlanLandingCatalog,
+  })
+
+  const catalogPlans = catalogQuery.data?.plans
+  const planIds = site?.plan_ids
+  const plans = useMemo(() => {
+    const all = catalogPlans ?? []
+    if (planIds && planIds.length > 0) {
+      const allowed = new Set(planIds)
+      return all.filter((p) => allowed.has(p.id))
+    }
+    return all
+  }, [catalogPlans, planIds])
+
+  const unitLabel = site?.unit.unit_label || t('Credits')
+  const q = site?.unit.quota_per_unit || 500000
+  const accent = site?.brand.primary_color || '#00B578'
+  const deepAccent = isLightHex(accent) ? accent : accent
+
+  const cssVars = {
+    '--cs-accent': accent,
+    '--cs-accent-deep': deepAccent,
+    '--cs-accent-soft': toHexDarkenOrSoft(accent, 0.1),
+    '--cs-accent-line': toHexDarkenOrSoft(accent, 0.24),
+  } as React.CSSProperties
+
+  const effectiveModels = useMemo(() => {
+    if (site?.models?.length) return site.models
+    // Fallback: derive labels from catalog coding_models list
+    return (catalogQuery.data?.common_models ?? []).slice(0, 12).map((name) => ({
+      public_id: name,
+      target_id: name,
+      pin_credits: 20,
+      pout_credits: 80,
+      pcr_credits: 2,
+      multiple: 1,
+      credits_label: '1.00x',
+    }))
+  }, [site?.models, catalogQuery.data?.common_models])
+
+  const activeModelId =
+    selectedModelId && effectiveModels.some((m) => m.public_id === selectedModelId)
+      ? selectedModelId
+      : effectiveModels[0]?.public_id || 'kimi-k3'
+  const activeModel =
+    effectiveModels.find((m) => m.public_id === activeModelId) ?? effectiveModels[0]
+
+  const scenarios = {
+    doc: {
+      label: t('Write weekly report'),
+      prompt: t('Help me organize this week\'s progress, risks and next week\'s plan into a clear weekly report.'),
+      reply: t('Weekly progress is on track and core modules have entered grey release. Main risks are upstream quota limits and cross-team scheduling. Next week prioritize quota expansion and lock integration windows.'),
+      pinTok: 18000, crTok: 120000, outTok: 1500,
+    },
+    code: {
+      label: t('Fix a bug'),
+      prompt: t('Investigate the inconsistent quota deduction issue and provide a minimal fix.'),
+      reply: t('Root cause identified: pre-consume and settlement snapshots used different factors. Freezing the billing factor once per request keeps deduction, refund and ledger consistent.'),
+      pinTok: 42000, crTok: 210000, outTok: 3200,
+    },
+    deep: {
+      label: t('Deep refactor'),
+      prompt: t('Scan the gateway billing pipeline and propose a refactoring plan.'),
+      reply: t('Found 3 duplicated conversion blocks and 2 scattered ratio readers. Consolidate into one BillingSession facade and add 18 boundary regression tests.'),
+      pinTok: 180000, crTok: 860000, outTok: 12000,
+    },
+  }
+
+  const runLab = () => {
+    if (running || !activeModel) return
+    const sc = scenarios[scenario]
+    const cost =
+      (activeModel.pin_credits * sc.pinTok) / 1_000_000 +
+      (activeModel.pcr_credits * sc.crTok) / 1_000_000 +
+      (activeModel.pout_credits * sc.outTok) / 1_000_000
+    setRunning(true)
+    setLastCost(null)
+    setReplyText('')
+    let i = 0
+    timerRef.current = window.setInterval(() => {
+      i += 3
+      setReplyText(sc.reply.slice(0, i))
+      if (i >= sc.reply.length) {
+        if (timerRef.current) window.clearInterval(timerRef.current)
+        timerRef.current = null
+        setLastCost(cost)
+        setRunning(false)
+      }
+    }, 26)
+  }
+
+  const handleSubscribe = (plan: CodingPlanLandingPlan) => {
+    if (!user) {
+      window.location.href = `/sign-in?redirect=${encodeURIComponent(codingPlanPath(surface, 'console'))}`
+      return
+    }
+    setPurchasePlan(plan)
+  }
+
+  const ctaHref = codingPlanPath(surface, 'console')
+  const modelsFiltered = effectiveModels.filter((m) => {
+    if (modelFilter === 'all') return true
+    if (modelFilter === 'flash') return m.multiple <= 0.2
+    if (modelFilter === 'mid') return m.multiple > 0.2 && m.multiple <= 0.8
+    if (modelFilter === 'pro') return m.multiple > 0.8 && m.multiple <= 2
+    return m.multiple > 2
+  })
+
+  const isWorkBuddy = !site || site.ecosystem === 'workbuddy'
+  const onboardingCards = site?.onboarding ?? []
+  const activeOnb =
+    onboardingCards.find((o) => o.kind === onbTab) || onboardingCards[0]
+  const baseV1 = `${(site?.public_origin || publicOrigin).replace(/\/+$/, '')}/v1`
+
+  let pricingContent: React.ReactNode
+  if (catalogQuery.isLoading) {
+    pricingContent = (
+      <p style={{ textAlign: 'center', color: '#64736c' }}>{t('Loading...')}</p>
+    )
+  } else if (plans.length === 0) {
+    pricingContent = (
+      <p style={{ textAlign: 'center', color: '#64736c' }}>{t('No plans available right now.')}</p>
+    )
+  } else {
+    pricingContent = (
+            <div className='wb-cs-plans'>
+              {plans.map((p, idx) => {
+                const reco = plans.length > 1 && idx === 1
+                return (
+                  <div key={p.id} className={`wb-cs-plan ${reco ? 'reco' : ''}`}>
+                    <div className='wb-cs-plan-top'>
+                      <span className='wb-cs-plan-name'>{p.title}</span>
+                      {reco ? <span className='wb-cs-reco'>{t('Most popular')}</span> : null}
+                    </div>
+                    <p className='wb-cs-plan-desc'>{p.subtitle || `${p.coding_concurrency_limit} ${t('concurrency')}`}</p>
+                    <div className='wb-cs-price'>
+                      ¥{p.price_amount}
+                      <small> / {t('month')}</small>
+                    </div>
+                    <div className='wb-cs-cred'>
+                      {t('Includes')} <b>{planCreditsText(p, q, unitLabel)}</b>
+                    </div>
+                    <button
+                      type='button'
+                      className='wb-cs-btn wb-cs-btn-black'
+                      onClick={() => handleSubscribe(p)}
+                    >
+                      {t('Subscribe Now')}
+                    </button>
+                    <div className='wb-cs-bonus'>
+                      <div className='wb-cs-bonus-h'><Sparkles size={12} /> {t('What you get')}</div>
+                      <div>✓ {t('Dedicated tokens only draw from this plan')}</div>
+                      <div>✓ {effectiveModels.length} {t('selected models included')}</div>
+                    </div>
+                    <ul className='wb-cs-feats'>
+                      <li><Check size={13} /> <span>{t('Short window')} <b>{Math.round(p.coding_window_5h_quota / q).toLocaleString()}</b> {unitLabel}</span></li>
+                      <li><Check size={13} /> <span>{t('Long window')} <b>{Math.round(p.coding_window_week_quota / q).toLocaleString()}</b> {unitLabel}</span></li>
+                      <li><Check size={13} /> <span><b>{p.coding_concurrency_limit}</b> {t('concurrent requests')}</span></li>
+                    </ul>
+                  </div>
+                )
+              })}
+            </div>
+    )
+  }
+
+  return (
+    <div className='wb-cs' style={cssVars} data-testid='credits-site-landing'>
+      <nav className='wb-cs-nav'>
+        <div className='wb-cs-nav-in'>
+          <a href='/' className='wb-cs-brand'>
+            <span className='wb-cs-mark'>
+              {site?.brand.brand_short || 'WB'}
+            </span>
+            <span>{site?.brand.site_name || catalogQuery.data?.display_name || 'Token Plan'}</span>
+          </a>
+          <div className='wb-cs-links'>
+            <a href='#pricing'>{t('Pricing')}</a>
+            <a href='#models'>{t('Model multipliers')}</a>
+            <a href='#quick-start'>{t('Quick start')}</a>
+          </div>
+          <div className='wb-cs-actions'>
+            <a
+              href={user ? ctaHref : `/sign-in?redirect=${encodeURIComponent(ctaHref)}`}
+              className='wb-cs-btn wb-cs-btn-sm'
+            >
+              {user ? t('Console') : t('Sign in')}
+            </a>
+            <a href={ctaHref} className='wb-cs-btn wb-cs-btn-sm wb-cs-btn-black'>
+              {t('Enter Console')} →
+            </a>
+          </div>
+        </div>
+      </nav>
+
+      <section className='wb-cs-hero'>
+        <div className='wb-cs-wrap wb-cs-hero-grid'>
+          <div>
+            <div className='wb-cs-badge'>
+              <span className='wb-cs-badge-tag'>NEW</span>
+              <span>{site?.hero?.badge || t('Designed for WorkBuddy users')}</span>
+            </div>
+            <h1>
+              {site?.hero?.title_a || t('Use familiar')}
+              <span className='wb-cs-hl'>{site?.hero?.title_hl || unitLabel + t(' multipliers')}</span>，
+              <br />
+              {site?.hero?.title_b || t('affordable access to all models')}
+            </h1>
+            <p className='wb-cs-lead'>
+              {site?.hero?.lead ||
+                t('Pay in CNY for credits, pick models by familiar x multipliers, and import into your AI workspace with one click.')}
+            </p>
+            <div className='wb-cs-ctas'>
+              <div className='wb-cs-sticker-wrap'>
+                <span className='wb-cs-sticker'>
+                  {plans[0]
+                    ? `${t('Trial from')} ¥${plans[0].price_amount} ✦`
+                    : t('Limited offer ✦')}
+                </span>
+                <a href='#pricing' className='wb-cs-btn wb-cs-btn-lg wb-cs-btn-black'>
+                  {t('Choose')} {unitLabel} {t('plan')}
+                </a>
+              </div>
+              <a href='#quick-start' className='wb-cs-btn wb-cs-btn-lg'>
+                {t('Connect client in 30s')}
+              </a>
+            </div>
+            <div className='wb-cs-trust'>
+              <span><Check size={14} /> {t('Pay CNY, receive credits')}</span>
+              <span><Check size={14} /> {t('Isolated dedicated keys')}</span>
+              <span><Check size={14} /> {t('No official credits consumed')}</span>
+            </div>
+          </div>
+
+          {isWorkBuddy ? (
+            <div className='wb-cs-win'>
+              <div className='wb-cs-mac'>
+                <span className='wb-cs-dot' style={{ background: '#ff5f57' }} />
+                <span className='wb-cs-dot' style={{ background: '#febc2e' }} />
+                <span className='wb-cs-dot' style={{ background: '#28c840' }} />
+                <span style={{ marginLeft: 8 }}>WorkBuddy · {t('Client live preview')}</span>
+                <span className='wb-cs-mono' style={{ marginLeft: 'auto', fontSize: 10, color: '#8c9a93' }}>models.json</span>
+              </div>
+              <div className='wb-cs-body'>
+                <div className='wb-cs-side'>
+                  <div className='wb-cs-side-i on'>{t('New task')}</div>
+                  <div className='wb-cs-side-i'>{t('Assistant')}</div>
+                  <div className='wb-cs-side-i'>{t('Projects')}</div>
+                  <div className='wb-cs-side-i'>{t('Skills')}</div>
+                  <div style={{ marginTop: 'auto', fontSize: 10, color: '#8c9a93' }}>{t('Custom models connected')}</div>
+                </div>
+                <div className='wb-cs-main'>
+                  <div className='wb-cs-chat-h'>
+                    <span>WorkBuddy，{t('at your service')}</span>
+                    <span className='wb-cs-pill'>{unitLabel} {t('simulator')}</span>
+                  </div>
+                  <div className='wb-cs-user'>{scenarios[scenario].prompt}</div>
+                  <div className='wb-cs-ai'>
+                    <div className='wb-cs-mono' style={{ fontSize: 11, color: '#64736c', marginBottom: 4 }}>{activeModelId}</div>
+                    <div>
+                      {replyText || (
+                        <span style={{ color: '#8c9a93' }}>
+                          {t('Pick a model and click "Send simulation" to see exact credit deduction.')}
+                        </span>
+                      )}
+                    </div>
+                    {lastCost !== null ? (
+                      <div className='wb-cs-receipt'>
+                        <Check size={12} /> {t('Deducted')} {lastCost.toFixed(2)} {unitLabel}
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className='wb-cs-chips'>
+                    {(Object.keys(scenarios) as Array<keyof typeof scenarios>).map((k) => (
+                      <button
+                        key={k}
+                        type='button'
+                        className={`wb-cs-chip ${scenario === k ? 'on' : ''}`}
+                        onClick={() => {
+                          if (timerRef.current) window.clearInterval(timerRef.current)
+                          setRunning(false)
+                          setScenario(k)
+                          setReplyText('')
+                          setLastCost(null)
+                        }}
+                      >
+                        {scenarios[k].label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className='wb-cs-comp'>
+                    <div className='wb-cs-comp-bar'>
+                      <button
+                        type='button'
+                        className='wb-cs-mtrig wb-cs-mono'
+                        onClick={() => setMenuOpen((v) => !v)}
+                      >
+                        <span>{activeModelId}</span>
+                        <ChevronDown size={11} />
+                      </button>
+                      <button
+                        type='button'
+                        className='wb-cs-chip on'
+                        disabled={running}
+                        onClick={runLab}
+                      >
+                        {running ? t('Generating...') : t('Send simulation')}
+                      </button>
+                    </div>
+                    {menuOpen ? (
+                      <div className='wb-cs-menu' onMouseLeave={() => setMenuOpen(false)}>
+                        {effectiveModels.slice(0, 12).map((m) => (
+                          <div
+                            key={m.public_id}
+                            className={`wb-cs-mrow ${m.public_id === activeModelId ? 'sel' : ''}`}
+                            onClick={() => {
+                              setSelectedModelId(m.public_id)
+                              setMenuOpen(false)
+                              setReplyText('')
+                              setLastCost(null)
+                            }}
+                          >
+                            <span className='wb-cs-mono'>{m.public_id}</span>
+                            <span className='mult'>{m.credits_label || `${m.multiple.toFixed(2)}x`}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className='wb-cs-win'>
+              <div className='wb-cs-mac'>
+                <span className='wb-cs-dot' style={{ background: '#ff5f57' }} />
+                <span className='wb-cs-dot' style={{ background: '#febc2e' }} />
+                <span className='wb-cs-dot' style={{ background: '#28c840' }} />
+                <span style={{ marginLeft: 8 }}>
+                  {windowTitleForEco(site?.ecosystem, t('Custom model'))}
+                </span>
+              </div>
+              <div style={{ padding: 22 }}>
+                {[
+                  [t('Base URL'), baseV1],
+                  ['API Key', 'sk-coding-••••••••••••'],
+                  ['Model ID', effectiveModels[0]?.public_id || 'deepseek-v4.1-flash'],
+                ].map(([label, val]) => (
+                  <div key={label} className='wb-cs-copy' style={{ marginBottom: 10 }}>
+                    <div>
+                      <label>{label}</label>
+                      <code>{val}</code>
+                    </div>
+                    <button type='button' className='wb-cs-btn wb-cs-btn-sm' onClick={() => { void copyToClipboard(val); toast.success(t('Copied')) }}>
+                      {t('Copy')}
+                    </button>
+                  </div>
+                ))}
+                <p style={{ fontSize: 12, color: '#64736c', lineHeight: 1.7, marginTop: 14 }}>
+                  {t('Model inference fees are settled in site credits. Official tool fees may still apply per platform rules.')}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className='wb-cs-sec' id='pricing' style={{ scrollMarginTop: 70 }}>
+        <div className='wb-cs-wrap'>
+          <div className='wb-cs-sec-head'>
+            <span className='wb-cs-eyebrow'>{t('Pricing')}</span>
+            <h2>{t('Pay clearly in CNY, spend')} {unitLabel} {t('transparently')}</h2>
+            <p className='wb-cs-sub-p'>
+              {t('Plan prices are fixed in RMB. Credits are valid for the subscription period and never fall back to your wallet balance.')}
+            </p>
+          </div>
+          {pricingContent}
+          <div className='wb-cs-note'>
+            <b>{t('About multipliers:')}</b>{' '}
+            {t('The x multiplier label shows the relative credit consumption speed of each model in this site\'s plan, calculated directly from our published model credit price list. Custom model calls do not consume your official platform credits.')}
+          </div>
+        </div>
+      </section>
+
+      <section className='wb-cs-sec' id='models' style={{ background: 'rgba(229,248,240,0.35)', scrollMarginTop: 70 }}>
+        <div className='wb-cs-wrap'>
+          <div className='wb-cs-sec-head'>
+            <span className='wb-cs-eyebrow'>{t('Model credit rates')}</span>
+            <h2>{t('Transparent per-model credit pricing')}</h2>
+            <p className='wb-cs-sub-p'>
+              {t('Prices per 1M tokens in')} {unitLabel}. {t('Multiplier labels derive directly from these rates.')}
+            </p>
+          </div>
+          <div className='wb-cs-filter'>
+            <div className='wb-cs-fbtns'>
+              {[
+                ['all', t('All models')],
+                ['flash', t('Lightning')],
+                ['mid', t('Balanced')],
+                ['pro', t('Pro')],
+                ['ultra', t('Flagship')],
+              ].map(([k, label]) => (
+                <button key={k} type='button' className={`wb-cs-fbtn ${modelFilter === k ? 'on' : ''}`} onClick={() => setModelFilter(k)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className='wb-cs-models'>
+            {modelsFiltered.map((m) => (
+              <div key={m.public_id} className='wb-cs-model'>
+                <div className='wb-cs-mcard-h'>
+                  <span>{m.target_id.split('-')[0]?.toUpperCase()}</span>
+                  <span className='wb-cs-mult'>{modelBadgeLabel(isWorkBuddy, m.credits_label, m.multiple, unitLabel)}</span>
+                </div>
+                <div className='wb-cs-mid'>{m.public_id}</div>
+                <div className='wb-cs-prices'>
+                  <div><span>{t('Input')}/M</span><b>{m.pin_credits}</b></div>
+                  <div><span>{t('Output')}/M</span><b>{m.pout_credits}</b></div>
+                  <div><span>{t('Cache')}/M</span><b>{m.pcr_credits}</b></div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className='wb-cs-sec' id='quick-start' style={{ scrollMarginTop: 70 }}>
+        <div className='wb-cs-wrap'>
+          <div className='wb-cs-sec-head'>
+            <span className='wb-cs-eyebrow'>{t('Quick start')}</span>
+            <h2>{t('Connect your client in three steps')}</h2>
+          </div>
+          <div className='wb-cs-notices'>
+            <div className='wb-cs-notice-i'>
+              {ecoNoticeText(site?.ecosystem, t)}
+            </div>
+            <div className='wb-cs-notice-w'>
+              {t('Keep your API key private. Never share full deep links containing plaintext keys with others.')}
+            </div>
+          </div>
+          <div className='wb-cs-onb'>
+            {onboardingCards.length > 1 ? (
+              <div className='wb-cs-tabs'>
+                {onboardingCards.map((o) => (
+                  <button
+                    key={o.kind}
+                    type='button'
+                    className={`wb-cs-tab ${(activeOnb?.kind || '') === o.kind ? 'on' : ''}`}
+                    onClick={() => setOnbTab(o.kind)}
+                  >
+                    {o.title}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {activeOnb?.kind === 'deeplink' ? (
+              <>
+                <div className='wb-cs-banner'>
+                  <div>
+                    <h3>{activeOnb.title}</h3>
+                    <p>{activeOnb.summary}</p>
+                  </div>
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    <a href={ctaHref} className='wb-cs-btn wb-cs-btn-black'>
+                      <Rocket size={15} /> {t('One-click import WorkBuddy')}
+                    </a>
+                  </div>
+                </div>
+                <div className='wb-cs-steps'>
+                  <div className='wb-cs-step'><div className='wb-cs-step-num'>STEP 01</div><h4>{t('Click import in Console')}</h4><p>{t('Sign in and go to Console, or click Import to pick an existing key.')}</p></div>
+                  <div className='wb-cs-step'><div className='wb-cs-step-num'>STEP 02</div><h4>{t('Confirm in WorkBuddy')}</h4><p>{t('wb-models runs pre-check before merging into ~/.workbuddy/models.json.')}</p></div>
+                  <div className='wb-cs-step'><div className='wb-cs-step-num'>STEP 03</div><h4>{t('Start working')}</h4><p>{t('Select imported models in WorkBuddy model dropdown with visible x multipliers.')}</p></div>
+                </div>
+              </>
+            ) : (
+              <div className='wb-cs-copies'>
+                <div className='wb-cs-copy'>
+                  <div><label>{t('Base URL')}</label><code>{baseV1}</code></div>
+                  <button type='button' className='wb-cs-btn wb-cs-btn-sm' onClick={() => { void copyToClipboard(baseV1); toast.success(t('Copied')) }}>
+                    <Copy size={12} /> {t('Copy')}
+                  </button>
+                </div>
+                <div className='wb-cs-copy'>
+                  <div><label>Model ID</label><code>{effectiveModels[0]?.public_id || 'deepseek-v4.1-flash'}</code></div>
+                  <button type='button' className='wb-cs-btn wb-cs-btn-sm' onClick={() => { void copyToClipboard(effectiveModels[0]?.public_id || ''); toast.success(t('Copied')) }}>
+                    <Copy size={12} /> {t('Copy')}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <footer className='wb-cs-footer'>
+        <div className='wb-cs-wrap wb-cs-footer-in'>
+          <span>© 2026 {site?.brand.site_name || 'TokenDuo'}</span>
+          {site?.brand.icp_number ? (
+            <a href='https://beian.miit.gov.cn' target='_blank' rel='noopener noreferrer' className='wb-cs-mono'>
+              {site.brand.icp_number}
+            </a>
+          ) : null}
+        </div>
+      </footer>
+
+      {purchasePlan ? (
+        <CodingPlanPurchaseDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setPurchasePlan(null)
+          }}
+          plan={{
+            ...purchasePlan,
+            allow_balance_pay: false,
+            supports_stripe: false,
+            supports_creem: false,
+            supports_waffo_pancake: false,
+            max_purchase_per_user: 0,
+            purchased_count: 0,
+          } as unknown as Parameters<typeof CodingPlanPurchaseDialog>[0]['plan']}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function ecoNoticeText(eco: string | undefined, t: (k: string) => string): string {
+  if (eco === 'doubao_work') {
+    return t('Doubao tool calls and artifacts are still charged by Doubao official credits separately from model inference.')
+  }
+  if (eco === 'qwenwork') {
+    return t('Requires enterprise BYOK permission enabled by your QwenWork admin.')
+  }
+  return t('Custom model inference uses this site\'s credits and never deducts your official WorkBuddy model credits.')
+}
+
+function windowTitleForEco(eco: string | undefined, fallback: string): string {
+  if (eco === 'doubao_work') return '豆包工作 · 自定义模型'
+  if (eco === 'qwenwork') return '千问办公 · BYOK 模型目录'
+  return fallback
+}
+
+function modelBadgeLabel(isWb: boolean, label: string, mult: number, unit: string): string {
+  if (!isWb) return unit
+  return label || `${mult.toFixed(2)}x`
+}

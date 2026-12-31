@@ -272,9 +272,12 @@ type CodingPlanPublicView struct {
 	// FirstPurchaseOnly 为 true 时仅限账号首次购买本计划，purchased_count 取账号是否已购过本计划（0/1）。
 	FirstPurchaseOnly bool `json:"first_purchase_only"`
 	// 订阅时长，购买弹窗按计划显示有效期而不是写死一个固定周期。
-	DurationUnit  string `json:"duration_unit"`
-	DurationValue int    `json:"duration_value"`
-	CustomSeconds int64  `json:"custom_seconds"`
+	DurationUnit       string `json:"duration_unit"`
+	DurationValue      int    `json:"duration_value"`
+	CustomSeconds      int64  `json:"custom_seconds"`
+	SiteKey            string `json:"site_key,omitempty"`
+	SalePriceFen       int64  `json:"sale_price_fen,omitempty"`
+	EntitlementVersion int    `json:"entitlement_version,omitempty"`
 }
 
 // CodingPlanCurrentView 是用户当前生效的 Coding Plan 订阅快照视图。
@@ -319,10 +322,13 @@ type CodingPlanCurrentView struct {
 	// 本分钟已发生的请求数（滑动 60 秒窗口）。
 	RPMUsed int `json:"rpm_used"`
 	// 窗口用量重置次数（活动赠送或购买附带）。
-	ResetTotal     int   `json:"reset_total"`
-	ResetUsed      int   `json:"reset_used"`
-	ResetRemaining int   `json:"reset_remaining"`
-	LastResetAt    int64 `json:"last_reset_at"`
+	ResetTotal         int    `json:"reset_total"`
+	ResetUsed          int    `json:"reset_used"`
+	ResetRemaining     int    `json:"reset_remaining"`
+	LastResetAt        int64  `json:"last_reset_at"`
+	SiteKey            string `json:"site_key,omitempty"`
+	QuotaPerCredit     int64  `json:"quota_per_credit,omitempty"`
+	EntitlementVersion int    `json:"entitlement_version,omitempty"`
 }
 
 // UserListCodingPlans 返回在售的 Coding Plan 档位。
@@ -341,6 +347,7 @@ func UserListCodingPlans(c *gin.Context) {
 			return
 		}
 	}
+	rows = model.FilterPublicPlansForHost(c.Request.Host, rows)
 	if len(rows) > 0 {
 		planIDs := make([]int, len(rows))
 		for i := range rows {
@@ -416,6 +423,9 @@ func UserListCodingPlans(c *gin.Context) {
 				DurationUnit:               plan.DurationUnit,
 				DurationValue:              plan.DurationValue,
 				CustomSeconds:              plan.CustomSeconds,
+				SiteKey:                    plan.SiteKey,
+				SalePriceFen:               plan.SalePriceFen,
+				EntitlementVersion:         plan.EntitlementVersion,
 			})
 		}
 	}
@@ -457,8 +467,11 @@ func buildCodingPlanCurrentView(sub *model.UserSubscription, catalog []string, t
 	if gate.Err != nil {
 		common.SysLog(common.LogText("failed to read Coding Plan gate usage for subscription %d: %s", sub.Id, gate.Err.Error()))
 	}
-	prefixes := model.EffectiveSubscriptionModelPrefixes(model.DecodeCodingStringList(sub.CodingModelPrefixes))
+	prefixes := model.EffectiveSubscriptionModelPrefixesForSub(sub)
 	return CodingPlanCurrentView{
+		SiteKey:                    sub.SiteKey,
+		QuotaPerCredit:             sub.QuotaPerCredit,
+		EntitlementVersion:         sub.EntitlementVersion,
 		UserSubscriptionId:         sub.Id,
 		PlanId:                     sub.PlanId,
 		PlanTitle:                  title,
@@ -469,7 +482,7 @@ func buildCodingPlanCurrentView(sub *model.UserSubscription, catalog []string, t
 		EndTime:                    sub.EndTime,
 		CodingProtocols:            model.DecodeCodingStringList(sub.CodingProtocols),
 		CodingModelPrefixes:        prefixes,
-		CodingModels:               codingPlanModelsForPrefixes(prefixes, catalog),
+		CodingModels:               codingPlanVisibleModelsForSub(sub, prefixes, catalog),
 		CodingWindow5hQuota:        sub.CodingWindow5hQuota,
 		CodingWindowWeekQuota:      sub.CodingWindowWeekQuota,
 		CodingConcurrencyLimit:     sub.CodingConcurrencyLimit,
@@ -509,6 +522,7 @@ func UserGetCodingPlanStatus(c *gin.Context) {
 		codingPlanTokenError(c, err)
 		return
 	}
+	subs = model.FilterUserSubscriptionsForUser(c.Request.Host, subs)
 	views := buildCodingPlanCurrentViews(c.Request.Context(), subs)
 	var current any
 	if len(views) > 0 {
@@ -1325,4 +1339,24 @@ func AdminGetCodingPlanReadiness(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"ready": len(issues) == 0, "issues": issues, "checks": gin.H{
 		"payment_compliance_confirmed": payment, "coding_plan_enabled": enabled, "redis_ready": redisReady, "group_ratio_coding": ratio, "on_sale_plans": plans, "coding_channels": channels,
 	}})
+}
+
+// codingPlanVisibleModelsForSub returns client-visible model names for a subscription.
+func codingPlanVisibleModelsForSub(sub *model.UserSubscription, prefixes, catalog []string) []string {
+	if sub == nil || sub.EntitlementVersion < 1 || strings.TrimSpace(sub.SiteKey) == "" {
+		return codingPlanModelsForPrefixes(prefixes, catalog)
+	}
+	doc := model.FindPublishedSiteByKey(sub.SiteKey)
+	if doc == nil {
+		return codingPlanModelsForPrefixes(prefixes, catalog)
+	}
+	out := make([]string, 0)
+	seen := map[string]bool{}
+	for _, m := range doc.Models {
+		if m.Enabled && codingplan.MatchModel(prefixes, m.TargetID) && !seen[m.PublicID] {
+			seen[m.PublicID] = true
+			out = append(out, m.PublicID)
+		}
+	}
+	return out
 }

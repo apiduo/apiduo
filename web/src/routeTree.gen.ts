@@ -31,6 +31,7 @@ import { Route as AuthenticatedAnnouncementsRouteImport } from './routes/_authen
 import { Route as AuthenticatedBillingRouteImport } from './routes/_authenticated/billing'
 import { Route as AuthenticatedChat2linkRouteImport } from './routes/_authenticated/chat2link'
 import { Route as AuthenticatedConsoleRouteImport } from './routes/_authenticated/console'
+import { Route as AuthenticatedSitesRouteImport } from './routes/_authenticated/sites'
 import { Route as AuthenticatedSystemSettingsRouteRouteImport } from './routes/_authenticated/system-settings/route'
 import { Route as AboutIndexRouteImport } from './routes/about/index'
 import { Route as CodingPlanIndexRouteImport } from './routes/coding-plan/index'
@@ -193,6 +194,11 @@ const AuthenticatedChat2linkRoute = AuthenticatedChat2linkRouteImport.update({
 const AuthenticatedConsoleRoute = AuthenticatedConsoleRouteImport.update({
   id: '/console',
   path: '/console',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedSitesRoute = AuthenticatedSitesRouteImport.update({
+  id: '/sites',
+  path: '/sites',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedSystemSettingsRouteRoute =
@@ -530,6 +536,7 @@ export interface FileRoutesByFullPath {
   '/billing': typeof AuthenticatedBillingRoute
   '/chat2link': typeof AuthenticatedChat2linkRoute
   '/console': typeof AuthenticatedConsoleRoute
+  '/sites': typeof AuthenticatedSitesRoute
   '/oauth/$provider': typeof OauthProviderRoute
   '/about/': typeof AboutIndexRoute
   '/coding-plan/': typeof CodingPlanIndexRoute
@@ -605,6 +612,7 @@ export interface FileRoutesByTo {
   '/billing': typeof AuthenticatedBillingRoute
   '/chat2link': typeof AuthenticatedChat2linkRoute
   '/console': typeof AuthenticatedConsoleRoute
+  '/sites': typeof AuthenticatedSitesRoute
   '/oauth/$provider': typeof OauthProviderRoute
   '/about': typeof AboutIndexRoute
   '/coding-plan': typeof CodingPlanIndexRoute
@@ -684,6 +692,7 @@ export interface FileRoutesById {
   '/_authenticated/billing': typeof AuthenticatedBillingRoute
   '/_authenticated/chat2link': typeof AuthenticatedChat2linkRoute
   '/_authenticated/console': typeof AuthenticatedConsoleRoute
+  '/_authenticated/sites': typeof AuthenticatedSitesRoute
   '/oauth/$provider': typeof OauthProviderRoute
   '/about/': typeof AboutIndexRoute
   '/coding-plan/': typeof CodingPlanIndexRoute
@@ -762,6 +771,7 @@ export interface FileRouteTypes {
     | '/billing'
     | '/chat2link'
     | '/console'
+    | '/sites'
     | '/oauth/$provider'
     | '/about/'
     | '/coding-plan/'
@@ -837,6 +847,7 @@ export interface FileRouteTypes {
     | '/billing'
     | '/chat2link'
     | '/console'
+    | '/sites'
     | '/oauth/$provider'
     | '/about'
     | '/coding-plan'
@@ -915,6 +926,7 @@ export interface FileRouteTypes {
     | '/_authenticated/billing'
     | '/_authenticated/chat2link'
     | '/_authenticated/console'
+    | '/_authenticated/sites'
     | '/oauth/$provider'
     | '/about/'
     | '/coding-plan/'
@@ -1145,6 +1157,13 @@ declare module '@tanstack/react-router' {
       path: '/console'
       fullPath: '/console'
       preLoaderRoute: typeof AuthenticatedConsoleRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/sites': {
+      id: '/_authenticated/sites'
+      path: '/sites'
+      fullPath: '/sites'
+      preLoaderRoute: typeof AuthenticatedSitesRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/system-settings': {
@@ -1623,6 +1642,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedBillingRoute: typeof AuthenticatedBillingRoute
   AuthenticatedChat2linkRoute: typeof AuthenticatedChat2linkRoute
   AuthenticatedConsoleRoute: typeof AuthenticatedConsoleRoute
+  AuthenticatedSitesRoute: typeof AuthenticatedSitesRoute
   AuthenticatedAppAppSlugRoute: typeof AuthenticatedAppAppSlugRoute
   AuthenticatedChatChatIdRoute: typeof AuthenticatedChatChatIdRoute
   AuthenticatedCodingPlanConsoleRoute: typeof AuthenticatedCodingPlanConsoleRoute
@@ -1660,6 +1680,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedBillingRoute: AuthenticatedBillingRoute,
   AuthenticatedChat2linkRoute: AuthenticatedChat2linkRoute,
   AuthenticatedConsoleRoute: AuthenticatedConsoleRoute,
+  AuthenticatedSitesRoute: AuthenticatedSitesRoute,
   AuthenticatedAppAppSlugRoute: AuthenticatedAppAppSlugRoute,
   AuthenticatedChatChatIdRoute: AuthenticatedChatChatIdRoute,
   AuthenticatedCodingPlanConsoleRoute: AuthenticatedCodingPlanConsoleRoute,

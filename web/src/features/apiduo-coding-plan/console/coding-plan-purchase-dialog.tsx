@@ -73,6 +73,7 @@ import {
   isCodingPlanPurchaseLimitReached,
 } from '../lib/promo'
 import { useCodingSurface } from '../lib/surface'
+import { useCurrentSiteContext } from '../lib/site-context'
 import type { CodingPlanPublicView } from '../types'
 
 interface CodingPlanPurchaseDialogProps {
@@ -184,11 +185,18 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     | undefined
   const userQuota = Math.max(0, Number(selfPayload?.data?.quota || 0))
 
+  const siteContext = useCurrentSiteContext()
+  const siteAllowedMethods = siteContext?.settlement?.methods ?? null
   const epayMethods = useMemo<PaymentMethod[]>(
     () =>
       (topupInfo?.pay_methods ?? []).filter(
         (method) =>
           !!method?.type &&
+          (!siteAllowedMethods ||
+            siteAllowedMethods.length === 0 ||
+            siteAllowedMethods.includes('epay') ||
+            siteAllowedMethods.includes(method.type) ||
+            (method.type === 'wxpay' && siteAllowedMethods.includes('wechat'))) &&
           method.type !== 'stripe' &&
           method.type !== 'creem' &&
           // Waffo / Waffo Pancake 有各自独立的按钮与下单接口（后端会把 waffo_pancake
@@ -196,15 +204,16 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
           method.type !== 'waffo_pancake' &&
           method.type !== 'waffo'
       ),
-    [topupInfo?.pay_methods]
+    [topupInfo?.pay_methods, siteAllowedMethods]
   )
 
   if (!plan) return null
 
-  const hasStripe = !!topupInfo?.enable_stripe_topup && plan.supports_stripe
-  const hasCreem = !!topupInfo?.enable_creem_topup && plan.supports_creem
+  const isSitePlanFlag = Boolean((plan as { site_key?: string }).site_key)
+  const hasStripe = !isSitePlanFlag && !!topupInfo?.enable_stripe_topup && plan.supports_stripe
+  const hasCreem = !isSitePlanFlag && !!topupInfo?.enable_creem_topup && plan.supports_creem
   const hasWaffoPancake =
-    !!topupInfo?.enable_waffo_pancake_topup && plan.supports_waffo_pancake
+    !isSitePlanFlag && !!topupInfo?.enable_waffo_pancake_topup && plan.supports_waffo_pancake
   const hasEpay = !!topupInfo?.enable_online_topup && epayMethods.length > 0
   const hasAnyPayment = hasStripe || hasCreem || hasWaffoPancake || hasEpay
 
@@ -216,7 +225,8 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     0,
     Math.ceil(Number(plan.price_amount || 0) * quotaPerUnit)
   )
-  const allowBalancePay = plan.allow_balance_pay !== false
+  const isSiteBoundPlan = Boolean((plan as { site_key?: string }).site_key) || Boolean(siteContext?.site_key)
+  const allowBalancePay = !isSiteBoundPlan && plan.allow_balance_pay !== false
   const insufficientBalance = userQuota < balanceCost
   const limitReached = isCodingPlanPurchaseLimitReached(plan)
 

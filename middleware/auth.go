@@ -824,6 +824,7 @@ func authenticateCodingPlanToken(c *gin.Context, key string) {
 	c.Set(model.CodingPlanTokenContextKey, token.Id)
 	c.Set(model.CodingPlanSeatContextKey, token.SeatId)
 	c.Set(model.CodingPlanSubscriptionContextKey, subscription)
+	model.ApplySiteSubscriptionModelMapping(c, subscription)
 	// last_used_at 按 60 秒节流，但节流条件必须先在本进程内用 SELECT 已返回的
 	// token.LastUsedAt 判断：无脑发 UPDATE 会让每条请求都多一次数据库往返（即使
 	// 0 行命中）。与 SQL 的条件一致：last_used_at <= now-60 或时钟回拨 > now+60。

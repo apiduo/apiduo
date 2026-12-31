@@ -38,10 +38,13 @@ type CodingPlanLandingView struct {
 	CodingRPMLimit             int      `json:"coding_rpm_limit"`
 	CodingResetLimit           int      `json:"coding_reset_limit"`
 	// FirstPurchaseOnly 仅限账号首次购买本计划：落地页据此展示首开优惠标识。
-	FirstPurchaseOnly bool   `json:"first_purchase_only"`
-	DurationUnit      string `json:"duration_unit"`
-	DurationValue     int    `json:"duration_value"`
-	CustomSeconds     int64  `json:"custom_seconds"`
+	FirstPurchaseOnly  bool   `json:"first_purchase_only"`
+	DurationUnit       string `json:"duration_unit"`
+	DurationValue      int    `json:"duration_value"`
+	CustomSeconds      int64  `json:"custom_seconds"`
+	SiteKey            string `json:"site_key,omitempty"`
+	SalePriceFen       int64  `json:"sale_price_fen,omitempty"`
+	EntitlementVersion int    `json:"entitlement_version,omitempty"`
 }
 
 // UserListPublicCodingPlans 返回落地页公开计划列表（匿名只读）。
@@ -59,6 +62,7 @@ func UserListPublicCodingPlans(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
+		rows = model.FilterPublicPlansForHost(c.Request.Host, rows)
 		catalog := codingPlanModelOptions()
 		commonPrefixes = model.GetCodingPlanCommonModelPrefixes()
 		effectivePrefixes := make([][]string, len(rows))
@@ -101,6 +105,9 @@ func UserListPublicCodingPlans(c *gin.Context) {
 				DurationUnit:               plan.DurationUnit,
 				DurationValue:              plan.DurationValue,
 				CustomSeconds:              plan.CustomSeconds,
+				SiteKey:                    plan.SiteKey,
+				SalePriceFen:               plan.SalePriceFen,
+				EntitlementVersion:         plan.EntitlementVersion,
 			})
 		}
 	}

@@ -35,7 +35,7 @@ func filterCodingPlanModels(c *gin.Context, models []string) []string {
 	if subscription == nil {
 		return models
 	}
-	prefixes := model.EffectiveSubscriptionModelPrefixes(model.DecodeCodingStringList(subscription.CodingModelPrefixes))
+	prefixes := model.EffectiveSubscriptionModelPrefixesForSub(subscription)
 	visible := make([]string, 0, len(models))
 	for _, name := range models {
 		if codingplan.MatchModel(prefixes, name) {
@@ -52,7 +52,7 @@ func codingPlanModelVisible(c *gin.Context, modelName string) bool {
 	if subscription == nil {
 		return true
 	}
-	prefixes := model.EffectiveSubscriptionModelPrefixes(model.DecodeCodingStringList(subscription.CodingModelPrefixes))
+	prefixes := model.EffectiveSubscriptionModelPrefixesForSub(subscription)
 	if !codingplan.MatchModel(prefixes, modelName) {
 		return false
 	}

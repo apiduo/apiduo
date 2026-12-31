@@ -43,6 +43,7 @@ export interface SystemConfig {
   surface?: string
   /** coding 门面对外公开 origin（接入命令与回跳展示）。 */
   codingPublicOrigin?: string
+  siteContext?: unknown
   /* APIDUO:coding-surface:END */
   /* APIDUO:workbuddy-link:BEGIN */
   /** WorkBuddy 接入深链模板覆盖（后台配置）；空字段回落内置默认。 */

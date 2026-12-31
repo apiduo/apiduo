@@ -230,6 +230,10 @@ type SubscriptionPlan struct {
 	// FirstPurchaseOnly 为 true 时仅限账号首次购买本计划：历史上从未购买过该计划
 	// （同一 plan_id）的账号才能买，且终身仅一次（不因订阅过期/取消恢复资格），用于首开优惠档。
 	FirstPurchaseOnly bool `json:"first_purchase_only" gorm:"default:false"`
+	// 独立站归属与权益版本：site_key 空且 entitlement_version=0 保持存量行为；sale_price_fen>0 为人民币售价（分）。
+	SiteKey            string `json:"site_key" gorm:"type:varchar(64);default:''"`
+	EntitlementVersion int    `json:"entitlement_version" gorm:"not null;default:0"`
+	SalePriceFen       int64  `json:"sale_price_fen" gorm:"not null;default:0"`
 	// APIDUO:coding-plan:END
 
 	CreatedAt int64 `json:"created_at" gorm:"bigint"`
@@ -356,6 +360,11 @@ type UserSubscription struct {
 	CodingAllowClosingBuffer bool   `json:"coding_allow_closing_buffer" gorm:"default:false"`
 	CodingClosingBufferQuota int64  `json:"coding_closing_buffer_quota" gorm:"type:bigint;not null;default:0"`
 	CodingVersion            string `json:"coding_version" gorm:"type:varchar(32);default:''"`
+	// 站点归属与积分单位快照：购买时冻结，退款/结算/展示按同一单位口径。
+	SiteKey            string `json:"site_key" gorm:"type:varchar(64);default:''"`
+	EntitlementVersion int    `json:"entitlement_version" gorm:"not null;default:0"`
+	QuotaPerCredit     int64  `json:"quota_per_credit" gorm:"not null;default:0"`
+	CodingModelRates   string `json:"coding_model_rates" gorm:"type:text"` // 购买时冻结的模型积分单价快照 JSON
 	// APIDUO:coding-plan:END
 
 	CreatedAt int64 `json:"created_at" gorm:"bigint"`
@@ -678,7 +687,7 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		// Coding Plan 购买时快照：与计划行解耦，之后改计划不影响已购订阅。
 		CodingEnabled:              plan.CodingEnabled,
 		CodingProtocols:            plan.CodingProtocols,
-		CodingModelPrefixes:        EncodeCodingStringList(EffectiveCodingModelPrefixes(DecodeCodingStringList(plan.CodingModelPrefixes))),
+		CodingModelPrefixes:        EncodeCodingStringList(snapshotModelPrefixesForPlan(plan)),
 		CodingWindow5hQuota:        plan.CodingWindow5hQuota,
 		CodingWindowWeekQuota:      plan.CodingWindowWeekQuota,
 		CodingConcurrencyLimit:     plan.CodingConcurrencyLimit,
@@ -693,6 +702,10 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		CodingAllowClosingBuffer:   plan.CodingAllowClosingBuffer,
 		CodingClosingBufferQuota:   plan.CodingClosingBufferQuota,
 		CodingVersion:              plan.CodingVersion,
+		SiteKey:                    plan.SiteKey,
+		EntitlementVersion:         plan.EntitlementVersion,
+		QuotaPerCredit:             siteQuotaPerCreditForPlan(plan.SiteKey),
+		CodingModelRates:           snapshotModelRatesForPlanJSON(plan),
 		// APIDUO:coding-plan:END
 	}
 	if err := tx.Create(sub).Error; err != nil {

@@ -210,6 +210,12 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             url: '/system-settings/site/coding-plan',
             icon: CreditCard,
           },
+          {
+            title: t('Site Matrix'),
+            url: '/sites',
+            icon: Boxes,
+            requiredRole: ROLE.SUPER_ADMIN,
+          },
           /* APIDUO:coding-plan-entry:END */
           {
             title: t('System Info'),

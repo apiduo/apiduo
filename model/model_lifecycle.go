@@ -225,6 +225,21 @@ func loadCodingPlanProtectionPrefixes(now int64) ([]string, error) {
 			}
 			prefixes = append(prefixes, values...)
 		}
+		// 站点独立订阅（entitlement_version >= 1）的精确模型集合不并全局前缀，单独并入保护集。
+		qSite := DB.Table(table).Where("coding_enabled = ?", true)
+		if table == "subscription_plans" {
+			qSite = qSite.Where("enabled = ? AND entitlement_version >= ?", true, 1)
+		} else {
+			qSite = qSite.Where("status = ? AND end_time > ? AND entitlement_version >= ?", "active", now, 1)
+		}
+		var siteLists []struct{ CodingModelPrefixes string }
+		if err := qSite.Distinct("coding_model_prefixes").Find(&siteLists).Error; err == nil {
+			for _, sl := range siteLists {
+				if vals, err := decodeCodingStringList(sl.CodingModelPrefixes); err == nil {
+					prefixes = append(prefixes, vals...)
+				}
+			}
+		}
 		// 与 EffectiveCodingModelPrefixes / EffectiveSubscriptionModelPrefixes 同口径：
 		// 套餐与订阅的生效白名单都包含当前后台通用前缀；巡检保留读取错误。
 		if len(lists) > 0 {

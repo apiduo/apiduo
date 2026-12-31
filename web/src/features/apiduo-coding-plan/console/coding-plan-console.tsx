@@ -57,6 +57,7 @@ import { invalidateCodingPlanReaderQueries } from '../lib/invalidate-readers'
 import { useInviteCapture } from '../lib/invite-capture'
 import { resolveCodingPlanPurchaseContext } from '../lib/plan-relation'
 import { useCodingSurface } from '../lib/surface'
+import { useCurrentSiteContext } from '../lib/site-context'
 import type {
   CodingPlanCurrentSubscription,
   CodingPlanPublicView,
@@ -72,6 +73,7 @@ import {
 } from './coding-plan-overview'
 import { CodingPlanPlansSection } from './coding-plan-plans'
 import { CodingPlanPurchaseDialog } from './coding-plan-purchase-dialog'
+import { CreditsWorkBuddyImport } from './credits-workbuddy-import'
 import { CodingPlanTeamPage } from './coding-plan-team-page'
 import { CodingPlanTokensCard } from './coding-plan-tokens-card'
 import { CodingPlanUsagePage } from './coding-plan-usage-page'
@@ -116,6 +118,7 @@ export function CodingPlanConsole() {
   // 视觉按门面分流：coding 门面用独立霓虹皮肤（.cs-surface），
   // full 门面嵌在 apiduo 外壳里，改用跟随主站主题的中性样式（.cs-plain）。
   const neon = useCodingSurface() === 'coding'
+  const siteContext = useCurrentSiteContext()
   const fallbackDisplayName = useCodingPlanDisplayName()
   const contentRef = useRef<HTMLDivElement | null>(null)
   const tab = useCodingPlanTab()
@@ -312,6 +315,9 @@ export function CodingPlanConsole() {
 
     body = (
       <>
+        {siteContext?.template_key === 'credits-v1' && subscriptions.length > 0 ? (
+          <CreditsWorkBuddyImport subscriptions={subscriptions} neon={neon} />
+        ) : null}
         {payNotice && (
           <CodingPlanPayNotice status={payNotice} displayName={displayName} />
         )}

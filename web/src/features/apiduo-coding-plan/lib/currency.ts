@@ -26,6 +26,7 @@ import {
 } from '@/stores/system-config-store'
 
 import { formatPlanPrice } from './format'
+import { useCurrentSiteContext } from './site-context'
 
 /** 独立页面展示币种模式：inherit 跟随站点「货币与展示」设置。 */
 export type CodingPlanCurrencyMode = 'inherit' | 'USD' | 'CNY' | 'CUSTOM'
@@ -204,13 +205,49 @@ export function resolveCodingPlanMoney(
 }
 
 /** 订阅展示币种配置与站点全局货币配置；配置加载完成后自动刷新格式。 */
-export function useCodingPlanMoney(): CodingPlanMoney {
+export function useCodingPlanMoney(): CodingPlanMoney & {
+  creditMode: boolean
+  unitLabel: string
+} {
   const setting = useSystemConfigStore(
     (state) => state.config.codingPlanCurrency
   )
   const currency = useSystemConfigStore((state) => state.config.currency)
-  return useMemo(
+  const siteContext = useCurrentSiteContext()
+  const baseMoney = useMemo(
     () => resolveCodingPlanMoney(setting, currency),
     [setting, currency]
   )
+  return useMemo(() => {
+    if (siteContext && siteContext.unit.kind === 'credits') {
+      const q =
+        siteContext.unit.quota_per_unit > 0
+          ? siteContext.unit.quota_per_unit
+          : 500000
+      const unitLabel = siteContext.unit.unit_label || '积分'
+      const fmtUnit = (n: number) => {
+        const rounded = Math.round(n * 100) / 100
+        return `${rounded.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${unitLabel}`
+      }
+      return {
+        overridden: true,
+        creditMode: true,
+        unitLabel,
+        quotaPerUnit: q,
+        // Price is ALWAYS RMB sale price (never converted to credits).
+        formatPrice: (amountUSD) =>
+          amountUSD == null || !Number.isFinite(amountUSD)
+            ? '-'
+            : `¥${Number(amountUSD.toFixed(2)).toLocaleString()}`,
+        // Quota is internal quota -> divide by Q to display credits.
+        formatQuota: (quota) =>
+          quota == null || !Number.isFinite(quota) ? '-' : fmtUnit(quota / q),
+      }
+    }
+    return {
+      ...baseMoney,
+      creditMode: false,
+      unitLabel: '元额度',
+    }
+  }, [baseMoney, siteContext])
 }

@@ -67,15 +67,20 @@ export function CodingPlanSeatDialog(props: {
   const formId = useId()
   const { seat, subscriptionId } = props
   const inheritedLimit = props.inheritedConcurrencyLimit ?? 0
-  const { displaySpec, quotaPerUnit } = useCodingPlanMoney()
-  const currency =
-    displaySpec?.kind === 'custom'
-      ? displaySpec.symbol
-      : (displaySpec?.currencyCode ?? getCurrencyLabel())
+  const { displaySpec, quotaPerUnit, creditMode, unitLabel } = useCodingPlanMoney()
+  let currency = getCurrencyLabel()
+  if (creditMode) {
+    currency = unitLabel
+  } else if (displaySpec) {
+    currency = displaySpec.kind === 'currency' ? displaySpec.currencyCode : displaySpec.symbol
+  }
   const quota = seat?.budget_quota ?? 0
-  const initialAmount = displaySpec
-    ? (quota / quotaPerUnit) * displaySpec.rate
-    : quotaUnitsToDollars(quota)
+  let initialAmount = quotaUnitsToDollars(quota)
+  if (creditMode) {
+    initialAmount = quota / quotaPerUnit
+  } else if (displaySpec) {
+    initialAmount = (quota / quotaPerUnit) * displaySpec.rate
+  }
   const form = useForm<SeatFormValues>({
     resolver: zodResolver(seatFormSchema),
     defaultValues: {
@@ -127,9 +132,13 @@ export function CodingPlanSeatDialog(props: {
     if (save.isPending) return
     let budget_quota = 0
     if (values.budget_mode !== 'shared') {
-      budget_quota = displaySpec
-        ? Math.round((Number(amount) / displaySpec.rate) * quotaPerUnit)
-        : parseQuotaFromDollars(Number(amount))
+      if (creditMode) {
+        budget_quota = Math.round(Number(amount) * quotaPerUnit)
+      } else if (displaySpec) {
+        budget_quota = Math.round((Number(amount) / displaySpec.rate) * quotaPerUnit)
+      } else {
+        budget_quota = parseQuotaFromDollars(Number(amount))
+      }
       if (!(budget_quota > 0) || !Number.isSafeInteger(budget_quota)) {
         form.setError(
           'amount',

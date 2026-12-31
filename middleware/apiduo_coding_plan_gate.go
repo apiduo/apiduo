@@ -46,7 +46,7 @@ func CodingPlanModelAccessError(c *gin.Context, modelName string) *types.NewAPIE
 	if strings.TrimSpace(modelName) == "" {
 		return nil
 	}
-	prefixes := model.EffectiveSubscriptionModelPrefixes(model.DecodeCodingStringList(subscription.CodingModelPrefixes))
+	prefixes := model.EffectiveSubscriptionModelPrefixesForSub(subscription)
 	if codingplan.MatchModel(prefixes, modelName) {
 		return nil
 	}

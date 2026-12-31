@@ -156,6 +156,14 @@ func codingPlanCNYChargeTx(tx *gorm.DB, plan *SubscriptionPlan) (decimal.Decimal
 	if plan == nil {
 		return decimal.Zero, common.NewMessage("Subscription plan not found")
 	}
+	// Independent site plans price directly in CNY (sale_price_fen in fen, or price_amount in yuan),
+	// decoupled from instance-wide display_currency so CUSTOM credits labels never block CNY payment.
+	if strings.TrimSpace(plan.SiteKey) != "" {
+		if plan.SalePriceFen > 0 {
+			return decimal.NewFromInt(plan.SalePriceFen).Div(decimal.NewFromInt(100)).Round(2), nil
+		}
+		return decimal.NewFromFloat(plan.PriceAmount).Round(2), nil
+	}
 	rate, ok := codingPlanCNYSettlementRate(getCodingPlanCurrencySettingTx(tx))
 	if !ok {
 		return decimal.Zero, common.NewMessage("CNY payment channels require the Coding Plan display currency to be CNY. Update the display currency in the Coding Plan settings and try again.")
@@ -376,10 +384,28 @@ func validateCodingPlanConfigTx(tx *gorm.DB, plan *SubscriptionPlan) error {
 	if err := ValidateCodingPlanReset(plan); err != nil {
 		return err
 	}
+	prefixesForValidation := DecodeCodingStringList(plan.CodingModelPrefixes)
+	if plan.EntitlementVersion < 1 || strings.TrimSpace(plan.SiteKey) == "" {
+		prefixesForValidation = MergeCodingModelPrefixes(getCodingPlanCommonModelPrefixesTx(tx), prefixesForValidation)
+	} else if len(prefixesForValidation) == 0 {
+		// Site plans without explicit extra prefixes inherit the site's published model target_ids.
+		for _, sm := range planSiteModelRates(plan) {
+			prefixesForValidation = append(prefixesForValidation, sm.TargetID)
+		}
+	}
+	// Site-credit plans forbid external USD/Stripe/Creem/Waffo product IDs and wallet balance payment.
+	if strings.TrimSpace(plan.SiteKey) != "" {
+		if plan.AllowBalancePay != nil && *plan.AllowBalancePay {
+			return errors.New("Plans bound to an independent site cannot enable wallet balance payment")
+		}
+		if strings.TrimSpace(plan.StripePriceId) != "" || strings.TrimSpace(plan.CreemProductId) != "" || strings.TrimSpace(plan.WaffoPancakeProductId) != "" {
+			return errors.New("Plans bound to an independent site do not support external Stripe/Creem/Waffo price IDs")
+		}
+	}
 	return codingplan.Validate(codingplan.Normalize(codingplan.Config{
 		Enabled:              plan.CodingEnabled,
 		Protocols:            codingplan.AllProtocols,
-		ModelPrefixes:        MergeCodingModelPrefixes(getCodingPlanCommonModelPrefixesTx(tx), DecodeCodingStringList(plan.CodingModelPrefixes)),
+		ModelPrefixes:        prefixesForValidation,
 		Window5hQuota:        plan.CodingWindow5hQuota,
 		WindowWeekQuota:      plan.CodingWindowWeekQuota,
 		WindowShortSeconds:   plan.CodingWindowShortSeconds,
@@ -599,6 +625,9 @@ var codingPlanSQLiteTableColumns = []struct {
 // 三库都在 Task 自动迁移后补齐重试扫描索引。
 func EnsureCodingPlanSchema() error {
 	if err := MigrateApiduoAuthTables(); err != nil {
+		return err
+	}
+	if err := EnsureSiteProfileSchema(); err != nil {
 		return err
 	}
 	const index = "idx_tasks_pending_id"

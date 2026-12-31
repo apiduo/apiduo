@@ -176,7 +176,7 @@ func GetStatus(c *gin.Context) {
 	data["coding_plan_workbuddy_link"] = model.GetCodingPlanWorkBuddyLink()
 	/* APIDUO:coding-domain:BEGIN */
 	if common.ApiduoSurfaceForHost(c.Request.Host) == common.SurfaceCoding {
-		b := model.GetCodingPlanSiteBranding()
+		b := model.GetCodingPlanSiteBrandingForHost(c.Request.Host)
 		if b.SiteName != "" {
 			data["system_name"] = b.SiteName
 		}
@@ -184,12 +184,18 @@ func GetStatus(c *gin.Context) {
 			data["logo"] = b.Logo
 		}
 	}
+	if sc := model.PublicSiteContextForHost(c.Request.Host); sc != nil {
+		data["site_context"] = sc
+		data["site_key"] = sc["site_key"]
+	}
 	/* APIDUO:coding-domain:END */
 	/* APIDUO:coding-plan-display-name:END */
 	/* APIDUO:coding-surface:BEGIN */
 	// 实例级只读门面（full / coding）与 coding 门面对外 origin；前端据此决定壳、路由白名单与落地页。
 	data["surface"] = common.ApiduoSurfaceForHost(c.Request.Host)
 	data["coding_public_origin"] = CodingPublicOriginForRequest(c)
+	c.Header("Cache-Control", "no-store, private")
+	c.Header("Vary", "Host, Accept-Encoding")
 	/* APIDUO:coding-surface:END */
 
 	c.JSON(http.StatusOK, gin.H{

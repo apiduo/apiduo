@@ -140,7 +140,18 @@ func NormalizeRequestHostname(hostHeader string) string {
 }
 
 // FindBrandSiteByHost returns the BrandSite matching the request Host header, if any.
+var brandSiteResolver func(string) *BrandSite
+
+func RegisterBrandSiteResolver(fn func(string) *BrandSite) {
+	brandSiteResolver = fn
+}
+
 func FindBrandSiteByHost(hostHeader string) *BrandSite {
+	if brandSiteResolver != nil {
+		if bs := brandSiteResolver(hostHeader); bs != nil {
+			return bs
+		}
+	}
 	sites, err := LoadBrandSites()
 	if err != nil || len(sites) == 0 {
 		return nil

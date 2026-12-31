@@ -52,6 +52,7 @@ var apiduoModules = []apiduoModule{
 	{"coding-plan", registerApiduoCodingPlan},
 	{"auth", registerApiduoAuthRoutes},
 	{"model-catalog-public", registerPublicModelCatalog},
+	{"site-matrix", registerApiduoSiteMatrix},
 }
 
 // registerApiduoRoutes 是 `api-router.go` 里的唯一挂接点。

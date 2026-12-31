@@ -81,8 +81,19 @@ func ApiduoCodingHosts() (map[string]struct{}, error) {
 }
 
 // ApiduoSurfaceForHost 返回请求 Host 对应的门面：命中 APIDUO_CODING_HOSTS 即 coding，否则回落到实例默认门面。
+var siteSurfaceResolver func(string) string
+
+func RegisterSiteSurfaceResolver(fn func(string) string) {
+	siteSurfaceResolver = fn
+}
+
 func ApiduoSurfaceForHost(host string) string {
 	normalized := normalizeApiduoSurfaceHost(host)
+	if normalized != "" && siteSurfaceResolver != nil {
+		if s := siteSurfaceResolver(normalized); s == SurfaceCoding || s == SurfaceFull {
+			return s
+		}
+	}
 	if normalized != "" {
 		if hosts, err := ApiduoCodingHosts(); err == nil {
 			if _, ok := hosts[normalized]; ok {

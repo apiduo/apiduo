@@ -142,6 +142,9 @@ export type CodingPlanUpdatePayload = {
   duration_unit: string
   duration_value: number
   custom_seconds: number
+  site_key?: string
+  sale_price_fen?: number
+  entitlement_version?: number
 }
 
 /** POST /api/apiduo/admin/coding/plans 的请求体：新建草稿默认按月，可同时指定时长。 */
@@ -191,6 +194,9 @@ export type CodingPlanPublicView = {
   duration_unit: string
   duration_value: number
   custom_seconds: number
+  site_key?: string
+  sale_price_fen?: number
+  entitlement_version?: number
 }
 
 export type CodingPlanCatalogPayload = {
@@ -237,6 +243,9 @@ export type CodingPlanCurrentSubscription = {
   reset_used: number
   reset_remaining: number
   last_reset_at: number
+  site_key?: string
+  quota_per_credit?: number
+  entitlement_version?: number
 }
 
 export type CodingPlanStatusPayload = {
@@ -338,6 +347,9 @@ export type CodingPlanLandingPlan = {
   duration_unit: string
   duration_value: number
   custom_seconds: number
+  site_key?: string
+  sale_price_fen?: number
+  entitlement_version?: number
 }
 
 /** 落地页模型卡片的只读元数据（来自模型广场的模型元数据行）。 */

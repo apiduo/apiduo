@@ -21,6 +21,7 @@ import { lazy, Suspense } from 'react'
 import { LoadingState } from '@/components/loading-state'
 
 import { useCodingSurface } from '../lib/surface'
+import { useCurrentSiteContext } from '../lib/site-context'
 
 const Home = lazy(() =>
   import('@/features/home').then((module) => ({ default: module.Home }))
@@ -30,14 +31,25 @@ const CodingPlanLanding = lazy(() =>
     default: module.CodingPlanLanding,
   }))
 )
+const CreditsSiteLanding = lazy(() =>
+  import('./credits-site-landing').then((module) => ({
+    default: module.CreditsSiteLanding,
+  }))
+)
 
 /**
  * 根路径 `/` 的门面分发：
- * - coding：独立运营落地页；
+ * - coding 且站点模板为 credits-v1：积分制独立站皮肤（薄荷绿办公风）；
+ * - coding：原 Coding Plan 独立运营落地页；
  * - full：apiduo 全站首页（保持原状）。
  */
 export function SurfaceHome() {
-  const Page = useCodingSurface() === 'coding' ? CodingPlanLanding : Home
+  const surface = useCodingSurface()
+  const siteContext = useCurrentSiteContext()
+  let Page = Home
+  if (surface === 'coding') {
+    Page = siteContext?.template_key === 'credits-v1' ? CreditsSiteLanding : CodingPlanLanding
+  }
   return (
     <Suspense fallback={<LoadingState />}>
       <Page />

@@ -49,6 +49,7 @@ func GetSubscriptionPlans(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	plans = model.FilterPublicPlansForHost(c.Request.Host, plans)
 	/* APIDUO:coding-plan-retire:END */
 	result := make([]SubscriptionPlanDTO, 0, len(plans))
 	for _, p := range plans {
@@ -123,6 +124,10 @@ func SubscriptionRequestBalancePay(c *gin.Context) {
 	}
 
 	/* APIDUO:balance-price-snapshot:BEGIN */
+	if planCheck, errPlan := model.GetSubscriptionPlanById(req.PlanId); errPlan == nil && planCheck.SiteKey != "" && (planCheck.AllowBalancePay == nil || !*planCheck.AllowBalancePay) {
+		common.ApiErrorT(c, "Balance payment is disabled for this site plan")
+		return
+	}
 	var err error
 	if req.ExpectedPrice != nil {
 		err = model.PurchaseSubscriptionWithBalanceChecked(userId, req.PlanId, *req.ExpectedPrice)
