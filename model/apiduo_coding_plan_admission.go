@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1376,15 +1377,16 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 
 	// 补偿认领和重建都在事务外进行，重试必须重新获取行锁并复核所有条件。
 	// 瞬态意图等待与窗口确认共享一个有界预算：未就绪返回 429 coding_gate_busy 而非 5xx。
-	retryDeadline := time.Now().Add(codingAdmissionIntentBudget)
+	intentDeadline := time.Now().Add(codingAdmissionIntentBudget)
 	var syncWindowDeadline time.Time
 	var reset, rebuild bool
 	intentAttempts := 0
+	syncAttempts := 0
 	for {
 		result, _, err := preConsumeCodingPlanSubscriptionTx(req)
 		switch {
 		case errors.Is(err, errCodingIntentPending):
-			remaining := time.Until(retryDeadline)
+			remaining := time.Until(intentDeadline)
 			if remaining <= 0 {
 				common.SysLog(common.LogText("Coding Plan positive intent confirmation timeout for subscription %d", req.SubscriptionId))
 				return nil, errCodingGateRebuilding
@@ -1400,20 +1402,22 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 			}
 			reset = true
 		case errors.Is(err, errCodingGateSyncPending):
-			// Coalesce concurrent flushes per subscription; never spin-claim failing events.
-			if syncErr := syncPendingCodingWindowsCoalesced(req.SubscriptionId); syncErr != nil {
-				common.SysLog(common.LogText("Coding Plan window sync failed for subscription %d: %s", req.SubscriptionId, syncErr.Error()))
-				return nil, errCodingGateRebuilding
-			}
-			// Another instance may hold a claim: give it a brief bounded window to finish.
 			if syncWindowDeadline.IsZero() {
-				syncWindowDeadline = time.Now().Add(750 * time.Millisecond)
+				syncWindowDeadline = time.Now().Add(codingAdmissionWindowBudget)
 			}
 			remSync := time.Until(syncWindowDeadline)
 			if remSync <= 0 {
 				return nil, newCodingPlanGateBusyError("Coding Plan window confirmation pending, retry shortly")
 			}
-			time.Sleep(min(15*time.Millisecond, remSync))
+			syncAttempts++
+			syncErr := runCodingWindowSingleFlight(req.SubscriptionId, syncWindowDeadline)
+			if syncErr != nil && !errors.Is(syncErr, errCodingWindowFlightWaitExpired) {
+				common.SysLog(common.LogText("Coding Plan window sync failed for subscription %d: %s", req.SubscriptionId, syncErr.Error()))
+				return nil, errCodingGateRebuilding
+			}
+			// Backoff poll with jitter so waiters do not hammer subscription row lock every 15ms.
+			poll := min(time.Duration(syncAttempts)*10*time.Millisecond, 80*time.Millisecond) + time.Duration(randJitterMs(10))
+			time.Sleep(min(poll, time.Duration(max(0, int64(time.Until(syncWindowDeadline))))))
 		case codingPlanWindowRecoveryRequired(err):
 			if rebuild || RebuildCodingPlanGateState(req.SubscriptionId) != nil {
 				return nil, errCodingGateRebuilding
@@ -1423,6 +1427,13 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 			return result, err
 		}
 	}
+}
+
+func randJitterMs(maxMs int64) int64 {
+	if maxMs <= 0 {
+		return 0
+	}
+	return rand.Int64N(maxMs + 1)
 }
 
 var errCodingResetPending = errors.New("Coding Plan reset pending")

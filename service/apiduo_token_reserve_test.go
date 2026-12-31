@@ -47,7 +47,7 @@ func setupLimitedTokenReserveFixture(t *testing.T) *gorm.DB {
 	// Disable trust bypass for deterministic reserve assertions.
 	operation_setting.GetQuotaSetting().TrustQuotaUSD = 0
 	operation_setting.GetQuotaSetting().PreConsumeMultiplier = 1
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.UserSubscription{}, &model.SubscriptionPlan{}))
 
 	// modelRatio=2 ($4/1M input), completionRatio=3 ($12/1M output) => quota = outTokens * 6.
 	// tiered model: p*2 + c*6 ($2/1M in, $6/1M out) => quota = P + 3*C.
@@ -130,8 +130,8 @@ func TestLimitedTokenConcurrentPreConsumeDoesNotOverdraw(t *testing.T) {
 	close(start)
 	wg.Wait()
 
-	// 2 * 1100 = 2200 > 2000 -> at most 1 concurrent request may pass!
-	assert.LessOrEqual(t, int(accepted.Load()), 1, "concurrent limited-token holds must not oversell remain_quota")
+	// Each hold is 200 + 150*6 = 1100, so exactly floor(2000/1100)=1 request can pass.
+	assert.Equal(t, 1, int(accepted.Load()), "exactly 1 of 8 concurrent holds must pass on 2000 remain_quota")
 
 	// Simulate all accepted requests completing with full 150 completion tokens (charge = 100 + 150*6 = 1000).
 	for i := range concurrency {

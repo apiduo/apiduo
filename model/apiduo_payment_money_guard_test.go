@@ -121,3 +121,16 @@ func TestManualCompleteTopUpIsIdempotentWithoutFakeLogs(t *testing.T) {
 		assert.Zero(t, fakeLogs)
 	})
 }
+
+func TestVerifyOrderPaidMoneyMatchesCheckoutRounding(t *testing.T) {
+	// Order created with payMoney float64 = 2.675 was sent to Epay via
+	// strconv.FormatFloat('f', 2) => "2.67". Gateway callback "2.67" must succeed.
+	require.NoError(t, verifyOrderPaidMoney(2.675, decimalSlice("2.67")))
+	require.ErrorIs(t, verifyOrderPaidMoney(2.675, decimalSlice("2.68")), ErrTopUpAmountMismatch)
+	require.NoError(t, verifyOrderPaidMoney(12.300000000000001, decimalSlice("12.30")))
+	require.ErrorIs(t, verifyOrderPaidMoney(10, decimalSlice("10.001")), ErrTopUpAmountMismatch)
+}
+
+func decimalSlice(s string) []decimal.Decimal {
+	return []decimal.Decimal{decimal.RequireFromString(s)}
+}
