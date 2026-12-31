@@ -404,7 +404,9 @@ func reserveRatioGroupChange(c *gin.Context, info *relaycommon.RelayInfo) error 
 	// limitedTokenPreConsumeTarget adds prompt*modelRatio*mult plus outputExtra at new mult; since tokenTarget
 	// for non-tiered is fundingQuota + outTokens*ModelRatio*CompletionRatio*mult, pass newInputPre as base.
 	err := s.reserveTokenHoldSupplement(c, newInputPre, false)
-	s.lastGroupRatio = curRatio
+	if err == nil {
+		s.lastGroupRatio = curRatio
+	}
 	return err
 }
 
