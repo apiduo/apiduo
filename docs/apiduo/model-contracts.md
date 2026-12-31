@@ -103,7 +103,7 @@
 | `DEFAULT_INVALID`、`NOTE_TOO_LONG` | 默认值或数组元素违反有效约束，或备注超过 280 字符。数值须有限，整数默认值须为 ±(2^53−1) 以内的整数 |
 | `ASYNC_NOT_OVERRIDABLE`、`LIMIT_INVALID` | 改变固定执行模式或 `limits.max_prompt_chars` 超出 1–32000 |
 
-`Effective` 带 `template_id`、`operation`、`title`、`endpoint_types`、`method`、`path`、`execution`、`async`、可选 `async_operation`、`response_kind`、排序后的 `required` 和 `params`。每个参数都有布尔 `required` 和 `source`（`template`、`override` 或事实层收紧标记的 `facts`），以及可选的 `enum_labels`、`value_format`、`pattern`、`ui_control`、`semantic` 与像素上下界。提示词总上限与 `prompt.max_chars` 取小。Schema 采用 2020-12，允许扩展属性。
+`Effective` 带 `template_id`、`operation`、`title`、`endpoint_types`、`method`、`path`、`execution`、`async`、可选 `async_operation`、`response_kind`、排序后的 `required` 和 `params`。每个参数都有布尔 `required` 和 `source`（`template`、`override` 或事实层收紧标记的 `facts`），以及可选的 `enum_labels`、`value_format`、`pattern`、`ui_control`、`semantic` 与像素上下界。提示词总上限与 `prompt.max_chars` 取小。Schema 采用 2020-12，允许扩展属性：`JSONSchema()` 在标准关键字之外同步输出 `ui_control`、`semantic`、`value_format`、`enum_open`（为 `true` 时）、`enum_labels`、`min_pixels`、`max_pixels`、`max_aspect_ratio`、`min_side_pixels`、`max_side_pixels`（蛇形命名，与 MCP `parameters` 一致；嵌套 `object.properties` 同样输出），标准校验器忽略这些扩展键，开放枚举仍用 `anyOf` 表达而非封闭 `enum`。
 
 示例优先包含必填或带默认值的参数，并为可填的可选枚举/示例参数给出合法示例；仅当模板声明 `model` 且选择器为 `body` 时才填入模型名。参数优先使用有效默认值或符合收紧后约束的模板 `example`（`example` 已导出到公开 `params`），否则取首个枚举值或生成满足类型、`min`/`min_chars`/`pattern` 的合法值（不再输出 `"..."` 占位）。方舟 `content` 给出合法的文本内容示例对象数组。
 
@@ -124,6 +124,26 @@
   "example": {"count":3,"query":"koi pond care"}
 }
 ```
+
+### 字段命名消歧：`source`（契约来源）vs `source`（参数约束来源）
+
+`ContractSummary` 与 `EffectiveParam` 都包含名为 `source` 的字段，但含义和取值集合不同（参数来源只用 `params.<key>.source` 表述，不另增 `fact_source` 冗余字段）：
+
+| 字段 | 取值集合 | 含义 | 网关在 `APIDUO_CONTRACT_ENFORCE` 下的硬拦截行为 |
+|---|---|---|---|
+| 契约级 `ContractSummary.source`（`params` 外层） | `'contract'`、`'alias'`、`'template'` | 整条操作契约的来源：运营在本模型显式保存为 `contract`；继承自 `alias_of` 目标模型的已保存契约为 `alias`；模板/渠道推导为 `template` | `enforce` 模式**只对 `source === "contract"` 返回 400**（`alias` 与 `template` 不硬拦）；`warn` 模式对 `source === "contract"` 或 `verified === true` 只写 `X-Apiduo-Contract-Warn` 响应头，不拒单 |
+| 参数级 `EffectiveParam.source`（`params.<key>.source`） | `'template'`、`'facts'`、`'override'` | 单个参数约束的来源：模板默认值 `template`；渠道/插件硬事实收紧 `facts`（见 `pkg/modelregistry/narrow.go`）；运营 Delta 覆盖 `override` | 不单独决定网关拦截，只有契约级 `source === "contract"` 时 `ValidateParams` 才对全部参数生效 |
+
+客户端（Studio、SDK、表单渲染器）建议的预检分级：
+
+1. **网关必然拒单（强硬约束，阻断提交）**：`ContractSummary.source === 'contract'` 时违反任意声明约束，或异步图片 `POST /async/v1/images/generations` 请求体 `n > 1`（该规则默认始终开启、返回 `async_image_n_must_be_1`，不受 `APIDUO_CONTRACT_ENFORCE` 影响）。
+2. **事实/运营硬约束（上游真实能力边界，默认阻断提交）**：参数级 `param.source` 为 `'facts'` 或 `'override'` 时违反该参数自身的 `enum`（`enum_open !== true`）、`min`/`max`、像素区间或 `pattern`。这类约束即使网关 `enforce` 关闭也可能被上游拒绝。
+3. **参考约束（仅提示警告，允许用户强制提交）**：契约级 `source` 为 `'template'` 或 `'alias'`，且参数级 `param.source === 'template'` 的约束。注意 `'alias'` 契约不会被网关 `enforce` 硬拦，但它是运营为原模型显式确认的契约，界面展示时应按「继承自 `<model>` 的已确认契约」提示。
+
+### 产物路径 `response.artifact_paths` 取值约定
+
+- 图片类响应（`response_kind: "images"`，无论同步还是 `async: true`）固定为 `["data[].url", "data[].b64_json", "result_url"]`，**不包含** `content.video_url`。
+- 通用异步任务响应（`response_kind: "task"`，如视频）为 `["content.video_url", "data[].url", "result_url"]`。下游按 `artifact_paths` 提取媒体地址时仍应结合 `response_kind` / `operation` 判断产物媒体类型。
 
 ## 管理接口与边界
 
