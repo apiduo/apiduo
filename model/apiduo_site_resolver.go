@@ -73,7 +73,7 @@ func PublicSiteContextForHost(host string) map[string]any {
 			"pout_credits":  m.POutCredits,
 			"pcr_credits":   m.PCrCredits,
 			"multiple":      m.Multiple,
-			"credits_label": FormatCreditMultiplierLabel(m.PinCredits),
+			"credits_label": FormatCreditMultiplierLabelForQ(m.PinCredits, doc.Unit.QuotaPerUnit),
 		})
 	}
 	return map[string]any{

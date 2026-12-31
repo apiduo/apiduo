@@ -50,3 +50,35 @@ func TestSiteCannotClaimMainSitePlansOrStaticHosts(t *testing.T) {
 	_, _, err = SaveSiteProfileDraft(ctx, "wb-sub", 999, doc)
 	require.True(t, errors.Is(err, ErrSiteProfileVersionConflict))
 }
+
+func TestSiteContextLabelRespectsCustomQ(t *testing.T) {
+	setupSiteTestDB(t)
+	ctx := context.Background()
+	_, doc, err := CreateSiteProfileDraft(ctx, "wb-q10", EcosystemWorkBuddy, "wb-q10.apiduo.cn", "", "tester")
+	require.NoError(t, err)
+	doc.Unit.QuotaPerUnit = 50000
+	doc.Models = []SiteModelRate{
+		{PublicID: "deepseek-v4.1-flash", TargetID: "deepseek-v4.1-flash", Enabled: true, PinCredits: 22, POutCredits: 88, PCrCredits: 0.4},
+	}
+	plan, err := UpsertSiteCodingPlanTx(ctx, "wb-q10", SitePlanUpsertInput{
+		Title: "体验包", SalePriceCNY: 19.9, TotalQuota: 500_000_000, WindowShortQuota: 100_000_000, WindowLongQuota: 250_000_000,
+		Concurrency: 3, TokenLimit: 5, Enabled: true, TargetPrefixes: []string{"deepseek-v4.1-flash"},
+	})
+	require.NoError(t, err)
+	doc.PlanIDs = []int{plan.Id}
+	doc.Settlement.Methods = []string{"alipay", "wechat"}
+	latest, err := GetSiteProfileByKey(ctx, "wb-q10")
+	require.NoError(t, err)
+	_, norm, err := SaveSiteProfileDraft(ctx, "wb-q10", latest.LockRevision, doc)
+	require.NoError(t, err)
+	latest2, err := GetSiteProfileByKey(ctx, "wb-q10")
+	require.NoError(t, err)
+	_, _, err = PublishSiteProfile(ctx, "wb-q10", latest2.LockRevision, &norm, "test", "tester")
+	require.NoError(t, err)
+	sc := PublicSiteContextForHost("wb-q10.apiduo.cn")
+	require.NotNil(t, sc)
+	models := sc["models"].([]map[string]any)
+	require.Len(t, models, 1)
+	assert.Equal(t, "0.11x", models[0]["credits_label"], "at Q=50,000 pin=22 must still display 0.11x")
+	assert.InDelta(t, 0.11, models[0]["multiple"].(float64), 0.001)
+}
