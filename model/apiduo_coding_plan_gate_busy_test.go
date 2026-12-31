@@ -1,6 +1,7 @@
 package model
 
 import (
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -104,4 +105,93 @@ func TestCodingPlanGateBusySemanticsAndRedisFailureMapping(t *testing.T) {
 	t.Cleanup(func() { common.RedisEnabled = prevEnabled })
 	_, err := PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "no-redis-still-503", 10))
 	assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
+}
+
+func TestCodingPlanStaleAppliedRevCatchesUpWithoutRebuild(t *testing.T) {
+	fx := seedCodingAdmissionFixture(t, func(sub *UserSubscription, plan *SubscriptionPlan) {
+		sub.CodingConcurrencyLimit = 8
+		sub.AmountTotal = 1_000_000_000
+		sub.CodingWindow5hQuota = 100_000_000
+		sub.CodingWindowWeekQuota = 100_000_000
+		plan.CodingConcurrencyLimit = 8
+		plan.CodingWindow5hQuota = sub.CodingWindow5hQuota
+		plan.CodingWindowWeekQuota = sub.CodingWindowWeekQuota
+	})
+	_, err := EnsureCodingPlanGateRecoveryState()
+	require.NoError(t, err)
+	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "stale-base", 1000))
+	require.NoError(t, err)
+
+	for _, id := range []string{"stale-a", "stale-b", "stale-c"} {
+		_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, id, 500))
+		require.NoError(t, err)
+		require.NoError(t, SettleCodingPlanReservation(id, 0), "zero-delta settle")
+	}
+	var subNow UserSubscription
+	require.NoError(t, DB.First(&subNow, fx.sub.Id).Error)
+	expectedRev := subNow.CodingWindowRev
+	require.GreaterOrEqual(t, expectedRev, int64(5))
+
+	// Natural out-of-order application: replay rows in REVERSE revision order and mark
+	// them resolved (exactly what racing goroutines' events.apply() does when each row
+	// returns OK from Lua despite not advancing the contiguous :applied pointer).
+	var allRows []CodingPlanGateCompensation
+	require.NoError(t, DB.Where("user_subscription_id = ? AND window_rev > ? AND window_rev <= ?", fx.sub.Id, 1, expectedRev).Order("window_rev ASC").Find(&allRows).Error)
+	require.Greater(t, len(allRows), 2)
+	// Rewind :applied to the pre-batch revision to represent 6 just-committed transactions
+	// whose post-commit events.apply() goroutines are about to race.
+	_ = common.RDB.Set(t.Context(), codingGateAppliedKey(fx.sub.Id), "1:0", 0).Err()
+	appliedRev0, present0, err := readCodingGateAppliedRev(t.Context(), fx.sub.Id)
+	require.NoError(t, err)
+	require.True(t, present0)
+	require.Equal(t, int64(1), appliedRev0)
+
+	for i := len(allRows) - 1; i >= 0; i-- {
+		require.NoError(t, allRows[i].apply())
+		require.NoError(t, DB.Model(&CodingPlanGateCompensation{}).Where("id = ?", allRows[i].Id).Updates(map[string]any{"resolved_at": common.GetTimestamp(), "claim_until": 0}).Error)
+	}
+	appliedStuck, presentStuck, err := readCodingGateAppliedRev(t.Context(), fx.sub.Id)
+	require.NoError(t, err)
+	require.True(t, presentStuck)
+	require.Less(t, appliedStuck, expectedRev, "reverse-order apply must leave :applied stuck below DB rev (continuity skip)")
+	var pendingComp int64
+	require.NoError(t, DB.Model(&CodingPlanGateCompensation{}).Where("user_subscription_id = ? AND resolved_at = 0", fx.sub.Id).Count(&pendingComp).Error)
+	require.Zero(t, pendingComp, "all rows marked resolved -> admission sees Pending=0 and hits STALE_GATE")
+
+	// Next admission must self-heal via ordered catch-up without 503 or full rebuild floor write.
+	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "stale-next-after-gap", 200))
+	require.NoError(t, err, "STALE_GATE with complete compensation history must self-heal by ordered catch-up, not 503")
+
+	appliedAfter, presentAfter, err := readCodingGateAppliedRev(t.Context(), fx.sub.Id)
+	require.NoError(t, err)
+	require.True(t, presentAfter)
+	require.GreaterOrEqual(t, appliedAfter, expectedRev, ":applied must catch up past pre-request DB rev")
+	assert.Zero(t, common.RDB.Exists(t.Context(), codingPlanWindowFloorKey(fx.sub.Id)).Val(), "catch-up must not write rebuild floor key")
+
+	// Structural hole (missing intermediate compensation row) falls back to authoritative rebuild and succeeds.
+	var midRow CodingPlanGateCompensation
+	require.NoError(t, DB.Where("user_subscription_id = ? AND window_rev > 2", fx.sub.Id).Order("window_rev ASC").First(&midRow).Error)
+	require.NoError(t, DB.Delete(&midRow).Error)
+	holeBase := midRow.WindowRev - 1
+	_ = common.RDB.Set(t.Context(), codingGateAppliedKey(fx.sub.Id), strconv.FormatInt(holeBase, 10)+":100", 0).Err()
+	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "stale-after-hole", 100))
+	require.NoError(t, err, "genuine history hole must fall back to authoritative rebuild and admit cleanly")
+}
+
+func TestCodingPlanFreshNonZeroGenerationWithMissingAppliedRebuilds(t *testing.T) {
+	fx := seedCodingAdmissionFixture(t, func(sub *UserSubscription, _ *SubscriptionPlan) {
+		sub.CodingWindowGeneration = 3
+		sub.CodingWindowRev = 0
+	})
+	_, err := EnsureCodingPlanGateRecoveryState()
+	require.NoError(t, err)
+	// Fresh subscription with rev=0 and generation=3 has no Redis :generation or :applied key yet.
+	// gateStatus returns STALE_GATE ("gen" != '3' && rev == '0'), which MUST fall back to authoritative
+	// rebuild exactly once and admit, never spin forever in catch-up.
+	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "fresh-gen3", 10))
+	require.NoError(t, err)
+	applied, present, err := readCodingGateAppliedRev(t.Context(), fx.sub.Id)
+	require.NoError(t, err)
+	require.True(t, present)
+	assert.Equal(t, int64(1), applied)
 }
