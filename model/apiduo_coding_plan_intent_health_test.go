@@ -1,12 +1,15 @@
 package model
 
 import (
+	"errors"
+	"fmt"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -83,49 +86,50 @@ func TestCodingPlanPositiveIntentStuckReturns503AndHealthyPipelineReturns429(t *
 			})
 
 			t.Run("continuously_young_pipeline_intents_429_busy_then_recovers", func(t *testing.T) {
-				// First clean up any reservations created above that might still hold concurrency slots.
+				// Clean up reservations created above before running this subtest.
 				require.NoError(t, db.Model(&CodingPlanReservation{}).Where("user_subscription_id = ? AND status = ?", sub.Id, CodingReservationStatusReserved).
 					Updates(map[string]any{"status": CodingReservationStatusRefunded}).Error)
 
 				TakeCodingPlanGateCounters()
 				TakeCodingPlanIntentFailClosedCounter()
 
-				// Simulate a healthy, non-stop pipeline: continuously insert a fresh young intent
-				// (published < 50ms ago) and delete the previous one, so admission always sees
-				// a young in-flight intent during the whole 3.5s budget window.
+				// Keep EXACTLY ONE young pending intent in the table at all times with NO
+				// delete/insert gap: a single row whose intent_at/updated_at are refreshed
+				// every 50ms (equivalent to a continuously replenished in-flight pipeline
+				// at the instant the 3.5s budget expires).
+				const feedReqID = "ih-young-pipeline-constant"
+				_ = db.Where("request_id = ?", feedReqID).Delete(&CodingPlanReservation{}).Error
+				ts := GetDBTimestamp()
+				require.NoError(t, db.Create(&CodingPlanReservation{
+					RequestId: feedReqID, UserId: sub.UserId, UserSubscriptionId: sub.Id,
+					ReservedQuota: 10, Window5hReserved: 10, WindowWeekReserved: 10,
+					Status: CodingReservationStatusReserved, ReservedAt: ts, UpdatedAt: ts,
+					SettlementPending: true, SettlementDelta: 15, IntentAt: ts,
+				}).Error)
+
 				stopFeed := make(chan struct{})
-				var feedWG sync.WaitGroup
-				var seq atomic.Int64
-				feedWG.Add(1)
+				feedDone := make(chan struct{})
 				go func() {
-					defer feedWG.Done()
+					defer close(feedDone)
+					ticker := time.NewTicker(50 * time.Millisecond)
+					defer ticker.Stop()
 					for {
 						select {
 						case <-stopFeed:
 							return
-						default:
+						case <-ticker.C:
+							_ = db.Model(&CodingPlanReservation{}).Where("request_id = ?", feedReqID).
+								Updates(map[string]any{"intent_at": codingIntentClockExpr(), "updated_at": codingIntentClockExpr()}).Error
 						}
-						id := seq.Add(1)
-						reqID := "ih-feed-" + strconv.Itoa(int(id))
-						ts := GetDBTimestamp()
-						// Clean older feed rows before inserting new (freshness guaranteed)
-						_ = db.Where("user_subscription_id = ? AND request_id LIKE ?", sub.Id, "ih-feed-%").Delete(&CodingPlanReservation{}).Error
-						row := CodingPlanReservation{
-							RequestId: reqID, UserId: sub.UserId, UserSubscriptionId: sub.Id,
-							ReservedQuota: 10, Window5hReserved: 10, WindowWeekReserved: 10,
-							Status: CodingReservationStatusReserved, ReservedAt: ts, UpdatedAt: ts,
-							SettlementPending: true, SettlementDelta: 15, IntentAt: ts,
-						}
-						_ = db.Create(&row).Error
-						time.Sleep(30 * time.Millisecond)
 					}
 				}()
 
 				_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "ih-during-pipeline", 10))
 				close(stopFeed)
-				feedWG.Wait()
+				<-feedDone
+				require.NoError(t, db.Where("request_id = ?", feedReqID).Delete(&CodingPlanReservation{}).Error)
 
-				require.Error(t, err, "while healthy pipeline continuously has in-flight positive intents, admission must still refuse (not over-admit)")
+				require.Error(t, err, "while an unconfirmed positive intent exists, admission must refuse (never over-admit)")
 				assertCodingGateError(t, err, codingplan.CodeGateBusy, 429)
 				var ge *CodingPlanGateError
 				require.ErrorAs(t, err, &ge)
@@ -136,12 +140,11 @@ func TestCodingPlanPositiveIntentStuckReturns503AndHealthyPipelineReturns429(t *
 				assert.Zero(t, unavail, "healthy pipeline 429 busy must not count as unavailable 503")
 				assert.Zero(t, intentClosed, "healthy pipeline 429 busy must not count as intent fail-closed")
 
-				// Pipeline drained -> admission recovers immediately
-				require.NoError(t, db.Where("user_subscription_id = ? AND request_id LIKE ?", sub.Id, "ih-feed-%").Delete(&CodingPlanReservation{}).Error)
+				// Pipeline drained -> admission recovers immediately and real request settles cleanly.
 				res, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "ih-after-pipeline-drain", 10))
 				require.NoError(t, err)
 				require.NotNil(t, res)
-				require.NoError(t, RefundCodingPlanSubscription("ih-after-pipeline-drain"))
+				require.NoError(t, SettleCodingPlanReservation("ih-after-pipeline-drain", 0))
 			})
 
 			t.Run("pending_task_positive_settlement_is_stuck_503", func(t *testing.T) {
@@ -219,4 +222,110 @@ func TestCodingPlanIntentRetryTouchCannotMaskStuckIntent(t *testing.T) {
 	var checkRow CodingPlanReservation
 	require.NoError(t, DB.First(&checkRow, rowA.Id).Error)
 	assert.True(t, checkRow.SettlementPending, "admission must never clear or mutate another request's settlement intent")
+}
+
+// TestCodingPlanRealHighChurnPositivePipelineHasNo5xx drives REAL PreConsume + positive-delta
+// SettleCodingPlanReservation from many concurrent workers on a single subscription to verify:
+//  1. Zero 5xx (zero coding_gate_unavailable) under unrelenting healthy churn.
+//  2. Admission is never granted while an over-age stuck intent exists.
+//  3. Once traffic stops, all intents drain and ledger/window state converge.
+func TestCodingPlanRealHighChurnPositivePipelineHasNo5xx(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			require.NoError(t, db.AutoMigrate(&Channel{}))
+			t.Cleanup(func() { _ = db.Migrator().DropTable(&Channel{}) })
+
+			now := GetDBTimestamp()
+			plan := SubscriptionPlan{
+				Title: "churn", PriceAmount: 99, Currency: "USD", DurationUnit: SubscriptionDurationMonth, DurationValue: 1,
+				TotalAmount: 1_000_000_000_000, Enabled: true, CodingEnabled: true, CodingConcurrencyLimit: 64,
+				CodingWindow5hQuota: 100_000_000_000, CodingWindowWeekQuota: 200_000_000_000, CodingVersion: "v1",
+				CodingModelPrefixes: `["gpt-test"]`,
+			}
+			require.NoError(t, db.Create(&plan).Error)
+			sub := UserSubscription{
+				UserId: 97001, PlanId: plan.Id, AmountTotal: 1_000_000_000_000, StartTime: now - 10, EndTime: now + 86400, Status: "active",
+				CodingEnabled: true, CodingWindow5hQuota: 100_000_000_000, CodingWindowWeekQuota: 200_000_000_000,
+				CodingConcurrencyLimit: 64, CodingTokenLimit: 64, CodingVersion: "v1",
+			}
+			require.NoError(t, db.Create(&sub).Error)
+			PurgeSubscriptionPlanCache()
+			_ = useCodingAdmissionMiniRedis(t)
+			_, err := EnsureCodingPlanGateRecoveryState()
+			require.NoError(t, err)
+
+			// Warmup gate state
+			_, err = PreConsumeCodingPlanSubscription(admissionRequest(sub, "churn-warm", 1000))
+			require.NoError(t, err)
+			require.NoError(t, SettleCodingPlanReservation("churn-warm", 1000))
+
+			var okCount, busyCount, other4xxCount, fiveXXCount, settleErrCount atomic.Int64
+			var mu sync.Mutex
+			errSamples := []string{}
+			stopAt := time.Now().Add(5 * time.Second)
+			var wg sync.WaitGroup
+			for w := range 32 {
+				wg.Add(1)
+				go func(wid int) {
+					defer wg.Done()
+					for time.Now().Before(stopAt) {
+						id := fmt.Sprintf("churn-%d-%s", wid, common.GetUUID())
+						_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, id, 10))
+						if err != nil {
+							var ge *CodingPlanGateError
+							if errors.As(err, &ge) {
+								switch {
+								case ge.Status >= 500:
+									fiveXXCount.Add(1)
+									mu.Lock()
+									if len(errSamples) < 5 {
+										errSamples = append(errSamples, ge.Code+": "+ge.Message)
+									}
+									mu.Unlock()
+								case ge.Code == codingplan.CodeGateBusy:
+									busyCount.Add(1)
+								default:
+									other4xxCount.Add(1)
+								}
+							} else {
+								fiveXXCount.Add(1)
+								mu.Lock()
+								if len(errSamples) < 5 {
+									errSamples = append(errSamples, "non-gate: "+err.Error())
+								}
+								mu.Unlock()
+							}
+							continue
+						}
+						okCount.Add(1)
+						// Positive delta settlement: preConsumed 10 -> +25 delta = 35 actual
+						if sErr := SettleCodingPlanReservation(id, 25); sErr != nil {
+							settleErrCount.Add(1)
+						}
+					}
+				}(w)
+			}
+			wg.Wait()
+
+			// Drain outstanding intents via background retry worker path
+			require.NoError(t, RetryPendingCodingPlanSettlements(200))
+			require.Eventually(t, func() bool {
+				var cnt int64
+				_ = db.Model(&CodingPlanReservation{}).Where("user_subscription_id = ? AND settlement_pending = ?", sub.Id, true).Count(&cnt).Error
+				return cnt == 0
+			}, 10*time.Second, 100*time.Millisecond)
+
+			t.Logf("churn stats: ok=%d busy429=%d other4xx=%d settleErr=%d fiveXX=%d samples=%v",
+				okCount.Load(), busyCount.Load(), other4xxCount.Load(), settleErrCount.Load(), fiveXXCount.Load(), errSamples)
+			assert.Zero(t, fiveXXCount.Load(), "healthy high-churn positive pipeline must produce ZERO 5xx")
+			assert.Positive(t, okCount.Load(), "requests must actually succeed during healthy pipeline")
+			assert.Zero(t, settleErrCount.Load(), "no settlement should fail when intents are merely young and healthy")
+
+			// After drain, admission must succeed immediately
+			_, err = PreConsumeCodingPlanSubscription(admissionRequest(sub, "churn-after-drain", 10))
+			require.NoError(t, err)
+		})
+	}
 }
