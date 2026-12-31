@@ -49,8 +49,9 @@ export function ApiduoAuthPanel({ redirectTo }: Props) {
 
   const [methods, setMethods] = useState<string[] | null>(null)
   const [activeTab, setActiveTab] = useState<'mobile' | 'wechat' | 'password'>(
-    'mobile'
+    'wechat'
   )
+  const [wechatBindPhoneEnabled, setWechatBindPhoneEnabled] = useState(true)
   const [icpNumber, setIcpNumber] = useState('')
   const [sandboxMode, setSandboxMode] = useState(false)
   const [phone, setPhone] = useState('')
@@ -74,8 +75,10 @@ export function ApiduoAuthPanel({ redirectTo }: Props) {
         if (cfg.resend_cooldown && cfg.resend_cooldown > 0) {
           setResendAfter(cfg.resend_cooldown)
         }
-        if (cfg.auth_methods.includes('mobile')) setActiveTab('mobile')
-        else if (cfg.auth_methods.includes('wechat')) setActiveTab('wechat')
+        setWechatBindPhoneEnabled(cfg.wechat_bind_phone_enabled !== false)
+        // WeChat-first ordering: prefer WeChat QR over anonymous SMS when both are enabled.
+        if (cfg.auth_methods.includes('wechat')) setActiveTab('wechat')
+        else if (cfg.auth_methods.includes('mobile')) setActiveTab('mobile')
         else setActiveTab('password')
       } catch {
         // Keep fallback (password form via UserAuthForm).
@@ -186,8 +189,8 @@ export function ApiduoAuthPanel({ redirectTo }: Props) {
   const showPassword = effectiveMethods.includes('password') || methods === null
 
   const tabs: Array<{ key: 'mobile' | 'wechat' | 'password'; label: string }> = []
-  if (showMobile) tabs.push({ key: 'mobile', label: t('SMS verification') })
   if (showWechat) tabs.push({ key: 'wechat', label: t('WeChat login') })
+  if (showMobile) tabs.push({ key: 'mobile', label: t('SMS verification') })
   if (showPassword) tabs.push({ key: 'password', label: t('Password') })
 
   const effectiveTab = tabs.some((tb) => tb.key === activeTab)
@@ -264,12 +267,16 @@ export function ApiduoAuthPanel({ redirectTo }: Props) {
             disabled={busy}
             onClick={() => void handleWechatStart()}
           >
-            {busy ? t('Preparing...') : t('Sign in with WeChat')}
+            {busy ? t('Preparing...') : wechatButtonLabel(wechatBindPhoneEnabled, t)}
           </Button>
           <p className='text-muted-foreground text-xs'>
-            {t(
-              'Never scan login QR codes sent by strangers. First-time WeChat sign-in requires verifying a phone number.'
-            )}
+            {wechatBindPhoneEnabled
+              ? t(
+                  'WeChat sign-in is free and secure. First-time WeChat users will be guided to bind a phone number to protect account recovery.'
+                )
+              : t(
+                  'Phone binding after WeChat sign-in is currently disabled. Only WeChat accounts already linked to an account can sign in.'
+                )}
           </p>
         </div>
       )
@@ -327,4 +334,13 @@ function sendButtonLabel(
   if (sending) return t('Preparing...')
   if (countdown > 0) return `${countdown}s`
   return t('Send code')
+}
+
+function wechatButtonLabel(
+  bindPhoneEnabled: boolean,
+  t: (key: string) => string
+): string {
+  return bindPhoneEnabled
+    ? t('Sign in / Register with WeChat')
+    : t('Sign in with WeChat')
 }

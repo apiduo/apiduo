@@ -2121,6 +2121,22 @@
     "— submit a video job and get a task_id immediately": "— gửi tác vụ video và nhận task_id ngay",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— bên gọi không gửi header Accept. curl mặc định gửi */* nên vẫn qua; công cụ khác phải tự đặt Accept: application/json, text/event-stream.",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— nội dung lỗi được trả về nguyên văn. Thường gặp ba trường hợp: chưa bật model nào trong sổ đăng ký năng lực (models.list trả 0), token hết hạn mức hoặc bị giới hạn model, hoặc tham số vượt khai báo của model (bị chặn ngay tại chỗ, không tính phí).",
-    "— the token is missing or dead. Check the space after Bearer.": "— thiếu token hoặc token đã hết hiệu lực. Kiểm tra dấu cách sau Bearer."
+    "— the token is missing or dead. Check the space after Bearer.": "— thiếu token hoặc token đã hết hiệu lực. Kiểm tra dấu cách sau Bearer.",
+    "Allow anonymous phone SMS login": "Cho phép đăng nhập SMS ẩn danh trực tiếp bằng SĐT",
+    "Applies to new phone numbers completing WeChat phone binding (and anonymous SMS login when enabled). Does not affect global password registration.": "Áp dụng cho SĐT mới liên kết sau khi quét WeChat (và đăng nhập SMS ẩn danh nếu bật). Không ảnh hưởng đến đăng ký mật khẩu toàn cục.",
+    "Bind or verify phone number after WeChat sign-in": "Liên kết / xác minh số điện thoại sau khi đăng nhập WeChat",
+    "Blocked mobile number prefixes (optional)": "Chặn đầu số điện thoại (tùy chọn)",
+    "Comma-separated 3-7 digit prefixes after country code +86 (e.g. 170 blocks 170xxxx). Leave empty to allow all mobile numbers. Blocks anonymous login, WeChat binding and rebind SMS.": "Đầu số 3–7 chữ số sau +86, cách nhau bằng dấu phẩy (vd: 170 chặn 170xxxx). Để trống để cho phép tất cả. Áp dụng cho mọi lượt gửi SMS của người dùng (trừ SMS thử của quản trị viên).",
+    "Controls SMS infrastructure (requires PNVS credentials). Turn off to cut ALL SMS costs in an emergency — even WeChat phone binding and signed-in phone changes will stop sending SMS.": "Điều khiển hạ tầng SMS (cần cấu hình PNVS). Chỉ tắt khi khẩn cấp: mọi SMS (gồm liên kết sau WeChat và đổi SĐT) đều dừng gửi ngay lập tức.",
+    "High SMS abuse risk · Off by default": "Nguy cơ lạm dụng SMS cao · Mặc định tắt",
+    "Only users who completed real WeChat OAuth can send binding SMS. Each WeChat QR session can send at most 3 SMS messages total. New phone numbers link to the WeChat identity and create an account.": "Chỉ người dùng đã hoàn tất OAuth WeChat thật mới được gửi SMS liên kết. Mỗi phiên quét QR WeChat gửi tối đa 3 SMS. Số điện thoại mới sẽ được liên kết với WeChat và tạo tài khoản.",
+    "Phone binding after WeChat sign-in is currently disabled. Only WeChat accounts already linked to an account can sign in.": "Hiện chưa mở liên kết SĐT sau WeChat. Chỉ tài khoản đã liên kết WeChat mới có thể quét QR đăng nhập.",
+    "Recommended primary": "Khuyên dùng làm chính",
+    "SMS channel & account security": "Kênh SMS và bảo mật tài khoản",
+    "SMS channel master switch (service messages)": "Công tắc tổng kênh SMS (khẩn cấp)",
+    "Sign in / Register with WeChat": "Đăng nhập / Đăng ký bằng WeChat",
+    "WeChat sign-in is free and secure. First-time WeChat users will be guided to bind a phone number to protect account recovery.": "Đăng nhập WeChat miễn phí và an toàn. Lần đầu dùng WeChat sẽ được hướng dẫn liên kết SĐT để bảo đảm khôi phục tài khoản.",
+    "WeChat-first login switches": "Công tắc ưu tiên đăng nhập WeChat",
+    "When off, POST /sms/send and /sms/verify reject anonymous phone login and outstanding login flows stop working immediately. Signed-in bind/rebind and WeChat phone binding still work.": "Khi tắt, máy chủ từ chối /sms/send và /sms/verify ẩn danh và các flow đã phát hành mất hiệu lực ngay. Đổi SĐT khi đã đăng nhập và liên kết SĐT sau WeChat vẫn hoạt động."
   }
 }

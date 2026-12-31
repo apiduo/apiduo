@@ -303,8 +303,36 @@ func UpdateAuthFlowPayload(token string, match AuthFlowMatch, expected, payload 
 	return result.RowsAffected == 1, nil
 }
 
+/* APIDUO:auth-flow-cleanup:BEGIN */
+// DeleteExpiredAuthFlows deletes expired/consumed old auth flows in bounded primary-key keyset
+// batches (2,000 per batch, max 25s per hourly run) instead of one giant unbounded `OR` DELETE
+// transaction that scanned the whole table and held row locks for seconds under load.
 func DeleteExpiredAuthFlows(now time.Time) error {
 	cutoff := now.Add(-AuthFlowDefaultCleanupRetention)
-	return DB.Where("expires_at < ? OR (consumed_at IS NOT NULL AND consumed_at < ?)", cutoff, cutoff).
-		Delete(&AuthFlow{}).Error
+	deadline := time.Now().Add(25 * time.Second)
+	var lastID int64
+	for batch := 0; batch < 500; batch++ {
+		var ids []int64
+		if err := DB.Model(&AuthFlow{}).
+			Where("id > ? AND (expires_at < ? OR (consumed_at IS NOT NULL AND consumed_at < ?))", lastID, cutoff, cutoff).
+			Order("id ASC").Limit(2000).Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		res := DB.Where("id IN ? AND (expires_at < ? OR (consumed_at IS NOT NULL AND consumed_at < ?))", ids, cutoff, cutoff).
+			Delete(&AuthFlow{})
+		if res.Error != nil {
+			return res.Error
+		}
+		lastID = ids[len(ids)-1]
+		if len(ids) < 2000 || time.Now().After(deadline) {
+			return nil
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return nil
 }
+
+/* APIDUO:auth-flow-cleanup:END */

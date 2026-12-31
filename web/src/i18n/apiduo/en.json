@@ -2121,6 +2121,22 @@
     "— submit a video job and get a task_id immediately": "— submit a video job and get a task_id immediately",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.",
-    "— the token is missing or dead. Check the space after Bearer.": "— the token is missing or dead. Check the space after Bearer."
+    "— the token is missing or dead. Check the space after Bearer.": "— the token is missing or dead. Check the space after Bearer.",
+    "Allow anonymous phone SMS login": "Allow anonymous phone SMS login",
+    "Applies to new phone numbers completing WeChat phone binding (and anonymous SMS login when enabled). Does not affect global password registration.": "Applies to new phone numbers completing WeChat phone binding (and anonymous SMS login when enabled). Does not affect global password registration.",
+    "Bind or verify phone number after WeChat sign-in": "Bind or verify phone number after WeChat sign-in",
+    "Blocked mobile number prefixes (optional)": "Blocked mobile number prefixes (optional)",
+    "Comma-separated 3-7 digit prefixes after country code +86 (e.g. 170 blocks 170xxxx). Leave empty to allow all mobile numbers. Blocks anonymous login, WeChat binding and rebind SMS.": "Comma-separated 3-7 digit prefixes after country code +86 (e.g. 170 blocks 170xxxx). Leave empty to allow all mobile numbers. Blocks anonymous login, WeChat binding and rebind SMS.",
+    "Controls SMS infrastructure (requires PNVS credentials). Turn off to cut ALL SMS costs in an emergency — even WeChat phone binding and signed-in phone changes will stop sending SMS.": "Controls SMS infrastructure (requires PNVS credentials). Turn off to cut ALL SMS costs in an emergency — even WeChat phone binding and signed-in phone changes will stop sending SMS.",
+    "High SMS abuse risk · Off by default": "High SMS abuse risk · Off by default",
+    "Only users who completed real WeChat OAuth can send binding SMS. Each WeChat QR session can send at most 3 SMS messages total. New phone numbers link to the WeChat identity and create an account.": "Only users who completed real WeChat OAuth can send binding SMS. Each WeChat QR session can send at most 3 SMS messages total. New phone numbers link to the WeChat identity and create an account.",
+    "Phone binding after WeChat sign-in is currently disabled. Only WeChat accounts already linked to an account can sign in.": "Phone binding after WeChat sign-in is currently disabled. Only WeChat accounts already linked to an account can sign in.",
+    "Recommended primary": "Recommended primary",
+    "SMS channel & account security": "SMS channel & account security",
+    "SMS channel master switch (service messages)": "SMS channel master switch (service messages)",
+    "Sign in / Register with WeChat": "Sign in / Register with WeChat",
+    "WeChat sign-in is free and secure. First-time WeChat users will be guided to bind a phone number to protect account recovery.": "WeChat sign-in is free and secure. First-time WeChat users will be guided to bind a phone number to protect account recovery.",
+    "WeChat-first login switches": "WeChat-first login switches",
+    "When off, POST /sms/send and /sms/verify reject anonymous phone login and outstanding login flows stop working immediately. Signed-in bind/rebind and WeChat phone binding still work.": "When off, POST /sms/send and /sms/verify reject anonymous phone login and outstanding login flows stop working immediately. Signed-in bind/rebind and WeChat phone binding still work."
   }
 }
