@@ -36,6 +36,7 @@ type BillingSession struct {
 	socket            *wsmanager.Session
 	socketRequest     string
 	reserveUnresolved bool
+	preConsumeTarget  int
 	// APIDUO:ws-supplement:END
 	relayInfo        *relaycommon.RelayInfo
 	funding          FundingSource
@@ -59,6 +60,9 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	// APIDUO:ws-supplement:BEGIN
 	if s.reserveUnresolved {
 		return model.ErrQuotaCommitUnknown
+	}
+	if s.tokenConsumed > s.preConsumedQuota {
+		return s.settleWithTokenHold(actualQuota)
 	}
 	// APIDUO:ws-supplement:END
 	if s.settled {
@@ -458,10 +462,10 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		ws.Reserved(id, s.relayInfo.UserId, s.relayInfo.TokenId, s.relayInfo.SubscriptionId, 0, s.funding.Source())
 		ws.ReservationStep(id, "not_attempted", "pending", effectiveQuota, false)
 	}
-	// APIDUO:ws-reserve:END
 	// ---- 1) 预扣令牌额度 ----
 	if effectiveQuota > 0 {
-		if err := PreConsumeTokenQuota(s.relayInfo, effectiveQuota); err != nil {
+		if err := s.preConsumeTokenLegWithHold(c, effectiveQuota); err != nil {
+			// APIDUO:ws-reserve:END
 			// APIDUO:ws-reserve:BEGIN
 			if model.RecordPriorQuotaGap(err, s.relayInfo.UserId, s.socketRequest) {
 				if tracked {
@@ -490,8 +494,8 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 			// APIDUO:ws-reserve:END
 			return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
-		s.tokenConsumed = effectiveQuota
 		// APIDUO:ws-reserve:BEGIN
+		s.tokenConsumed = s.preConsumeTarget
 		if tracked {
 			if !s.relayInfo.IsPlayground && s.relayInfo.TokenId > 0 {
 				tokenState = "reserved"

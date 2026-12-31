@@ -69,57 +69,62 @@ func AdminListUsersWithDomains(c *gin.Context) {
 	}
 
 	// 业务域筛选参数 domain_filter=<domain>=<filterKey>（可多个），同时兼容旧 domain_filters 与 coding_status。
-	rawFilters := make([]string, 0)
-	for _, item := range c.QueryArray("domain_filter") {
-		if k, v, ok := strings.Cut(item, "="); ok {
-			rawFilters = append(rawFilters, strings.TrimSpace(k)+":"+strings.TrimSpace(v))
-		}
-	}
-	if legacy := c.Query("domain_filters"); legacy != "" {
-		rawFilters = append(rawFilters, strings.Split(legacy, ",")...)
-	}
+	// 所有显式传入的筛选项先统一解析为 (domainID, filterKey) 并严格校验，绝不因格式错误或 unknown_domain=all 静默放宽结果集。
 	type domainFilterQuery struct {
 		domainID  string
 		filterKey string
 	}
-	filterQueries := make([]domainFilterQuery, 0, len(rawFilters)+1)
-	if legacyCoding := c.Query("coding_status"); legacyCoding != "" && legacyCoding != "all" {
-		filterQueries = append(filterQueries, domainFilterQuery{domainID: "token_plan", filterKey: legacyCoding})
+	parsedFilters := make([]domainFilterQuery, 0)
+	for _, item := range c.QueryArray("domain_filter") {
+		k, v, ok := strings.Cut(item, "=")
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if !ok || k == "" || v == "" {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid business domain filter format"))
+			return
+		}
+		parsedFilters = append(parsedFilters, domainFilterQuery{domainID: k, filterKey: v})
+	}
+	if legacy := c.Query("domain_filters"); legacy != "" {
+		for _, part := range strings.Split(legacy, ",") {
+			part = strings.TrimSpace(part)
+			idx := strings.LastIndexByte(part, ':')
+			if idx <= 0 || idx == len(part)-1 {
+				common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid business domain filter format"))
+				return
+			}
+			k, v := strings.TrimSpace(part[:idx]), strings.TrimSpace(part[idx+1:])
+			if k == "" || v == "" {
+				common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid business domain filter format"))
+				return
+			}
+			parsedFilters = append(parsedFilters, domainFilterQuery{domainID: k, filterKey: v})
+		}
 	}
 	knownDomains := make(map[string]bool, len(descriptors))
 	for _, d := range descriptors {
 		knownDomains[d.ID] = true
 	}
-	if len(rawFilters) > 0 && len(filterQueries) == 0 {
-		// rawFilters 非空但全部格式不合法（缺少冒号等）同样拒绝，不静默返回全量。
-		hasInvalid := false
-		for _, item := range rawFilters {
-			if idx := strings.LastIndexByte(item, ':'); idx <= 0 {
-				hasInvalid = true
-			}
-		}
-		if hasInvalid {
-			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid business domain filter format"))
+	filterQueries := make([]domainFilterQuery, 0, len(parsedFilters)+1)
+	for _, fq := range parsedFilters {
+		if !knownDomains[fq.domainID] {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid business domain filter: {{domain}}", map[string]any{"domain": fq.domainID}))
 			return
 		}
+		if fq.filterKey == "all" {
+			continue
+		}
+		if !isValidDomainFilterKey(fq.domainID, fq.filterKey, descriptors) {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid business domain filter: {{domain}}", map[string]any{"domain": fq.domainID}))
+			return
+		}
+		filterQueries = append(filterQueries, fq)
 	}
-	for _, item := range rawFilters {
-		// 业务域 ID 可能含冒号（如 ledger:img_main），因此从最后一个冒号右侧取筛选 key
-		idx := strings.LastIndexByte(item, ':')
-		if idx <= 0 {
-			continue
-		}
-		domainID := strings.TrimSpace(item[:idx])
-		filterKey := strings.TrimSpace(item[idx+1:])
-		if filterKey == "" || filterKey == "all" {
-			continue
-		}
-		// 未识别的域或非法筛选 key：明确报错（400）而非静默返回全量列表，防止运营误以为已筛选而误操作。
-		if !knownDomains[domainID] || !isValidDomainFilterKey(domainID, filterKey, descriptors) {
-			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid business domain filter: {{domain}}", map[string]any{"domain": domainID}))
+	if legacyCoding := c.Query("coding_status"); legacyCoding != "" && legacyCoding != "all" {
+		if !knownDomains["token_plan"] || !isValidDomainFilterKey("token_plan", legacyCoding, descriptors) {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid business domain filter: {{domain}}", map[string]any{"domain": "token_plan"}))
 			return
 		}
-		filterQueries = append(filterQueries, domainFilterQuery{domainID: domainID, filterKey: filterKey})
+		filterQueries = append(filterQueries, domainFilterQuery{domainID: "token_plan", filterKey: legacyCoding})
 	}
 	for _, fq := range filterQueries {
 		q, err := applySingleDomainFilter(c, baseQuery, fq.domainID, fq.filterKey)

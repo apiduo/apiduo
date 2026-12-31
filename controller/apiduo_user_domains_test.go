@@ -189,8 +189,31 @@ func TestUserDomainsDirectoryListDetailAndActionSecurity(t *testing.T) {
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/user/domains/%s/user/%d/actions/grant_compensation", "ledger:test_img", u1.Id), bytes.NewBufferString(`{"reason":"客服补偿测试原因","params":{"amount":100}}`)))
 	require.NotNil(t, fp.lastAct)
 	assert.Equal(t, "granted 100", mustExtractMsg(t, w.Body.Bytes()))
-	_ = r
 
+	// 9) 非法 domain_filter（缺少 '='、空 key/空 value、未知域、未知筛选 key）必须返回 400，绝不静默返回全量用户。
+	for _, badQuery := range []string{
+		"domain_filter=bad_format_without_equals",
+		"domain_filter=bad_format_without_colon",
+		"domain_filter=wallet=",
+		"domain_filter=unknown_domain%3Dall",
+		"domain_filters=wallet%3A",
+		"domain_filters=badpart",
+		"domain_filters=unknown%3Aall",
+		"domain_filter==has_active",
+		"domain_filter=unknown_domain%3Dhas_active",
+		"domain_filter=wallet%3Dnot_a_filter",
+	} {
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/user/domains/list?"+badQuery, nil))
+		assert.Equal(t, http.StatusBadRequest, w.Code, "query %s must be rejected with 400", badQuery)
+	}
+
+	// 10) 合法 domain_filter 与不带 domain_filter 参数正常 200。
+	for _, okQuery := range []string{"", "domain_filter=ledger%3Atest_img%3Dhas_active"} {
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/user/domains/list?"+okQuery, nil))
+		assert.Equal(t, http.StatusOK, w.Code, "query %q must succeed", okQuery)
+	}
 }
 
 func mustExtractMsg(t *testing.T, raw []byte) string {

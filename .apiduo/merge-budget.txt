@@ -1813,6 +1813,9 @@ deleted	8940
 #   7) service/quota.go 既有 quota-notify-gate 块内 `gopool.Go(func(){...})` 原地改为 `gopool.Go(quotaNotifyAsyncWrap(func(){...}))` 以便测试精确等待真实生产闭包返回（+0 块 / +4 added / +2 deleted）。
 # 路由注册表 router/apiduo_routes.go 为 OWN 文件，已去掉多余的 unified-metadata 标记块（0 块）。
 files	495
-blocks	2449
-added	28438
-deleted	8945
+blocks	2451
+added	28474
+deleted	8960
+# 2026-12-31 0.0.428 修复预算：基于线上 0.0.427（df51af6e5，495/2451 含 0.0.427 的 Passport 块基线）
+# 叠加本修复后实测为 495/2451/28474/8960：单文件超限块数全部零增长，仅 controller/topup.go +2 块（pid 与回调金额），
+# 替换上游函数调用产生少量 deleted 行，其余核心逻辑全部位于自有 apiduo_*.go 文件。
