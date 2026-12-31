@@ -53,13 +53,6 @@ func codingIntentNowMsSQLExpr() string {
 	}
 }
 
-// dryRunSubquery compiles a GORM subquery without executing it, returning SQL and bound vars.
-func dryRunSubquery(build func(*gorm.DB) *gorm.DB, dest any) (string, []any) {
-	base := build(DB.Session(&gorm.Session{DryRun: true}))
-	stmt := base.Limit(1).Select("1").Find(dest).Statement
-	return stmt.SQL.String(), stmt.Vars
-}
-
 // readCodingPlanIntentStateSnapshot returns a single-snapshot (stuck, young) pair
 // via ONE table-less scalar SELECT and an independent 1500ms query timeout.
 //
@@ -69,41 +62,34 @@ func readCodingPlanIntentStateSnapshot(sid int) (stuck bool, young bool, err err
 	if DB == nil {
 		return false, false, fmt.Errorf("database not initialized")
 	}
-	cutoffExpr := "(" + codingIntentNowMsSQLExpr() + " - " + fmt.Sprint(codingHealthyIntentAgeMs) + ")"
-
-	tsql, tvars := dryRunSubquery(func(d *gorm.DB) *gorm.DB {
-		return d.Model(&Task{}).
-			Where("billing_pending_subscription_id = ? AND billing_settle_pending = ? AND billing_pending_target > quota", sid, true)
-	}, &Task{})
-	ssql, svars := dryRunSubquery(func(d *gorm.DB) *gorm.DB {
-		return d.Model(&CodingPlanReservation{}).
-			Where("user_subscription_id = ? AND settlement_pending = ? AND settled_at = 0", sid, true).
-			Where("((status = ? AND settlement_delta > 0) OR (status = ? AND settlement_delta > -reserved_quota))",
-				CodingReservationStatusReserved, CodingReservationStatusRefunded).
-			Where("(COALESCE(intent_at_ms, 0) <= " + cutoffExpr + ")")
-	}, &CodingPlanReservation{})
-	ysql, yvars := dryRunSubquery(func(d *gorm.DB) *gorm.DB {
-		return d.Model(&CodingPlanReservation{}).
-			Where("user_subscription_id = ? AND settlement_pending = ? AND settled_at = 0", sid, true).
-			Where("((status = ? AND settlement_delta > 0) OR (status = ? AND settlement_delta > -reserved_quota))",
-				CodingReservationStatusReserved, CodingReservationStatusRefunded)
-	}, &CodingPlanReservation{})
-
-	vars := make([]any, 0, len(tvars)+len(svars)+len(yvars))
-	vars = append(vars, tvars...)
-	vars = append(vars, svars...)
-	vars = append(vars, yvars...)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
+
+	// Pass GORM *gorm.DB subqueries directly as arguments to Raw so GORM expands them
+	// inline and renumbers placeholders uniformly ($1..$N on PostgreSQL, ? on MySQL/SQLite).
+	// Using CASE WHEN EXISTS ... THEN 1 ELSE 0 END guarantees integer results across all dialects.
+	taskSub := DB.Model(&Task{}).Select("1").
+		Where("billing_pending_subscription_id = ? AND billing_settle_pending = ? AND billing_pending_target > quota", sid, true)
+	stuckSub := DB.Model(&CodingPlanReservation{}).Select("1").
+		Where("user_subscription_id = ? AND settlement_pending = ? AND settled_at = 0", sid, true).
+		Where("((status = ? AND settlement_delta > 0) OR (status = ? AND settlement_delta > -reserved_quota))",
+			CodingReservationStatusReserved, CodingReservationStatusRefunded).
+		Where("(COALESCE(intent_at_ms, 0) <= (? - ?))", gorm.Expr(codingIntentNowMsSQLExpr()), codingHealthyIntentAgeMs)
+	youngSub := DB.Model(&CodingPlanReservation{}).Select("1").
+		Where("user_subscription_id = ? AND settlement_pending = ? AND settled_at = 0", sid, true).
+		Where("((status = ? AND settlement_delta > 0) OR (status = ? AND settlement_delta > -reserved_quota))",
+			CodingReservationStatusReserved, CodingReservationStatusRefunded)
 
 	var row struct {
 		StuckTask int64 `gorm:"column:stuck_task"`
 		StuckRes  int64 `gorm:"column:stuck_res"`
 		HasYoung  int64 `gorm:"column:has_young"`
 	}
-	query := fmt.Sprintf("SELECT (EXISTS (%s)) AS stuck_task, (EXISTS (%s)) AS stuck_res, (EXISTS (%s)) AS has_young", tsql, ssql, ysql)
-	q := DB.WithContext(ctx).Raw(query, vars...).Scan(&row)
+	query := "SELECT " +
+		"CASE WHEN EXISTS (?) THEN 1 ELSE 0 END AS stuck_task, " +
+		"CASE WHEN EXISTS (?) THEN 1 ELSE 0 END AS stuck_res, " +
+		"CASE WHEN EXISTS (?) THEN 1 ELSE 0 END AS has_young"
+	q := DB.WithContext(ctx).Raw(query, taskSub, stuckSub, youngSub).Scan(&row)
 	if q.Error != nil {
 		return false, false, q.Error
 	}

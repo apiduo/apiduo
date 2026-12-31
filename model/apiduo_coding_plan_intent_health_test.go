@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
@@ -108,7 +109,8 @@ func TestCodingPlanPositiveIntentStuckReturns503AndHealthyPipelineReturns429(t *
 					SettlementPending: true, SettlementDelta: 15, IntentAtMs: ts * 1000,
 				}).Error)
 
-				stopFeed := make(chan struct{})
+				feedCtx, cancelFeed := context.WithCancel(context.Background())
+				feedErrCh := make(chan error, 1)
 				feedDone := make(chan struct{})
 				go func() {
 					defer close(feedDone)
@@ -116,18 +118,35 @@ func TestCodingPlanPositiveIntentStuckReturns503AndHealthyPipelineReturns429(t *
 					defer ticker.Stop()
 					for {
 						select {
-						case <-stopFeed:
+						case <-feedCtx.Done():
 							return
 						case <-ticker.C:
-							_ = db.Model(&CodingPlanReservation{}).Where("request_id = ?", feedReqID).
-								Updates(map[string]any{"intent_at_ms": codingIntentClockExpr(), "updated_at": codingIntentClockExpr()}).Error
+							uErr := db.WithContext(feedCtx).Model(&CodingPlanReservation{}).Where("request_id = ?", feedReqID).
+								Updates(map[string]any{"intent_at_ms": codingIntentClockExpr()}).Error
+							if uErr != nil && feedCtx.Err() == nil {
+								select {
+								case feedErrCh <- uErr:
+								default:
+								}
+								cancelFeed()
+								return
+							}
 						}
 					}
 				}()
+				t.Cleanup(func() {
+					cancelFeed()
+					<-feedDone
+				})
 
 				_, err := PreConsumeCodingPlanSubscription(admissionRequest(sub, "ih-during-pipeline", 10))
-				close(stopFeed)
+				cancelFeed()
 				<-feedDone
+				select {
+				case feedErr := <-feedErrCh:
+					require.NoError(t, feedErr, "young-intent feeder must not fail DB writes during test")
+				default:
+				}
 				require.NoError(t, db.Where("request_id = ?", feedReqID).Delete(&CodingPlanReservation{}).Error)
 
 				require.Error(t, err, "while an unconfirmed positive intent exists, admission must refuse (never over-admit)")
