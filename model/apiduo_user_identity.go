@@ -114,7 +114,10 @@ func MigrateApiduoAuthTables() error {
 	if commonKeyCol == "" {
 		initCol()
 	}
-	if err := DB.AutoMigrate(&UserIdentity{}, &legacyUserAuthIdentity{}); err != nil {
+	// Never AutoMigrate legacy user_auth_identities: the live table has indexed
+	// varchar(32) columns and untagged struct fields would trigger MODIFY COLUMN
+	// longtext -> MySQL 1170 error aborting startup. Only read it when present.
+	if err := DB.AutoMigrate(&UserIdentity{}); err != nil {
 		return err
 	}
 	EnsureUserIdentityHardDeleteHook(DB)
@@ -261,6 +264,9 @@ func toInt(v any) (int, bool) {
 
 func migrateLegacyUserIdentities() error {
 	var rows []legacyUserAuthIdentity
+	if !DB.Migrator().HasTable("user_auth_identities") {
+		return nil
+	}
 	if err := DB.Table("user_auth_identities").Order("id asc").Find(&rows).Error; err != nil {
 		return err
 	}

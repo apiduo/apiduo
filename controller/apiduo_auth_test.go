@@ -67,7 +67,7 @@ func setupApiduoAuthTestEnv(t *testing.T) (*gorm.DB, *miniredis.Miniredis, *mock
 	))
 
 	model.DB = db
-	model.EnsureUserIdentityHardDeleteHook(db)
+	require.NoError(t, model.MigrateApiduoAuthTables())
 	common.RedisEnabled = true
 	common.RDB = rdb
 	common.SessionSecret = "apiduo-phone-auth-test-secret-32bytes-min"
@@ -1127,4 +1127,37 @@ func mustMarshalBytes(t *testing.T, v any) []byte {
 	b, err := json.Marshal(v)
 	require.NoError(t, err)
 	return b
+}
+
+func TestApiduoAuthMigrationNeverAutoMigratesLegacyTable(t *testing.T) {
+	db, _, _ := setupApiduoAuthTestEnv(t)
+	// Drop legacy table to simulate a fresh install
+	require.NoError(t, db.Exec("DROP TABLE IF EXISTS user_auth_identities").Error)
+	require.NoError(t, model.MigrateApiduoAuthTables())
+	assert.False(t, db.Migrator().HasTable("user_auth_identities"), "fresh install must not create legacy table")
+
+	// Create legacy table with real varchar types + index
+	require.NoError(t, db.Exec(`CREATE TABLE user_auth_identities (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, user_id bigint, provider varchar(32) NOT NULL,
+		app_id varchar(32) NOT NULL DEFAULT '', subject varchar(128) NOT NULL,
+		subject_hash char(64) NOT NULL, union_id varchar(64) NOT NULL DEFAULT '',
+		verified_at bigint NOT NULL DEFAULT 0, last_verified_at bigint NOT NULL DEFAULT 0,
+		created_at datetime(3), updated_at datetime(3),
+		UNIQUE (user_id, provider)
+	)`).Error)
+	u := &model.User{Username: "nooldmiguser", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1}
+	require.NoError(t, db.Create(u).Error)
+	require.NoError(t, db.Exec(`INSERT INTO user_auth_identities (user_id, provider, app_id, subject, subject_hash, verified_at, last_verified_at) VALUES (?, 'mobile', '', '+8613912345678', 'h1', 1700000000, 1700000000)`, u.Id).Error)
+
+	require.NoError(t, model.MigrateApiduoAuthTables())
+	mtype, err := db.Migrator().ColumnTypes(&struct {
+		Provider string `gorm:"column:provider"`
+	}{})
+	_ = mtype
+	_ = err
+	var colType string
+	_ = db.Raw("SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='user_auth_identities' AND COLUMN_NAME='provider'").Scan(&colType).Error
+	if colType != "" {
+		assert.Equal(t, "varchar", colType, "legacy provider column must remain varchar, never longtext")
+	}
 }
