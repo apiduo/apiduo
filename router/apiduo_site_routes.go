@@ -12,7 +12,15 @@ func registerApiduoSiteMatrix(g *gin.RouterGroup) {
 	// Public site context (anonymous read; returns null site_context on non-site hosts)
 	g.GET("/apiduo/site-context", middleware.DisableCache(), controller.PublicGetSiteContext)
 
-	// RootAdmin session-only management endpoints for the site matrix (hosted on full surface admin console)
+	// RootAdmin session OR scoped PAT management endpoints for the site matrix (hosted on full surface admin console).
+	// Machine self-description endpoints live in a separate group to avoid any static/param route ambiguity.
+	sm := g.Group("/apiduo/admin/site-matrix", middleware.DisableCache(), middleware.RootAuth())
+	{
+		sm.GET("/guide", controller.AdminSiteMatrixGuide)
+		sm.GET("/schema", controller.AdminSiteMatrixSchema)
+		sm.GET("/health", controller.AdminSiteMatrixHealth)
+	}
+
 	admin := g.Group("/apiduo/admin/sites", middleware.DisableCache(), middleware.RootAuth())
 	{
 		admin.GET("", controller.AdminListSiteProfiles)

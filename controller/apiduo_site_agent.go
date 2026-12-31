@@ -1,0 +1,204 @@
+package controller
+
+import (
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
+)
+
+// AdminSiteMatrixGuide returns machine-readable workflow, rules, error codes and examples for Agents.
+// GET /api/apiduo/admin/site-matrix/guide (PAT scope: site:read)
+func AdminSiteMatrixGuide(c *gin.Context) {
+	common.ApiSuccess(c, gin.H{
+		"description": "Independent site matrix configuration center. Sites share the user database with the host instance but isolate plans, model catalogs, pricing (credits or CNY) and branding by Host.",
+		"auth": gin.H{
+			"session": "RootAdmin browser session",
+			"pat":     "Authorization: Bearer nap_* with scope site:read (GET/preflight) or site:write (create/draft/publish/rollback/plans). PAT owner role must be RootUser (minRole=100).",
+		},
+		"workflow": []string{
+			"1. Read GET /api/apiduo/admin/site-matrix/guide and GET /api/apiduo/admin/site-matrix/schema before mutating.",
+			"2. POST /api/apiduo/admin/sites {site_key, ecosystem, host} (or clone_from an existing site_key) to create a draft.",
+			"3. Create site-dedicated plans via POST /api/apiduo/admin/sites/:site_key/plans (never pass main-site plan_id unless it already belongs to this site_key).",
+			"4. PUT /api/apiduo/admin/sites/:site_key/draft with doc and expected_lock_revision. Draft changes do NOT affect live traffic until publish.",
+			"5. POST /api/apiduo/admin/sites/:site_key/preflight {doc, for_publish:true} (dry-run preview; check data.ok and items where level==fail).",
+			"6. POST /api/apiduo/admin/sites/:site_key/publish {expected_lock_revision, note} to publish a new immutable revision.",
+			"7. Read back GET /api/apiduo/admin/sites/:site_key and GET https://<host>/api/status with Host header to verify site_context.",
+		},
+		"endpoints": gin.H{
+			"guide":       "GET /api/apiduo/admin/site-matrix/guide",
+			"schema":      "GET /api/apiduo/admin/site-matrix/schema",
+			"health":      "GET /api/apiduo/admin/site-matrix/health",
+			"list":        "GET /api/apiduo/admin/sites",
+			"create":      "POST /api/apiduo/admin/sites",
+			"get":         "GET /api/apiduo/admin/sites/:site_key",
+			"save_draft":  "PUT /api/apiduo/admin/sites/:site_key/draft",
+			"preflight":   "POST /api/apiduo/admin/sites/:site_key/preflight",
+			"publish":     "POST /api/apiduo/admin/sites/:site_key/publish",
+			"rollback":    "POST /api/apiduo/admin/sites/:site_key/rollback",
+			"enabled":     "POST /api/apiduo/admin/sites/:site_key/enabled",
+			"upsert_plan": "POST /api/apiduo/admin/sites/:site_key/plans",
+		},
+		"rules": []string{
+			"Optimistic locking: draft/publish/rollback/enabled accept expected_lock_revision (use the value returned by the previous write or GET). Mismatch returns HTTP 409 with code SITE_REVISION_CONFLICT and data.current_lock_revision.",
+			"Plans are site-owned by site_key. Main/default plans (site_key='') and APIDUO_CODING_HOSTS static hosts (e.g. tokenplan.apiduo.cn) can NEVER be claimed or modified by a site profile.",
+			"unit.quota_per_unit (Q) is locked once the site has subscriptions (preflight code quota_per_credit_locked); default credits unit is 500000 quota per 1 credit.",
+			"Billing freezes per-model credit prices into each subscription at purchase time; later rate changes only affect future purchases. Model requests use a request-scoped BillingSnapshot with GroupRatio=1, never catalog ModelRatio.",
+			"Preflight returns HTTP 200 with data.ok=true/false and structured items[{level,code,text}]; publish returns HTTP 422 code=SITE_PREFLIGHT_FAILED when preflight has fail items.",
+			"Preflight requires https://<host> to be listed in SESSION_COOKIE_TRUSTED_URL when SESSION_COOKIE_SECURE=true (origin_not_trusted); DNS + nginx server_name + TLS certificate must exist before users visit.",
+			"Infra: each new host must also have an nginx vhost pointing to this instance (Host header preserved), otherwise unmatched vhost serves a default site.",
+		},
+		"error_codes": []gin.H{
+			{"http": 400, "code": "SITE_INVALID_REQUEST", "meaning": "Invalid JSON body, site_key format, host format or plan parameters."},
+			{"http": 403, "code": "ACCESS_TOKEN_SCOPE_DENIED", "meaning": "PAT lacks site:read or site:write scope (or owner role is not RootUser)."},
+			{"http": 403, "code": "SITE_PLAN_OWNERSHIP_FORBIDDEN", "meaning": "Attempted to bind/modify a main-site or another-site plan."},
+			{"http": 404, "code": "SITE_NOT_FOUND", "meaning": "site_key does not exist."},
+			{"http": 409, "code": "SITE_REVISION_CONFLICT", "meaning": "expected_lock_revision mismatch; re-read and retry with data.current_lock_revision."},
+			{"http": 409, "code": "SITE_ALREADY_EXISTS", "meaning": "site_key or host is already claimed."},
+			{"http": 422, "code": "SITE_PREFLIGHT_FAILED", "meaning": "Publish blocked by preflight fail items; see data.items."},
+		},
+		"examples": []gin.H{
+			{"why": "create a WorkBuddy credits site on apiduo.cn subdomain", "method": "POST", "path": "/api/apiduo/admin/sites", "body": gin.H{"site_key": "workbuddy", "ecosystem": "workbuddy", "host": "workbuddy.apiduo.cn"}},
+			{"why": "create a dedicated plan with 10,000 credits for ¥199", "method": "POST", "path": "/api/apiduo/admin/sites/workbuddy/plans", "body": gin.H{"title": "标准版", "sale_price_cny": 199, "credits": 10000, "enabled": true}},
+		},
+	})
+}
+
+// AdminSiteMatrixSchema returns field definitions and constraints for SiteProfileDoc and requests.
+func AdminSiteMatrixSchema(c *gin.Context) {
+	common.ApiSuccess(c, gin.H{
+		"site_profile_doc": gin.H{
+			"site_key":      gin.H{"type": "string", "rule": "2-64 lowercase [a-z0-9-], immutable after creation, set by path parameter on update"},
+			"ecosystem":     gin.H{"type": "string", "enum": []string{model.EcosystemWorkBuddy, model.EcosystemDoubaoWork, model.EcosystemQwenWork, model.EcosystemGenericOpenAI}},
+			"template_key":  gin.H{"type": "string", "enum": []string{model.SiteTemplateCreditsV1, model.SiteTemplateCodingClassic}, "note": "credits-v1 uses the mint credits landing page"},
+			"surface":       gin.H{"type": "string", "const": "coding"},
+			"hosts":         gin.H{"type": "array", "items": "string (lowercase host without port)", "rule": "globally unique across drafts and published sites; cannot overlap APIDUO_CODING_HOSTS"},
+			"public_origin": gin.H{"type": "string", "rule": "https://<primary-host> (http only allowed for localhost)"},
+			"brand": gin.H{
+				"site_name": "string (<=40 chars, no < >)", "logo": "https URL or /relative path", "primary_color": "#RRGGBB",
+				"icp_number": "optional, matches 苏ICP备2026109671号 format", "brand_short": "string <= 8 chars",
+			},
+			"auth": gin.H{
+				"auth_methods": "non-empty subset of [mobile, wechat, password]", "mobile_register_enabled": "bool",
+				"password_login_enabled": "bool", "wechat_login_enabled": "bool",
+			},
+			"unit": gin.H{
+				"kind": "'credits' | 'currency'", "unit_label": "string <=8 chars (e.g. 积分)",
+				"quota_per_unit": "integer Q, quota per 1 unit (default 500000), locked after first subscription",
+			},
+			"settlement": gin.H{
+				"methods":           "array of payment method strings (e.g. alipay, wechat, epay, stripe); filter against available payment methods",
+				"allow_balance_pay": "bool (credits sites default false: wallet cannot buy site plans and requests never fall back to wallet)",
+			},
+			"plan_ids": gin.H{"type": "array[int]", "rule": "SubscriptionPlan IDs owned exclusively by this site_key and coding_enabled=true"},
+			"models": gin.H{
+				"public_id": "string, client-facing model name (or alias)", "target_id": "string, upstream channel model name present in group 'coding'",
+				"enabled": "bool", "pin_credits": "float >0 per 1M input tokens", "pout_credits": "float >0 per 1M output tokens",
+				"pcr_credits": "float >=0 per 1M cache-read tokens", "pcc_credits": "float >=0 per 1M cache-write tokens", "pcc1h_credits": "float >=0 per 1M 1h cache-write tokens",
+			},
+		},
+		"requests": gin.H{
+			"create":      gin.H{"site_key": "string required", "ecosystem": "string", "host": "string required", "clone_from": "string optional site_key"},
+			"save_draft":  gin.H{"doc": "SiteProfileDoc", "expected_lock_revision": "int64"},
+			"preflight":   gin.H{"doc": "SiteProfileDoc optional (defaults to stored draft)", "for_publish": "bool"},
+			"publish":     gin.H{"expected_lock_revision": "int64", "note": "string release note", "doc": "SiteProfileDoc optional"},
+			"rollback":    gin.H{"version": "int published version to restore as a new revision", "expected_lock_revision": "int64"},
+			"upsert_plan": gin.H{"plan_id": "int optional (must belong to this site_key)", "title": "string", "sale_price_cny": "number >0", "credits": "int64 >0", "window_short_credits": "int64", "window_long_credits": "int64", "concurrency": "int", "token_limit": "int", "duration_unit": "month|day|year", "duration_value": "int", "enabled": "bool"},
+		},
+	})
+}
+
+// AdminSiteMatrixHealth returns readiness/gap items for each site profile so Agents can self-verify.
+func AdminSiteMatrixHealth(c *gin.Context) {
+	items, err := model.ListSiteProfilesAdmin(c.Request.Context())
+	if err != nil {
+		siteAdminError(c, err)
+		return
+	}
+	codingSet := map[string]bool{}
+	for _, m := range model.GetGroupEnabledModels("coding") {
+		codingSet[m] = true
+	}
+	out := make([]gin.H, 0, len(items))
+	for _, item := range items {
+		doc, ok := item["draft"].(model.SiteProfileDoc)
+		if !ok {
+			continue
+		}
+		siteKey, _ := item["site_key"].(string)
+		liveVersion, _ := item["live_version"].(int)
+		liveDoc, _ := item["published_doc"].(*model.SiteProfileDoc)
+		var reasons []gin.H
+		bucket := "ready"
+
+		addGap := func(level string, code string, text string) {
+			if level == "fail" {
+				bucket = "needs_review"
+			} else if bucket == "ready" {
+				bucket = "needs_facts"
+			}
+			reasons = append(reasons, gin.H{"level": level, "code": code, "text": text})
+		}
+
+		if doc.SiteKey == "" {
+			addGap("fail", "site_key_missing", "draft doc missing site_key")
+		}
+		if len(doc.Hosts) == 0 {
+			addGap("fail", "no_hosts", "no hosts configured")
+		}
+		if liveVersion == 0 || liveDoc == nil {
+			addGap("warn", "never_published", "draft has not been published yet")
+		}
+		if liveDoc != nil {
+			pfItems, _, pfErr := model.PreflightSiteDoc(c.Request.Context(), *liveDoc, true)
+			if pfErr != nil {
+				addGap("fail", "preflight_error", pfErr.Error())
+			} else {
+				for _, pi := range pfItems {
+					if pi.Level == "fail" {
+						addGap("fail", pi.Code, pi.Text)
+					}
+				}
+			}
+			// Check live targets against current coding group channels
+			missingTargets := []string{}
+			for _, m := range liveDoc.Models {
+				if m.Enabled && len(codingSet) > 0 && !codingSet[m.TargetID] {
+					missingTargets = append(missingTargets, m.TargetID)
+				}
+			}
+			if len(missingTargets) > 0 {
+				addGap("fail", "target_unrouted", "published target_id not currently enabled in coding group: "+joinStrings(missingTargets))
+			}
+			for _, h := range liveDoc.Hosts {
+				if common.ApiduoSurfaceForHost(h) != common.SurfaceCoding {
+					addGap("fail", "surface_not_coding", "host "+h+" is not resolving coding surface")
+				}
+			}
+		}
+		if len(reasons) == 0 {
+			reasons = append(reasons, gin.H{"level": "pass", "code": "all_checks_pass", "text": "published configuration healthy"})
+		}
+		_ = siteKey
+		out = append(out, gin.H{
+			"site_key":      item["site_key"],
+			"bucket":        bucket, // ready | needs_facts | needs_review
+			"enabled":       item["enabled"],
+			"live_version":  liveVersion,
+			"lock_revision": item["lock_revision"],
+			"hosts":         doc.Hosts,
+			"reasons":       reasons,
+		})
+	}
+	common.ApiSuccess(c, out)
+}
+
+func joinStrings(s []string) string {
+	out := ""
+	for i, v := range s {
+		if i > 0 {
+			out += ", "
+		}
+		out += v
+	}
+	return out
+}

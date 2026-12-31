@@ -46,8 +46,9 @@ func enforceSitePlanPaymentPolicy(c *gin.Context, plan *model.SubscriptionPlan) 
 			return true
 		}
 	}
-	// Wallet balance purchase is forbidden for credits-kind sites or plans with AllowBalancePay=false
-	if c.FullPath() != "" && (c.Request.URL.Path == "/api/subscription/balance/pay" || !plan.AllowBalancePayValue()) {
+	// Wallet balance purchase is forbidden for plans with AllowBalancePay=false
+	// (SubscriptionRequestBalancePay also enforces this at its entry point).
+	if strings.HasSuffix(c.Request.URL.Path, "/balance/pay") && !plan.AllowBalancePayValue() {
 		common.ApiErrorT(c, "Balance payment is not allowed for this site plan")
 		return true
 	}

@@ -966,13 +966,81 @@ func trimDigitsOnly(s string) string {
 
 // CleanupOrphanUserIdentities removes identity rows whose users no longer exist at all
 // (Unscoped), plus legacy ap_mobile/ap_wx_open claim leftovers.
+// Bounded keyset batches (1,000 rows per batch, max 10s per run) and a 24h age guard so the
+// janitor never does full-table `NOT IN` scans and never races brand-new registrations.
 func CleanupOrphanUserIdentities() (int64, error) {
-	res := DB.Exec("DELETE FROM user_identities WHERE user_id NOT IN (SELECT id FROM users)")
-	if res.Error != nil {
-		return 0, res.Error
+	cutoff := time.Now().Add(-24 * time.Hour)
+	deadline := time.Now().Add(10 * time.Second)
+	var lastID int64
+	var totalDeleted int64
+	for batch := 0; batch < 200; batch++ {
+		type candidate struct {
+			Id     int64
+			UserId int
+		}
+		var rows []candidate
+		if err := DB.Model(&UserIdentity{}).Select("id, user_id").
+			Where("id > ? AND created_at < ?", lastID, cutoff).
+			Order("id ASC").Limit(1000).Scan(&rows).Error; err != nil {
+			return totalDeleted, err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		userIDs := make([]int, 0, len(rows))
+		for _, r := range rows {
+			userIDs = append(userIDs, r.UserId)
+		}
+		var existing []int
+		if err := DB.Model(&User{}).Where("id IN ?", userIDs).Pluck("id", &existing).Error; err != nil {
+			return totalDeleted, err
+		}
+		existsSet := make(map[int]bool, len(existing))
+		for _, id := range existing {
+			existsSet[id] = true
+		}
+		orphanPKs := make([]int64, 0)
+		for _, r := range rows {
+			if !existsSet[r.UserId] {
+				orphanPKs = append(orphanPKs, r.Id)
+			}
+		}
+		if len(orphanPKs) > 0 {
+			res := DB.Where("id IN ?", orphanPKs).Delete(&UserIdentity{})
+			if res.Error != nil {
+				return totalDeleted, res.Error
+			}
+			totalDeleted += res.RowsAffected
+		}
+		lastID = rows[len(rows)-1].Id
+		if len(rows) < 1000 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	_ = DB.Where("provider IN ?", []string{"ap_mobile", "ap_wx_open"}).Delete(&ExternalIdentityClaim{}).Error
-	return res.RowsAffected, nil
+
+	// Legacy external_identity_claims leftovers (batched keyset so table growth never causes full scans).
+	legacyCutoff := cutoff
+	var lastClaimID int64
+	for batch := 0; batch < 20; batch++ {
+		var ids []int64
+		if err := DB.Model(&ExternalIdentityClaim{}).
+			Where("id > ? AND created_at < ? AND provider IN ?", lastClaimID, legacyCutoff, []string{"ap_mobile", "ap_wx_open"}).
+			Order("id ASC").Limit(1000).Pluck("id", &ids).Error; err != nil {
+			break
+		}
+		if len(ids) == 0 {
+			break
+		}
+		if err := DB.Where("id IN ?", ids).Delete(&ExternalIdentityClaim{}).Error; err != nil {
+			break
+		}
+		lastClaimID = ids[len(ids)-1]
+		if len(ids) < 1000 || time.Now().After(deadline) {
+			break
+		}
+	}
+	return totalDeleted, nil
 }
 
 // FindUserIDByMobileKeyword resolves an admin keyword to a user ID iff it is a valid phone bound to an account.

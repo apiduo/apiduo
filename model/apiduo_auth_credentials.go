@@ -41,6 +41,14 @@ type storedAuthCredentials struct {
 	CaptchaEndpoint        string `json:"captcha_endpoint"`
 	WechatAppID            string `json:"wechat_app_id"`
 	WechatAppSecret        string `json:"wechat_app_secret"` // encrypted
+	SMSProvider            string `json:"sms_provider"`      // "aliyun_pnvs" (default when empty) | "volc"
+	VolcAccessKeyID        string `json:"volc_access_key_id"`
+	VolcAccessKeySecret    string `json:"volc_access_key_secret"` // encrypted
+	VolcSmsAccount         string `json:"volc_sms_account"`       // 消息组ID (子账号ID)
+	VolcSignName           string `json:"volc_sign_name"`
+	VolcTemplateID         string `json:"volc_template_id"`       // CN_OTP 模板ID (ST_...)
+	VolcScene              string `json:"volc_scene"`             // 验证码场景（发码与验码必须一致）
+	VolcEndpoint           string `json:"volc_endpoint"`          // optional override, default sms.volcengineapi.com
 	Revision               int64  `json:"revision"`
 }
 
@@ -63,6 +71,14 @@ type AuthProviderCredentials struct {
 	CaptchaEndpoint        string
 	WechatAppID            string
 	WechatAppSecret        string
+	SMSProvider            string
+	VolcAccessKeyID        string
+	VolcAccessKeySecret    string
+	VolcSmsAccount         string
+	VolcSignName           string
+	VolcTemplateID         string
+	VolcScene              string
+	VolcEndpoint           string
 	Revision               int64
 }
 
@@ -87,6 +103,14 @@ type AuthCredentialPatch struct {
 	CaptchaEndpoint        *string
 	WechatAppID            *string
 	WechatAppSecret        *string
+	SMSProvider            *string
+	VolcAccessKeyID        *string
+	VolcAccessKeySecret    *string
+	VolcSmsAccount         *string
+	VolcSignName           *string
+	VolcTemplateID         *string
+	VolcScene              *string
+	VolcEndpoint           *string
 }
 
 const credentialCipherPrefix = "enc:v1:"
@@ -211,6 +235,13 @@ func (st storedAuthCredentials) toDecrypted() (*AuthProviderCredentials, error) 
 		CaptchaRegion:      strings.TrimSpace(st.CaptchaRegion),
 		CaptchaEndpoint:    strings.TrimSpace(st.CaptchaEndpoint),
 		WechatAppID:        strings.TrimSpace(st.WechatAppID),
+		SMSProvider:        strings.TrimSpace(st.SMSProvider),
+		VolcAccessKeyID:    strings.TrimSpace(st.VolcAccessKeyID),
+		VolcSmsAccount:     strings.TrimSpace(st.VolcSmsAccount),
+		VolcSignName:       strings.TrimSpace(st.VolcSignName),
+		VolcTemplateID:     strings.TrimSpace(st.VolcTemplateID),
+		VolcScene:          strings.TrimSpace(st.VolcScene),
+		VolcEndpoint:       strings.TrimSpace(st.VolcEndpoint),
 		Revision:           st.Revision,
 	}
 	var err error
@@ -221,6 +252,9 @@ func (st storedAuthCredentials) toDecrypted() (*AuthProviderCredentials, error) 
 		return nil, err
 	}
 	if c.WechatAppSecret, err = decryptCredentialField("wechat_secret", st.WechatAppSecret); err != nil {
+		return nil, err
+	}
+	if c.VolcAccessKeySecret, err = decryptCredentialField("volc_secret", st.VolcAccessKeySecret); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -246,7 +280,8 @@ func SaveAuthProviderCredentials(patch AuthCredentialPatch) (*AuthProviderCreden
 	// Validate that encryption is possible before starting transaction if a secret is being set.
 	if (patch.PNVSAccessKeySecret != nil && strings.TrimSpace(*patch.PNVSAccessKeySecret) != "") ||
 		(patch.CaptchaAccessKeySecret != nil && strings.TrimSpace(*patch.CaptchaAccessKeySecret) != "") ||
-		(patch.WechatAppSecret != nil && strings.TrimSpace(*patch.WechatAppSecret) != "") {
+		(patch.WechatAppSecret != nil && strings.TrimSpace(*patch.WechatAppSecret) != "") ||
+		(patch.VolcAccessKeySecret != nil && strings.TrimSpace(*patch.VolcAccessKeySecret) != "") {
 		if _, err := credentialAESKey(); err != nil {
 			return nil, ErrIdentityCryptoNotConfig
 		}
@@ -294,6 +329,16 @@ func SaveAuthProviderCredentials(patch AuthCredentialPatch) (*AuthProviderCreden
 		if st.WechatAppSecret, err = applySecretPatch("wechat_secret", st.WechatAppSecret, patch.WechatAppSecret); err != nil {
 			return "", err
 		}
+		st.SMSProvider = applyStrPatch(st.SMSProvider, patch.SMSProvider)
+		st.VolcAccessKeyID = applyStrPatch(st.VolcAccessKeyID, patch.VolcAccessKeyID)
+		if st.VolcAccessKeySecret, err = applySecretPatch("volc_secret", st.VolcAccessKeySecret, patch.VolcAccessKeySecret); err != nil {
+			return "", err
+		}
+		st.VolcSmsAccount = applyStrPatch(st.VolcSmsAccount, patch.VolcSmsAccount)
+		st.VolcSignName = applyStrPatch(st.VolcSignName, patch.VolcSignName)
+		st.VolcTemplateID = applyStrPatch(st.VolcTemplateID, patch.VolcTemplateID)
+		st.VolcScene = applyStrPatch(st.VolcScene, patch.VolcScene)
+		st.VolcEndpoint = applyStrPatch(st.VolcEndpoint, patch.VolcEndpoint)
 
 		st.Revision++
 		saved, err = st.toDecrypted()

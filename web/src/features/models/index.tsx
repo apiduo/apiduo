@@ -14,6 +14,7 @@ import { DeploymentAccessGuard } from './components/deployment-access-guard'
 import { DeploymentsTable } from './components/deployments-table'
 import { CreateDeploymentDrawer } from './components/dialogs/create-deployment-drawer'
 // APIDUO:model-lifecycle:BEGIN
+import { MetadataHealthPanel } from './components/metadata-health-panel'
 import { ModelLifecycleAdmin } from './components/model-lifecycle-admin'
 // APIDUO:model-lifecycle:END
 import { ModelsDialogs } from './components/models-dialogs'
@@ -82,9 +83,17 @@ function ModelsContent() {
 
   // APIDUO:model-lifecycle:BEGIN
   let actions: React.ReactNode = <ModelsPrimaryButtons />
-  // APIDUO:model-lifecycle:END
   let content = <ModelsTable />
-  // APIDUO:model-lifecycle:BEGIN
+  if (activeSection === 'metadata') {
+    content = (
+      <div className='flex h-full min-h-0 flex-col gap-3'>
+        <MetadataHealthPanel />
+        <div className='min-h-0 flex-1'>
+          <ModelsTable />
+        </div>
+      </div>
+    )
+  }
   if (activeSection === 'lifecycle') {
     actions = null
     content = <ModelLifecycleAdmin />

@@ -41,17 +41,29 @@ export function PhoneAuthSettingsSection() {
   const { t } = useTranslation()
   const [data, setData] = useState<PhoneAuthAdminConfigResponse | null>(null)
   const [draft, setDraft] = useState<PhoneAuthAdminSettings | null>(null)
+  const [prefixText, setPrefixText] = useState('')
   const [busy, setBusy] = useState(false)
+
+  const applyConfig = useCallback((cfg: PhoneAuthAdminConfigResponse) => {
+    setData(cfg)
+    setDraft({
+      ...cfg.settings,
+      wechat_bind_phone_enabled: cfg.settings.wechat_bind_phone_enabled ?? true,
+      anonymous_phone_login_enabled:
+        cfg.settings.anonymous_phone_login_enabled ?? false,
+      block_virtual_prefixes: cfg.settings.block_virtual_prefixes ?? [],
+    })
+    setPrefixText((cfg.settings.block_virtual_prefixes ?? []).join(', '))
+  }, [])
 
   const load = useCallback(async () => {
     try {
       const cfg = await getPhoneAuthAdminConfig()
-      setData(cfg)
-      setDraft(cfg.settings)
+      applyConfig(cfg)
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : t('Operation failed'))
     }
-  }, [t])
+  }, [applyConfig, t])
 
   useEffect(() => {
     void (async () => {
@@ -63,8 +75,16 @@ export function PhoneAuthSettingsSection() {
     if (!draft) return
     setBusy(true)
     try {
-      const saved = await updatePhoneAuthAdminConfig(draft)
+      const prefixes = prefixText
+        .split(/[\s,，;；、]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const saved = await updatePhoneAuthAdminConfig({
+        ...draft,
+        block_virtual_prefixes: prefixes,
+      })
       setDraft(saved)
+      setPrefixText((saved.block_virtual_prefixes ?? []).join(', '))
       toast.success(t('Phone and WeChat login settings saved'))
       await load()
     } catch (e: unknown) {
@@ -92,8 +112,20 @@ export function PhoneAuthSettingsSection() {
         <AlertTitle>{t('Runtime credential status')}</AlertTitle>
         <AlertDescription>
           <div className='flex flex-wrap gap-2 pt-2'>
-            <Badge variant={data.pnvs_configured ? 'default' : 'secondary'}>
-              PNVS: {data.pnvs_configured ? t('Configured') : t('Not configured')}
+            <Badge
+              variant={
+                data.credentials?.sms_ready || data.pnvs_configured
+                  ? 'default'
+                  : 'secondary'
+              }
+            >
+              {data.credentials?.sms_provider === 'volc'
+                ? t('Volcengine SMS')
+                : 'PNVS'}
+              :{' '}
+              {data.credentials?.sms_ready || data.pnvs_configured
+                ? t('Configured')
+                : t('Not configured')}
             </Badge>
             <Badge variant={data.wechat_app_id && data.wechat_secret_set ? 'default' : 'secondary'}>
               WeChat: {data.wechat_app_id && data.wechat_secret_set ? t('Configured') : t('Not configured')}
@@ -116,25 +148,16 @@ export function PhoneAuthSettingsSection() {
         </AlertDescription>
       </Alert>
 
-      <TitledCard title={t('Feature switches')}>
-        <div className='space-y-4'>
-          <div className='flex items-center justify-between gap-4'>
-            <div>
-              <Label>{t('Enable SMS phone login')}</Label>
-              <p className='text-muted-foreground text-xs'>
-                {t('Requires Redis, APIDUO_PHONE_PEPPER and PNVS credentials configured below or in server .env.')}
-              </p>
-            </div>
-            <Switch
-              checked={draft.sms_enabled}
-              onCheckedChange={(v) => setBool('sms_enabled', v)}
-            />
-          </div>
-          <div className='flex items-center justify-between gap-4'>
-            <div>
-              <Label>{t('Enable WeChat QR login')}</Label>
-              <p className='text-muted-foreground text-xs'>
-                {t('Requires WECHAT_OPEN_APP_ID and WECHAT_OPEN_APP_SECRET, or sandbox mode.')}
+      <TitledCard title={t('WeChat-first login switches')}>
+        <div className='space-y-5'>
+          <div className='flex items-start justify-between gap-4'>
+            <div className='space-y-1'>
+              <div className='flex items-center gap-2'>
+                <Label>{t('Enable WeChat QR login')}</Label>
+                <Badge variant='default'>{t('Recommended primary')}</Badge>
+              </div>
+              <p className='text-muted-foreground text-xs leading-relaxed'>
+                {t('WeChat QR login has zero SMS cost. Requires WeChat AppID and AppSecret configured below or in .env. Placed first on the sign-in page.')}
               </p>
             </div>
             <Switch
@@ -142,9 +165,71 @@ export function PhoneAuthSettingsSection() {
               onCheckedChange={(v) => setBool('wechat_enabled', v)}
             />
           </div>
-          <div className='flex items-center justify-between gap-4'>
+
+          <div className='flex items-start justify-between gap-4 border-t pt-4'>
+            <div className='space-y-1'>
+              <Label>{t('Bind or verify phone number after WeChat sign-in')}</Label>
+              <p className='text-muted-foreground text-xs leading-relaxed'>
+                {t('Only users who completed real WeChat OAuth can send binding SMS. Each WeChat QR session can send at most 3 SMS messages total. New phone numbers link to the WeChat identity and create an account.')}
+              </p>
+            </div>
+            <Switch
+              checked={draft.wechat_bind_phone_enabled}
+              onCheckedChange={(v) => {
+                setDraft({
+                  ...draft,
+                  wechat_bind_phone_enabled: v,
+                  // Keep SMS channel enabled when turning on phone binding.
+                  sms_enabled: v ? true : draft.sms_enabled,
+                })
+              }}
+            />
+          </div>
+
+          <div className='flex items-start justify-between gap-4 border-t pt-4'>
+            <div className='space-y-1'>
+              <div className='flex items-center gap-2'>
+                <Label>{t('Allow anonymous phone SMS login')}</Label>
+                <Badge variant='secondary'>{t('High SMS abuse risk · Off by default')}</Badge>
+              </div>
+              <p className='text-muted-foreground text-xs leading-relaxed'>
+                {t('When off, POST /sms/send and /sms/verify reject anonymous phone login and outstanding login flows stop working immediately. Signed-in bind/rebind and WeChat phone binding still work.')}
+              </p>
+            </div>
+            <Switch
+              checked={draft.anonymous_phone_login_enabled}
+              onCheckedChange={(v) => {
+                setDraft({
+                  ...draft,
+                  anonymous_phone_login_enabled: v,
+                  sms_enabled: v ? true : draft.sms_enabled,
+                })
+              }}
+            />
+          </div>
+        </div>
+      </TitledCard>
+
+      <TitledCard title={t('SMS channel & account security')}>
+        <div className='space-y-4'>
+          <div className='flex items-start justify-between gap-4'>
             <div>
+              <Label>{t('SMS channel master switch (service messages)')}</Label>
+              <p className='text-muted-foreground text-xs leading-relaxed'>
+                {t('Controls SMS infrastructure (requires PNVS credentials). Turn off to cut ALL SMS costs in an emergency — even WeChat phone binding and signed-in phone changes will stop sending SMS.')}
+              </p>
+            </div>
+            <Switch
+              checked={draft.sms_enabled}
+              onCheckedChange={(v) => setBool('sms_enabled', v)}
+            />
+          </div>
+          <div className='flex items-center justify-between gap-4 border-t pt-4'>
+            <div className='space-y-1'>
               <Label>{t('Allow automatic registration for new phone numbers')}</Label>
+              <p className='text-muted-foreground text-xs'>
+                {t('Applies to new phone numbers completing WeChat phone binding (and anonymous SMS login when enabled). Does not affect global password registration.')}
+              </p>
             </div>
             <Switch
               checked={draft.mobile_register_enabled}
@@ -152,7 +237,7 @@ export function PhoneAuthSettingsSection() {
             />
           </div>
           <div className='flex items-center justify-between gap-4'>
-            <div>
+            <div className='space-y-1'>
               <Label>{t('Require phone verification on new devices for WeChat accounts holding assets')}</Label>
             </div>
             <Switch
@@ -164,6 +249,17 @@ export function PhoneAuthSettingsSection() {
       </TitledCard>
 
       <TitledCard title={t('Anti-abuse & Dormant protection')}>
+        <div className='mb-5 space-y-1.5'>
+          <Label>{t('Blocked mobile number prefixes (optional)')}</Label>
+          <Input
+            placeholder='170, 171, 165, 162'
+            value={prefixText}
+            onChange={(e) => setPrefixText(e.target.value)}
+          />
+          <p className='text-muted-foreground text-xs'>
+            {t('Comma-separated 3-7 digit prefixes after country code +86 (e.g. 170 blocks 170xxxx). Leave empty to allow all mobile numbers. Blocks anonymous login, WeChat binding and rebind SMS.')}
+          </p>
+        </div>
         <div className='grid gap-4 sm:grid-cols-2'>
           <div className='space-y-1.5'>
             <Label>{t('Resend cooldown (seconds)')}</Label>

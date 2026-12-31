@@ -879,10 +879,14 @@ func validateHostUniquenessTx(tx *gorm.DB, excludeSiteId int, doc SiteProfileDoc
 			}
 		}
 	}
+	staticCoding, _ := common.ApiduoCodingHosts()
 	for _, h := range doc.Hosts {
 		h = normalizeHostStrict(h)
 		if owner, ok := taken[h]; ok {
 			return fmt.Errorf("host %q is already bound to site %q", h, owner)
+		}
+		if _, ok := staticCoding[h]; ok {
+			return fmt.Errorf("host %q is already assigned to a static APIDUO_CODING_HOSTS site and cannot be claimed by a site profile", h)
 		}
 	}
 	return nil
@@ -969,6 +973,9 @@ func cloneModels(in []SiteModelRate) []SiteModelRate {
 func GetSiteProfileByKey(ctx context.Context, siteKey string) (*SiteProfile, error) {
 	var p SiteProfile
 	if err := DB.WithContext(ctx).Where("site_key = ?", siteKey).First(&p).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrSiteProfileNotFound
+		}
 		return nil, err
 	}
 	return &p, nil
@@ -1100,8 +1107,12 @@ func PreflightSiteDoc(ctx context.Context, doc SiteProfileDoc, forPublish bool) 
 			}
 		}
 		if len(unrouted) > 0 {
+			lvl := "warn"
+			if forPublish {
+				lvl = "fail"
+			}
 			items = append(items, SitePreflightItem{
-				Level: "warn", Code: "target_not_in_coding_group",
+				Level: lvl, Code: "target_not_in_coding_group",
 				Text: fmt.Sprintf("部分 target_id 当前不在 coding 分组的启用模型列表中（若立即发布用户调用将 403/无渠道）：%s", strings.Join(unrouted, ", ")),
 			})
 		} else {
@@ -1120,6 +1131,14 @@ func PreflightSiteDoc(ctx context.Context, doc SiteProfileDoc, forPublish bool) 
 	}
 	if len(norm.Settlement.Methods) > 0 && !hasCNY {
 		items = append(items, SitePreflightItem{Level: "warn", Code: "no_cny_method", Text: "本站仅启用了 Stripe 等外币渠道；外币渠道会按 price_amount 原值收款，请确认套餐标价与外币金额一致"})
+	}
+
+	// Static coding host collision check
+	staticCoding, _ := common.ApiduoCodingHosts()
+	for _, h := range norm.Hosts {
+		if _, ok := staticCoding[h]; ok {
+			items = append(items, SitePreflightItem{Level: "fail", Code: "host_static_coding", Text: fmt.Sprintf("域名 %s 已是 APIDUO_CODING_HOSTS 静态门面域名，不能被独立站资料覆盖", h)})
+		}
 	}
 
 	// Infra reminder
@@ -1168,7 +1187,7 @@ func PublishSiteProfile(ctx context.Context, siteKey string, expectedLockRev int
 		var p SiteProfile
 		if err := lockForUpdate(tx).Where("site_key = ?", siteKey).First(&p).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return errors.New("site not found")
+				return ErrSiteProfileNotFound
 			}
 			return err
 		}
@@ -1242,6 +1261,7 @@ func PublishSiteProfile(ctx context.Context, siteKey string, expectedLockRev int
 }
 
 var ErrSiteProfileVersionConflict = errors.New("site profile version conflict, please refresh and retry")
+var ErrSiteProfileNotFound = errors.New("site profile not found")
 
 // syncSitePlansTx sets site_key and entitlement_version=1 on the site's bound plans.
 // Plans not in norm.PlanIDs but belonging to this site_key are detached (site_key=”)? Keep them hidden via plan_ids list.
@@ -1282,7 +1302,7 @@ func SaveSiteProfileDraft(ctx context.Context, siteKey string, expectedLockRev i
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var p SiteProfile
 		if err := lockForUpdate(tx).Where("site_key = ?", siteKey).First(&p).Error; err != nil {
-			return errors.New("site not found")
+			return ErrSiteProfileNotFound
 		}
 		if expectedLockRev > 0 && p.LockRevision != expectedLockRev {
 			return ErrSiteProfileVersionConflict
@@ -1308,15 +1328,9 @@ func SaveSiteProfileDraft(ctx context.Context, siteKey string, expectedLockRev i
 				if !bp.CodingEnabled {
 					return fmt.Errorf("plan %d is not a Coding Plan", bp.Id)
 				}
-				if bp.SiteKey != "" && bp.SiteKey != siteKey {
-					return fmt.Errorf("plan %d already belongs to site %s", bp.Id, bp.SiteKey)
+				if bp.SiteKey != siteKey {
+					return fmt.Errorf("plan %d belongs to site_key=%q (main/default plans cannot be claimed by a site); create a dedicated plan via /plans instead", bp.Id, bp.SiteKey)
 				}
-			}
-			if err := tx.Model(&SubscriptionPlan{}).Where("id IN ?", n.PlanIDs).Updates(map[string]any{
-				"site_key":            siteKey,
-				"entitlement_version": 1,
-			}).Error; err != nil {
-				return err
 			}
 		}
 		raw, err := json.Marshal(n)
@@ -1341,7 +1355,7 @@ func RollbackSiteProfile(ctx context.Context, siteKey string, targetVersion int,
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var p SiteProfile
 		if err := lockForUpdate(tx).Where("site_key = ?", siteKey).First(&p).Error; err != nil {
-			return errors.New("site not found")
+			return ErrSiteProfileNotFound
 		}
 		if expectedLockRev > 0 && p.LockRevision != expectedLockRev {
 			return ErrSiteProfileVersionConflict
@@ -1388,13 +1402,23 @@ func RollbackSiteProfile(ctx context.Context, siteKey string, targetVersion int,
 	return revOut, nil
 }
 
-func SetSiteProfileEnabled(ctx context.Context, siteKey string, enabled bool) error {
+func SetSiteProfileEnabled(ctx context.Context, siteKey string, enabled bool, expectedLockRev int64) (int64, error) {
 	siteDraftMu.Lock()
 	defer siteDraftMu.Unlock()
+	var newLock int64
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&SiteProfile{}).Where("site_key = ?", siteKey).Updates(map[string]any{
-			"enabled": enabled, "lock_revision": gorm.Expr("lock_revision + 1"), "updated_at": time.Now().Unix(),
-		}).Error; err != nil {
+		var p SiteProfile
+		if err := lockForUpdate(tx).Where("site_key = ?", siteKey).First(&p).Error; err != nil {
+			return ErrSiteProfileNotFound
+		}
+		if expectedLockRev > 0 && p.LockRevision != expectedLockRev {
+			return ErrSiteProfileVersionConflict
+		}
+		p.Enabled = enabled
+		p.LockRevision++
+		p.UpdatedAt = time.Now().Unix()
+		newLock = p.LockRevision
+		if err := tx.Save(&p).Error; err != nil {
 			return err
 		}
 		return bumpSiteProfileSyncTx(tx)
@@ -1402,7 +1426,7 @@ func SetSiteProfileEnabled(ctx context.Context, siteKey string, enabled bool) er
 	if err == nil {
 		_ = ReloadSiteProfiles(context.Background())
 	}
-	return err
+	return newLock, err
 }
 
 func ListSiteProfileRevisions(ctx context.Context, siteKey string) ([]SiteProfileRevision, error) {
@@ -1461,7 +1485,7 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var p SiteProfile
 		if err := lockForUpdate(tx).Where("site_key = ?", siteKey).First(&p).Error; err != nil {
-			return errors.New("site not found")
+			return ErrSiteProfileNotFound
 		}
 		draft := SiteProfileDoc{}
 		if strings.TrimSpace(p.DraftDoc) != "" {
@@ -1526,8 +1550,9 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 			if err := lockForUpdate(tx).Where("id = ?", in.PlanID).First(&out).Error; err != nil {
 				return errors.New("plan not found")
 			}
-			if out.SiteKey != "" && out.SiteKey != siteKey {
-				return errors.New("plan belongs to another site")
+			// Never claim or overwrite main/default (site_key="") or another site's plans.
+			if out.SiteKey != siteKey {
+				return fmt.Errorf("plan %d belongs to site_key=%q and cannot be modified by site %q", out.Id, out.SiteKey, siteKey)
 			}
 		}
 		enabled := in.Enabled

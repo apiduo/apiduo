@@ -222,9 +222,16 @@ func previewOneModelMigration(m *Model, mcp MCPProfileSnapshot) MetadataMigratio
 	for name, mcpSpec := range mcpParams {
 		ep, exists := eff.Params[name]
 		if !exists {
-			// Parameter hidden or not in contract: MCP declaration is out of bounds (do not import).
+			// Extension parameter not in the template's base param set: migrate it
+			// into delta.params as an explicit extension if it is a well-formed
+			// scalar parameter, instead of rejecting it as mcp_invalid forever.
+			// (Contract Resolve already supports extension params in delta.params.)
+			if extPatch, ok := suggestExtensionParamPatch(name, mcpSpec); ok {
+				suggestedParams[name] = extPatch
+				continue
+			}
 			mcpInvalid = true
-			reasons = append(reasons, fmt.Sprintf("MCP declares %q but contract/model facts do not support this parameter", name))
+			reasons = append(reasons, fmt.Sprintf("MCP declares %q which is neither in template params nor a valid scalar extension parameter", name))
 			continue
 		}
 		patch := map[string]any{}
@@ -616,11 +623,29 @@ func ApplyMetadataMigration(items []MetadataMigrationApplyItem) (applied []map[s
 	return applied, conflicts, validation, rollbackItems, nil
 }
 
+// MetadataHealthItem is one row in the operator metadata-health projection.
+type MetadataHealthItem struct {
+	ModelID          int              `json:"model_id"`
+	ModelName        string           `json:"model_name"`
+	Kind             string           `json:"kind"`
+	Bucket           string           `json:"bucket"`
+	Reasons          []string         `json:"reasons"`
+	Operations       []string         `json:"operations"`
+	Sources          []string         `json:"sources"`
+	TemplateID       string           `json:"template_id,omitempty"`
+	ContractRevision int64            `json:"contract_revision,omitempty"`
+	Endpoints        string           `json:"endpoints,omitempty"`
+	OutputModalities string           `json:"output_modalities,omitempty"`
+	Diagnostics      []map[string]any `json:"diagnostics,omitempty"`
+}
+
 // MetadataHealthReport summarizes metadata health buckets for operators.
 type MetadataHealthReport struct {
 	Buckets map[string]int   `json:"buckets"`
 	Items   []map[string]any `json:"items"`
 	Total   int              `json:"total"`
+	Limit   int              `json:"limit"`
+	Offset  int              `json:"offset"`
 }
 
 // Canonical health buckets per unified metadata plan §3.3:
@@ -630,8 +655,25 @@ type MetadataHealthReport struct {
 //   - misclassified: kind=tool with non-explicit generation/chat contracts, or kind=model with images.generate contract but no image-generation endpoint.
 var metadataHealthBuckets = []string{"ready", "needs_facts", "needs_review", "misclassified"}
 
+func IsMetadataHealthBucket(b string) bool {
+	return slices.Contains(metadataHealthBuckets, b)
+}
+
+// MetadataHealthScan keeps the historical signature for callers/tests that only pass bucket+pagination.
 func MetadataHealthScan(filter string, limit, offset int) MetadataHealthReport {
-	report := MetadataHealthReport{Buckets: map[string]int{}, Items: []map[string]any{}}
+	return MetadataHealthSearch(filter, "", limit, offset)
+}
+
+// MetadataHealthSearch returns canonical bucket totals (always unfiltered so the four cards stay consistent)
+// plus paginated items for the selected bucket and optional case-insensitive model_name search term.
+func MetadataHealthSearch(filter, search string, limit, offset int) MetadataHealthReport {
+	if limit < 1 || limit > 200 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	report := MetadataHealthReport{Buckets: map[string]int{}, Items: []map[string]any{}, Limit: limit, Offset: offset}
 	for _, b := range metadataHealthBuckets {
 		report.Buckets[b] = 0
 	}
@@ -639,37 +681,218 @@ func MetadataHealthScan(filter string, limit, offset int) MetadataHealthReport {
 		return report
 	}
 	var models []Model
-	DB.Select("id", "model_name", "endpoints", "kind", "capabilities", "input_modalities", "output_modalities", "context_length", "max_output_tokens", "status").
-		Where("status = ? AND name_rule = ? AND (alias_of = ? OR alias_of IS NULL)", 1, NameRuleExact, "").Order("id").Find(&models)
-	rows, _ := ListModelContracts()
+	if err := DB.Select("id", "model_name", "endpoints", "kind", "capabilities", "input_modalities", "output_modalities", "context_length", "max_output_tokens", "status").
+		Where("status = ? AND name_rule = ? AND (alias_of = ? OR alias_of IS NULL)", 1, NameRuleExact, "").Order("id").Find(&models).Error; err != nil {
+		return report
+	}
+	rows, err := ListModelContracts()
+	if err != nil {
+		// Preserve legacy graceful behavior on partial read failure (empty explicit overrides).
+	}
 	contracts := make(map[int]*ModelContract, len(rows))
 	for i := range rows {
 		contracts[rows[i].ModelId] = &rows[i]
 	}
+	term := strings.ToLower(strings.TrimSpace(search))
+	type classified struct {
+		item map[string]any
+	}
+	all := make([]classified, 0, len(models))
 	now := time.Now()
 	for i := range models {
 		m := &models[i]
 		if isInternalAbilityName(m.ModelName) {
 			continue
 		}
-		bucket := classifyMetadataHealth(m, contracts[m.Id], now)
+		rowPtr := contracts[m.Id]
+		bucket := classifyMetadataHealth(m, rowPtr, now)
 		report.Buckets[bucket]++
-		if filter != "" && filter != bucket {
+		if filter != "" && filter != "all" && filter != bucket {
 			continue
 		}
-		if report.Total < offset {
-			report.Total++
+		if term != "" && !strings.Contains(strings.ToLower(m.ModelName), term) {
 			continue
 		}
-		report.Total++
-		if len(report.Items) >= limit {
-			continue
+		item := MetadataHealthItem{
+			ModelID: m.Id, ModelName: m.ModelName, Kind: m.Kind, Bucket: bucket,
+			Reasons: []string{}, Operations: []string{}, Sources: []string{},
+			Endpoints: m.Endpoints, OutputModalities: m.OutputModalities,
 		}
-		report.Items = append(report.Items, map[string]any{
-			"model_id": m.Id, "model_name": m.ModelName, "kind": m.Kind, "bucket": bucket,
-		})
+		if rowPtr != nil {
+			item.TemplateID = rowPtr.Template
+			item.ContractRevision = rowPtr.Revision
+		}
+		v := m.ContractOperations(rowPtr)
+		seenOps := map[string]bool{}
+		for _, op := range v.Operations {
+			if !seenOps[op.Operation] {
+				seenOps[op.Operation] = true
+				item.Operations = append(item.Operations, op.Operation)
+			}
+			src := op.Source
+			if src == "" {
+				src = "template"
+			}
+			if !slices.Contains(item.Sources, src) {
+				item.Sources = append(item.Sources, src)
+			}
+		}
+		for _, d := range v.Diagnostics {
+			if d.Severity == "warn" || d.Severity == "blocker" {
+				item.Diagnostics = append(item.Diagnostics, map[string]any{
+					"code": d.Code, "severity": d.Severity, "field": d.Field, "operation": d.Operation,
+					"message": d.Message, "hint": d.Hint,
+				})
+			}
+		}
+		reasons := metadataHealthReasons(m, rowPtr, v, bucket, now)
+		rowMap := map[string]any{
+			"model_id": item.ModelID, "model_name": item.ModelName, "kind": item.Kind, "bucket": item.Bucket,
+			"reasons": reasons, "operations": item.Operations, "sources": item.Sources,
+			"endpoints": item.Endpoints, "output_modalities": item.OutputModalities,
+		}
+		if item.TemplateID != "" {
+			rowMap["template_id"] = item.TemplateID
+		}
+		if item.ContractRevision > 0 {
+			rowMap["contract_revision"] = item.ContractRevision
+		}
+		if len(item.Diagnostics) > 0 {
+			rowMap["diagnostics"] = item.Diagnostics
+		}
+		all = append(all, classified{item: rowMap})
+	}
+	report.Total = len(all)
+	if offset < len(all) {
+		end := min(offset+limit, len(all))
+		for _, entry := range all[offset:end] {
+			report.Items = append(report.Items, entry.item)
+		}
 	}
 	return report
+}
+
+func metadataHealthReasons(m *Model, rowPtr *ModelContract, v *ContractView, bucket string, now time.Time) []string {
+	reasons := []string{}
+	switch bucket {
+	case "ready":
+		return append(reasons, "contract_ready")
+	case "needs_review":
+		if rowPtr != nil && rowPtr.Outdated() {
+			reasons = append(reasons, "contract_outdated")
+		}
+		if life := m.lifecycleStatusAt(now); life == "warn" || life == "urgent" {
+			reasons = append(reasons, "lifecycle_"+life)
+		}
+		warnCodes := []string{}
+		for _, d := range v.Diagnostics {
+			if d.Severity == "warn" || d.Severity == "blocker" {
+				if d.Code != "" {
+					warnCodes = append(warnCodes, d.Code)
+				}
+			}
+		}
+		if len(warnCodes) > 0 {
+			reasons = append(reasons, "diagnostic_warning")
+			for _, code := range slices.Compact(warnCodes) {
+				if len(reasons) < 8 {
+					reasons = append(reasons, "diag:"+code)
+				}
+			}
+		}
+		if len(reasons) == 0 {
+			reasons = append(reasons, "needs_manual_review")
+		}
+		return reasons
+	case "misclassified":
+		if m.Kind == "tool" {
+			for _, op := range v.Operations {
+				if op.Source != "contract" && (op.Operation == "images.generate" || op.Operation == "video.ark.create" || modelregistry.IsConversation(op.Operation)) {
+					if !slices.Contains(reasons, "tool_with_generation_contract") {
+						reasons = append(reasons, "tool_with_generation_contract")
+					}
+				}
+			}
+		}
+		if m.Kind != "tool" {
+			endpointTypes := m.ContractEndpointTypes(ContractEvidenceFor(m.ModelName).SupportedTypes)
+			hasImageEndpoint := slices.Contains(endpointTypes, string(constant.EndpointTypeImageGeneration))
+			for _, op := range v.Operations {
+				if op.Operation == "images.generate" && op.Evidence == "declared" && !hasImageEndpoint {
+					if !slices.Contains(reasons, "image_contract_without_image_endpoint") {
+						reasons = append(reasons, "image_contract_without_image_endpoint")
+					}
+				}
+			}
+			// Pure text-output master that still publishes an image contract is also mismatched.
+			outputs := splitCSV(m.OutputModalities)
+			if len(outputs) > 0 && !slices.Contains(outputs, "image") {
+				for _, op := range v.Operations {
+					if op.Operation == "images.generate" && !slices.Contains(reasons, "non_image_modality_with_image_contract") {
+						reasons = append(reasons, "non_image_modality_with_image_contract")
+					}
+				}
+			}
+		}
+		if len(reasons) == 0 {
+			reasons = append(reasons, "kind_or_endpoint_mismatch")
+		}
+		return reasons
+	case "needs_facts":
+		if len(v.Operations) == 0 {
+			return append(reasons, "no_publishable_contract")
+		}
+		missingSize := false
+		missingRef := false
+		missingVideoFact := false
+		missingCoreCap := false
+		for _, op := range v.Operations {
+			switch op.Operation {
+			case "images.generate":
+				if op.Source == "contract" {
+					continue
+				}
+				size, hasSize := op.Params["size"]
+				img, hasImg := op.Params["image"]
+				if !(hasSize && (size.Source == "facts" || size.Source == "override")) {
+					missingSize = true
+				}
+				if !((hasImg && (img.Source == "facts" || img.Source == "override")) || (!hasImg && imgUnrestrictedByFacts(v))) {
+					missingRef = true
+				}
+			case "video.ark.create":
+				res, hasRes := op.Params["resolution"]
+				dur, hasDur := op.Params["duration"]
+				if !(hasRes && (res.Source == "facts" || res.Source == "override")) && op.Source != "contract" {
+					missingVideoFact = true
+				}
+				if !(hasDur && (dur.Source == "facts" || dur.Source == "override")) && op.Source != "contract" {
+					missingVideoFact = true
+				}
+			default:
+				if op.Source != "contract" && len(splitCSV(m.Capabilities)) == 0 && len(op.Params) == 0 {
+					missingCoreCap = true
+				}
+			}
+		}
+		if missingSize {
+			reasons = append(reasons, "missing_size_facts")
+		}
+		if missingRef {
+			reasons = append(reasons, "missing_reference_limit_facts")
+		}
+		if missingVideoFact {
+			reasons = append(reasons, "missing_resolution_duration_facts")
+		}
+		if missingCoreCap {
+			reasons = append(reasons, "missing_capability_facts")
+		}
+		if len(reasons) == 0 {
+			reasons = append(reasons, "template_only_defaults")
+		}
+		return reasons
+	}
+	return reasons
 }
 
 func classifyMetadataHealth(m *Model, rowPtr *ModelContract, now time.Time) string {
@@ -688,6 +911,12 @@ func classifyMetadataHealth(m *Model, rowPtr *ModelContract, now time.Time) stri
 		for _, op := range v.Operations {
 			if op.Operation == "images.generate" && op.Evidence == "declared" && !hasImageEndpoint {
 				return "misclassified"
+			}
+			if op.Operation == "images.generate" {
+				outputs := splitCSV(m.OutputModalities)
+				if len(outputs) > 0 && !slices.Contains(outputs, "image") {
+					return "misclassified"
+				}
 			}
 		}
 	}
@@ -764,4 +993,62 @@ func (m *Model) lifecycleStatusAt(now time.Time) string {
 		return life.State
 	}
 	return ""
+}
+
+// suggestExtensionParamPatch converts a legacy MCP profile declaration for a
+// non-template scalar parameter (e.g. watermark, resolution, aspect_ratio) into a
+// Delta-compatible patch map. Complex objects/nested options and control fields
+// are not auto-imported.
+func suggestExtensionParamPatch(name string, spec map[string]any) (map[string]any, bool) {
+	if name == "" || len(name) > 32 {
+		return nil, false
+	}
+	for i, r := range name {
+		if i == 0 {
+			if r < 'a' || r > 'z' {
+				return nil, false
+			}
+			continue
+		}
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
+			return nil, false
+		}
+	}
+	switch name {
+	case "model", "prompt", "messages", "content", "stream", "response_format":
+		return nil, false
+	}
+	// Only allow well-known safe image extension scalars to be auto-imported
+	// by the batch migration tool; arbitrary unknown keys stay manual-review.
+	allowedExt := map[string]string{
+		"watermark": "boolean", "aspect_ratio": "string", "resolution": "string",
+		"style": "string", "background": "string", "output_format": "string",
+	}
+	typ, ok := allowedExt[name]
+	if !ok {
+		return nil, false
+	}
+	patch := map[string]any{"type": typ}
+	if rawEnum, hasEnum := spec["enum"]; hasEnum {
+		enumList, isList := rawEnum.([]any)
+		if !isList || len(enumList) == 0 || len(enumList) > 256 {
+			return nil, false
+		}
+		for _, v := range enumList {
+			if !paramTypeMatches(typ, v) {
+				return nil, false
+			}
+		}
+		patch["enum"] = enumList
+	}
+	if note, ok := spec["note"].(string); ok && note != "" {
+		patch["note"] = note
+	}
+	if rawMin, ok := spec["min"].(float64); ok {
+		patch["min"] = rawMin
+	}
+	if rawMax, ok := spec["max"].(float64); ok {
+		patch["max"] = rawMax
+	}
+	return patch, true
 }

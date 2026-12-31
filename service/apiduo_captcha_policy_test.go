@@ -49,14 +49,14 @@ func TestCaptchaNeverFallsBackToPowOnBusinessRejection(t *testing.T) {
 	// Solve a valid PoW for client IP to prove that even a valid PoW cannot bypass F002.
 	token, diff, err := IssuePoWForDegraded("127.0.0.1")
 	require.NoError(t, err)
-	require.Equal(t, ipPowDifficultyBits(), diff)
-	powNonce := findPoWNonceForTest(token)
+	require.Equal(t, ipPowDifficultyTightened(), diff)
+	powNonce := findPoWNonceForTest(token, diff)
 	require.NotEmpty(t, powNonce)
 	require.NoError(t, verifyPoWFallback(context.Background(), token, powNonce, "127.0.0.1", diff))
 
 	// Fresh PoW for F002 attempt
-	token2, _, _ := IssuePoWForDegraded("127.0.0.1")
-	powNonce2 := findPoWNonceForTest(token2)
+	token2, diff2, _ := IssuePoWForDegraded("127.0.0.1")
+	powNonce2 := findPoWNonceForTest(token2, diff2)
 	err = VerifyActionCaptcha(context.Background(), "", token2, powNonce2, "127.0.0.1")
 	assert.True(t, errors.Is(err, ErrCaptchaRejected), "F002 business rejection must never fall back to PoW, got %v", err)
 
@@ -70,20 +70,20 @@ func TestCaptchaNeverFallsBackToPowOnBusinessRejection(t *testing.T) {
 		ErrCaptchaRejected,
 	))
 
-	// 3) T005 (console test mode) DOES trigger PoW fallback (requires valid PoW).
+	// 3) T005 (console test mode) DOES trigger PoW fallback (requires valid PoW at issued difficulty).
 	stub = &stubCaptchaVerifier{pass: false, code: "T005"}
 	defaultCaptchaVerifier = stub
-	token3, _, _ := IssuePoWForDegraded("127.0.0.1")
-	powNonce3 := findPoWNonceForTest(token3)
+	token3, diff3, _ := IssuePoWForDegraded("127.0.0.1")
+	powNonce3 := findPoWNonceForTest(token3, diff3)
 	assert.NoError(t, VerifyActionCaptcha(context.Background(), "param-t005", token3, powNonce3, "127.0.0.1"))
 }
 
-func findPoWNonceForTest(token string) string {
-	for i := 0; i < 500000; i++ {
+func findPoWNonceForTest(token string, bits int) string {
+	for i := 0; i < 20000000; i++ {
 		nonce := string(rune('a'+i%26)) + string(rune('0'+i%10)) + string(rune('A'+i%26)) + itoaForTest(i)
 		raw := decodeTokenRawForTest(token)
 		d := sha256SumForTest(raw + ":" + nonce)
-		if hasLeadingZeroBits(d[:], ipPowDifficultyBits()) {
+		if hasLeadingZeroBits(d[:], bits) {
 			return nonce
 		}
 	}

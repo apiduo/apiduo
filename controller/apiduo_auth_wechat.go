@@ -116,6 +116,11 @@ func htmlEscapeText(s string) string {
 
 func ApiduoAuthWechatStart(c *gin.Context) {
 	withSandboxContext(c)
+	refreshPhoneAuthSettings()
+	if !wechatAvailableForRequest(c) {
+		writeAuthFlowError(c, service.ErrPhoneSceneDisabled)
+		return
+	}
 	if service.WechatAppIDForContext(c.Request.Context()) == "" {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("WeChat login is not configured"))
 		return
@@ -162,6 +167,10 @@ func ApiduoAuthWechatStart(c *gin.Context) {
 
 func ApiduoAuthWechatCallback(c *gin.Context) {
 	withSandboxContext(c)
+	if !wechatAvailableForRequest(c) {
+		writeWechatErrorHTML(c, "WeChat login is currently disabled on this site.")
+		return
+	}
 	state := strings.TrimSpace(c.Query("state"))
 	code := strings.TrimSpace(c.Query("code"))
 	if state == "" || code == "" {
@@ -420,6 +429,14 @@ func handleHandoffLogin(c *gin.Context, rawToken string, match model.AuthFlowMat
 		return
 	}
 
+	// Brand-new WeChat (never bound): if post-WeChat phone binding is disabled, fail explicitly
+	// instead of trapping the user in an unusable phone-verification modal.
+	if !wechatBindPhoneAvailableForRequest(c) {
+		model.MarkAuthFlowConsumedBestEffort(rawToken, match.Purpose)
+		setApiduoAuthCookie(c, "__Host-auth_handoff_"+hp.CookieID, "", -1, true)
+		writeAuthFlowError(c, service.ErrPhoneSceneDisabled)
+		return
+	}
 	pendingID, err := randomCookieID()
 	if err != nil {
 		common.ApiError(c, err)
@@ -507,6 +524,16 @@ func getWechatPending(c *gin.Context, pendingID string) (string, *model.AuthFlow
 }
 
 func ApiduoAuthWechatPendingSMSSend(c *gin.Context) {
+	// Order of checks (fail-closed, leak-free):
+	// 1) Admin switch policy -> 403 auth_method_disabled
+	// 2) Pending ticket + HttpOnly Cookie authenticity -> 400 auth_flow_invalid (no SMS, no info leak)
+	// 3) SMS channel runtime readiness (PNVS credentials) -> 503 ErrSMSAuthUnavailable
+	admin := common.GetPhoneAuthAdminSettings()
+	refreshPhoneAuthSettings()
+	if !admin.SMSEnabled || !admin.WechatBindPhoneEnabled {
+		writeAuthFlowError(c, service.ErrPhoneSceneDisabled)
+		return
+	}
 	var req struct {
 		PendingID    string `json:"pending_id"`
 		Phone        string `json:"phone"`
@@ -520,6 +547,10 @@ func ApiduoAuthWechatPendingSMSSend(c *gin.Context) {
 	_, _, pp, ok := getWechatPending(c, req.PendingID)
 	if !ok || pp.Status != "awaiting_phone" {
 		writeAuthFlowError(c, errAuthFlowBad)
+		return
+	}
+	if !smsAvailableForRequest(c) {
+		writeAuthFlowError(c, service.ErrSMSAuthUnavailable)
 		return
 	}
 	phoneE164, err := model.NormalizePhoneE164(req.Phone)
@@ -614,6 +645,10 @@ func (w *captureAuthResponseWriter) WriteString(s string) (int, error) {
 func (w *captureAuthResponseWriter) Flush() {}
 
 func ApiduoAuthWechatCompleteBindPhone(c *gin.Context) {
+	if err := enforceSMSIntentPolicy(c, model.PhoneSceneWechatBind); err != nil {
+		writeAuthFlowError(c, err)
+		return
+	}
 	var req struct {
 		PendingID string `json:"pending_id"`
 		FlowID    string `json:"flow_id"`
@@ -641,6 +676,8 @@ func ApiduoAuthWechatCompleteBindPhone(c *gin.Context) {
 	}
 
 	if uai == nil {
+		// New phone number anchored to a verified WeChat identity: governed by global
+		// mobile_register_enabled (and anonymous_phone_login_enabled does NOT block it).
 		if !isMobileRegistrationAllowed(common.FindBrandSiteByHost(c.Request.Host)) {
 			model.MarkAuthFlowConsumedBestEffort(smsToken, model.AuthFlowPurposeApiduoSMS)
 			common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Mobile registration is currently disabled"))

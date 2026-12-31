@@ -245,8 +245,79 @@ func (m *Model) contractEndpoints(evidence ContractEndpointEvidence) []string {
 	if m.speechSynthesisModel() {
 		types = appendPricingEndpoint(types, "audio-speech")
 	}
+	types = m.narrowTypesByMasterDeclaration(types)
 	slices.Sort(types)
 	return types
+}
+
+// narrowTypesByMasterDeclaration applies L0 master metadata as a hard boundary
+// over channel-inferred endpoint evidence. Channel routes can prove extra
+// capabilities, but they must not invent image output for a pure video master
+// or chat/image contracts outside an explicitly declared endpoints map.
+func (m *Model) narrowTypesByMasterDeclaration(types []string) []string {
+	// An explicit master endpoints map is authoritative: channel-inferred
+	// protocols not listed by the operator must not publish derived contracts.
+	// Exception: models with no endpoint declarations keep legacy inference.
+	if declared, hasExplicit := m.explicitDeclaredEndpointNames(); hasExplicit {
+		allowed := make(map[string]bool, len(declared))
+		for _, name := range declared {
+			allowed[name] = true
+		}
+		types = slices.DeleteFunc(slices.Clone(types), func(t string) bool {
+			return !allowed[t]
+		})
+	}
+	return types
+}
+
+func (m *Model) explicitDeclaredEndpointNames() ([]string, bool) {
+	raw := strings.TrimSpace(m.Endpoints)
+	if raw == "" {
+		return nil, false
+	}
+	names, err := declaredEndpointNames(raw)
+	if err != nil || len(names) == 0 {
+		return nil, false
+	}
+	return names, true
+}
+
+// advancedAsyncPublicEndpointTypes projects an advanced-async channel's real
+// client entry paths (incoming_paths + enabled sync bridge) into public endpoint
+// types instead of defaulting every type-8001 channel to "openai".
+func advancedAsyncPublicEndpointTypes(channelId int, modelName string) []constant.EndpointType {
+	channels := loadEnabledChannelMap([]AbilityWithChannel{{Ability: Ability{ChannelId: channelId, Model: modelName, Enabled: true}}})
+	ch, ok := channels[channelId]
+	if !ok || ch.Type != constant.ChannelTypeAdvancedAsync || ch.Status != common.ChannelStatusEnabled {
+		return []constant.EndpointType{constant.EndpointTypeOpenAIVideo}
+	}
+	cfg := ch.GetOtherSettings().AdvancedAsync
+	if cfg == nil {
+		return []constant.EndpointType{constant.EndpointTypeOpenAIVideo}
+	}
+	out := make([]constant.EndpointType, 0, 2)
+	add := func(t constant.EndpointType) {
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	if cfg.ServesClientPath(endpoint.AsyncImageSyncPath) || cfg.IsImageProtocol() {
+		add(constant.EndpointTypeImageGeneration)
+	}
+	for _, p := range cfg.IncomingPaths {
+		p = strings.ToLower(strings.TrimSpace(p))
+		if strings.Contains(p, "images") && !strings.Contains(p, "edits") {
+			add(constant.EndpointTypeImageGeneration)
+		} else if strings.Contains(p, "generations/tasks") || strings.Contains(p, "video") {
+			add(constant.EndpointTypeOpenAIVideo)
+		}
+	}
+	if len(out) == 0 {
+		// Custom task shape with non-standard path: keep openai-video for task
+		// retrieval compatibility rather than falsely advertising chat.
+		add(constant.EndpointTypeOpenAIVideo)
+	}
+	return out
 }
 
 func (m *Model) ContractCandidates(evidence ContractEndpointEvidence) []ContractCandidate {

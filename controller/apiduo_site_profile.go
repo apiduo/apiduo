@@ -2,6 +2,7 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func siteActor(c *gin.Context) string {
@@ -16,6 +18,44 @@ func siteActor(c *gin.Context) string {
 		return name
 	}
 	return strconv.Itoa(c.GetInt("id"))
+}
+
+// siteAdminError maps domain errors to explicit non-200 HTTP status + stable machine code.
+func siteAdminError(c *gin.Context, err error) {
+	status := http.StatusBadRequest
+	code := "SITE_INVALID_REQUEST"
+	data := gin.H{}
+	switch {
+	case errors.Is(err, model.ErrSiteProfileVersionConflict):
+		status = http.StatusConflict
+		code = "SITE_REVISION_CONFLICT"
+		siteKey := c.Param("site_key")
+		if p, qerr := model.GetSiteProfileByKey(c.Request.Context(), siteKey); qerr == nil {
+			data["current_revision"] = p.LockRevision
+			data["current_lock_revision"] = p.LockRevision
+			data["live_version"] = p.LiveVersion
+		}
+	case errors.Is(err, model.ErrSiteProfileNotFound), errors.Is(err, gorm.ErrRecordNotFound), strings.Contains(err.Error(), "site not found"):
+		status = http.StatusNotFound
+		code = "SITE_NOT_FOUND"
+	case strings.Contains(err.Error(), "already exists"), strings.Contains(err.Error(), "already bound to site"), strings.Contains(err.Error(), "already belongs to site"):
+		status = http.StatusConflict
+		code = "SITE_ALREADY_EXISTS"
+	case strings.Contains(err.Error(), "cannot be claimed"), strings.Contains(err.Error(), "cannot be modified"), strings.Contains(err.Error(), "cannot be claimed by a site"):
+		status = http.StatusForbidden
+		code = "SITE_PLAN_OWNERSHIP_FORBIDDEN"
+	}
+	common.ApiErrorStatus(c, status, err, gin.H{"code": code}, gin.H{"data": data})
+}
+
+func siteGetNotFound(c *gin.Context, err error) {
+	code := "SITE_NOT_FOUND"
+	status := http.StatusNotFound
+	if err == nil {
+		common.ApiSuccess(c, nil)
+		return
+	}
+	common.ApiErrorStatus(c, status, err, gin.H{"code": code})
 }
 
 // PublicGetSiteContext returns the resolved site profile for the request Host (public, non-sensitive).
@@ -33,7 +73,7 @@ func PublicGetSiteContext(c *gin.Context) {
 func AdminListSiteProfiles(c *gin.Context) {
 	items, err := model.ListSiteProfilesAdmin(c.Request.Context())
 	if err != nil {
-		common.ApiError(c, err)
+		siteAdminError(c, err)
 		return
 	}
 	common.ApiSuccess(c, items)
@@ -49,7 +89,7 @@ type createSiteRequest struct {
 func AdminCreateSiteProfile(c *gin.Context) {
 	var req createSiteRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		common.ApiErrorT(c, "Invalid request body")
+		siteAdminError(c, errors.New("invalid JSON body"))
 		return
 	}
 	req.SiteKey = strings.ToLower(strings.TrimSpace(req.SiteKey))
@@ -58,7 +98,7 @@ func AdminCreateSiteProfile(c *gin.Context) {
 	}
 	p, doc, err := model.CreateSiteProfileDraft(c.Request.Context(), req.SiteKey, req.Ecosystem, req.Host, req.CloneFrom, siteActor(c))
 	if err != nil {
-		common.ApiError(c, err)
+		siteAdminError(c, err)
 		return
 	}
 	common.ApiSuccess(c, gin.H{
@@ -69,8 +109,8 @@ func AdminCreateSiteProfile(c *gin.Context) {
 func AdminGetSiteProfile(c *gin.Context) {
 	siteKey := c.Param("site_key")
 	p, err := model.GetSiteProfileByKey(c.Request.Context(), siteKey)
-	if err != nil {
-		common.ApiErrorT(c, "Site not found")
+	if err != nil || p == nil {
+		siteGetNotFound(c, err)
 		return
 	}
 	draft := model.SiteProfileDoc{}
@@ -109,16 +149,12 @@ func AdminSaveSiteProfileDraft(c *gin.Context) {
 	siteKey := c.Param("site_key")
 	var req saveSiteDraftRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		common.ApiErrorT(c, "Invalid request body")
+		siteAdminError(c, errors.New("invalid JSON body"))
 		return
 	}
 	newLock, norm, err := model.SaveSiteProfileDraft(c.Request.Context(), siteKey, req.ExpectedLock, req.Doc)
 	if err != nil {
-		if err == model.ErrSiteProfileVersionConflict {
-			c.JSON(http.StatusConflict, gin.H{"success": false, "message": err.Error()})
-			return
-		}
-		common.ApiError(c, err)
+		siteAdminError(c, err)
 		return
 	}
 	common.ApiSuccess(c, gin.H{"lock_revision": newLock, "draft": norm})
@@ -139,18 +175,18 @@ func AdminPreflightSiteProfile(c *gin.Context) {
 		doc.SiteKey = siteKey
 	} else {
 		p, err := model.GetSiteProfileByKey(c.Request.Context(), siteKey)
-		if err != nil {
-			common.ApiErrorT(c, "Site not found")
+		if err != nil || p == nil {
+			siteGetNotFound(c, err)
 			return
 		}
 		if err := json.Unmarshal([]byte(p.DraftDoc), &doc); err != nil {
-			common.ApiErrorT(c, "Invalid draft JSON")
+			siteAdminError(c, errors.New("stored draft is not valid JSON"))
 			return
 		}
 	}
 	items, norm, err := model.PreflightSiteDoc(c.Request.Context(), doc, req.ForPublish)
 	if err != nil {
-		common.ApiError(c, err)
+		siteAdminError(c, err)
 		return
 	}
 	hasFail := false
@@ -178,7 +214,7 @@ func AdminPublishSiteProfile(c *gin.Context) {
 	_ = c.ShouldBindJSON(&req)
 	docForPre := req.Doc
 	if docForPre == nil {
-		if p, err := model.GetSiteProfileByKey(c.Request.Context(), siteKey); err == nil {
+		if p, err := model.GetSiteProfileByKey(c.Request.Context(), siteKey); err == nil && p != nil {
 			var d model.SiteProfileDoc
 			if json.Unmarshal([]byte(p.DraftDoc), &d) == nil {
 				docForPre = &d
@@ -188,27 +224,20 @@ func AdminPublishSiteProfile(c *gin.Context) {
 	if docForPre != nil {
 		items, _, err := model.PreflightSiteDoc(c.Request.Context(), *docForPre, true)
 		if err != nil {
-			common.ApiError(c, err)
+			siteAdminError(c, err)
 			return
 		}
 		for _, it := range items {
 			if it.Level == "fail" {
-				c.JSON(http.StatusBadRequest, gin.H{
-					"success": false,
-					"message": "preflight failed: " + it.Text,
-					"data":    gin.H{"items": items},
-				})
+				common.ApiErrorStatus(c, http.StatusUnprocessableEntity, errors.New("preflight failed: "+it.Text),
+					gin.H{"code": "SITE_PREFLIGHT_FAILED"}, gin.H{"data": gin.H{"failed_code": it.Code, "items": items}})
 				return
 			}
 		}
 	}
 	rev, pubDoc, err := model.PublishSiteProfile(c.Request.Context(), siteKey, req.ExpectedLock, req.Doc, req.Note, siteActor(c))
 	if err != nil {
-		if err == model.ErrSiteProfileVersionConflict {
-			c.JSON(http.StatusConflict, gin.H{"success": false, "message": err.Error()})
-			return
-		}
-		common.ApiError(c, err)
+		siteAdminError(c, err)
 		return
 	}
 	common.ApiSuccess(c, gin.H{"version": rev.Version, "content_hash": rev.ContentHash, "doc": pubDoc})
@@ -223,32 +252,38 @@ func AdminRollbackSiteProfile(c *gin.Context) {
 	siteKey := c.Param("site_key")
 	var req rollbackSiteRequest
 	if err := c.ShouldBindJSON(&req); err != nil || req.Version <= 0 {
-		common.ApiErrorT(c, "Invalid version")
+		siteAdminError(c, errors.New("version must be a positive integer"))
 		return
 	}
 	rev, err := model.RollbackSiteProfile(c.Request.Context(), siteKey, req.Version, req.ExpectedLock, siteActor(c))
 	if err != nil {
-		common.ApiError(c, err)
+		if strings.Contains(err.Error(), "target revision not found") {
+			common.ApiErrorStatus(c, http.StatusNotFound, err, gin.H{"code": "SITE_REVISION_NOT_FOUND"})
+			return
+		}
+		siteAdminError(c, err)
 		return
 	}
 	common.ApiSuccess(c, gin.H{"version": rev.Version, "content_hash": rev.ContentHash})
 }
 
 type setSiteEnabledRequest struct {
-	Enabled bool `json:"enabled"`
+	Enabled      bool  `json:"enabled"`
+	ExpectedLock int64 `json:"expected_lock_revision"`
 }
 
 func AdminSetSiteProfileEnabled(c *gin.Context) {
 	var req setSiteEnabledRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		common.ApiErrorT(c, "Invalid request body")
+		siteAdminError(c, errors.New("invalid JSON body"))
 		return
 	}
-	if err := model.SetSiteProfileEnabled(c.Request.Context(), c.Param("site_key"), req.Enabled); err != nil {
-		common.ApiError(c, err)
+	newLock, err := model.SetSiteProfileEnabled(c.Request.Context(), c.Param("site_key"), req.Enabled, req.ExpectedLock)
+	if err != nil {
+		siteAdminError(c, err)
 		return
 	}
-	common.ApiSuccess(c, gin.H{"enabled": req.Enabled})
+	common.ApiSuccess(c, gin.H{"enabled": req.Enabled, "lock_revision": newLock})
 }
 
 // AdminUpsertSitePlan creates or updates a Coding Plan bound to this site (one-click from site editor).
@@ -257,13 +292,13 @@ type upsertSitePlanRequest struct {
 	Title               string  `json:"title"`
 	Subtitle            string  `json:"subtitle"`
 	SalePriceCNY        float64 `json:"sale_price_cny"`
-	Credits             int64   `json:"credits"` // 套餐积分总数（界面口径）
+	Credits             int64   `json:"credits"`
 	WindowShortCredits  int64   `json:"window_short_credits"`
 	WindowLongCredits   int64   `json:"window_long_credits"`
 	Concurrency         int     `json:"concurrency"`
 	TokenLimit          int     `json:"token_limit"`
 	RPMLimit            int     `json:"rpm_limit"`
-	DurationUnit        string  `json:"duration_unit"` // month default
+	DurationUnit        string  `json:"duration_unit"`
 	DurationValue       int     `json:"duration_value"`
 	Enabled             bool    `json:"enabled"`
 	SortOrder           int     `json:"sort_order"`
@@ -275,19 +310,19 @@ func AdminUpsertSitePlan(c *gin.Context) {
 	siteKey := c.Param("site_key")
 	var req upsertSitePlanRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		common.ApiErrorT(c, "Invalid request body")
+		siteAdminError(c, errors.New("invalid JSON body"))
 		return
 	}
 	doc := model.FindPublishedSiteByKey(siteKey)
 	if doc == nil {
 		p, err := model.GetSiteProfileByKey(c.Request.Context(), siteKey)
-		if err != nil {
-			common.ApiErrorT(c, "Site not found")
+		if err != nil || p == nil {
+			siteGetNotFound(c, err)
 			return
 		}
 		var d model.SiteProfileDoc
 		if err := common.UnmarshalJsonStr(p.DraftDoc, &d); err != nil {
-			common.ApiErrorT(c, "Site draft not found")
+			siteAdminError(c, errors.New("site draft not found"))
 			return
 		}
 		doc = &d
@@ -297,7 +332,7 @@ func AdminUpsertSitePlan(c *gin.Context) {
 		q = 500000
 	}
 	if req.Credits <= 0 || req.SalePriceCNY <= 0 {
-		common.ApiErrorT(c, "Credits and CNY sale price must be greater than 0")
+		siteAdminError(c, errors.New("credits and sale_price_cny must be greater than 0"))
 		return
 	}
 	if req.WindowShortCredits <= 0 {
@@ -342,7 +377,6 @@ func AdminUpsertSitePlan(c *gin.Context) {
 		allowOverflow = *req.AllowWalletOverflow
 	}
 
-	// Target prefixes: restrict plan to site targets if site has models, else fill placeholder then set after models configured.
 	targets := make([]string, 0, len(doc.Models))
 	for _, m := range doc.Models {
 		if m.Enabled {
@@ -371,7 +405,7 @@ func AdminUpsertSitePlan(c *gin.Context) {
 		TargetPrefixes:      targets,
 	})
 	if txErr != nil {
-		common.ApiError(c, txErr)
+		siteAdminError(c, txErr)
 		return
 	}
 	common.ApiSuccess(c, savedPlan)

@@ -1,0 +1,32 @@
+[
+  {
+    "name": "UI-1 临时超管通过真实公网登录页表单登录成功",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "UI-2 后台初始开关状态：微信补绑开启(true)、匿名手机号关闭(false)",
+    "pass": true,
+    "detail": "anon=false wxbind=true"
+  },
+  {
+    "name": "UI-3 打开匿名手机号开关保存并刷新后持久化为开启(true)",
+    "pass": true,
+    "detail": "aria-checked=true"
+  },
+  {
+    "name": "UI-4 即使匿名开关临时打开，因生产未配 PNVS 凭据服务端仍拒绝发码（0 短信成本）",
+    "pass": true,
+    "detail": "http=503"
+  },
+  {
+    "name": "UI-5 通过 UI 关闭匿名开关保存并刷新后保持关闭(false)",
+    "pass": true,
+    "detail": "aria-checked=false"
+  },
+  {
+    "name": "UI-6 全程无未捕获 JS pageerror",
+    "pass": true,
+    "detail": ""
+  }
+]

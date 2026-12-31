@@ -119,7 +119,17 @@ func candidateServesModes(ch *Channel, cfg *dto.AdvancedCustomConfig, modelName,
 			}
 		}
 		if asyncCfg.NormalizedProtocol() == dto.AdvancedAsyncProtocolArk {
-			asyncOK = true
+			// Ark task shape is shared by video (/contents/generations/tasks) and
+			// image submit endpoints. Protocol name alone must never promote a
+			// pure video async channel into an async-image provider: require an
+			// explicit image incoming path (non-edits) just like the images shape.
+			for _, p := range asyncCfg.IncomingPaths {
+				p = strings.TrimSpace(p)
+				if strings.Contains(strings.ToLower(p), "image") && p != "/v1/images/edits" {
+					asyncOK = true
+					break
+				}
+			}
 		}
 		return syncOK, asyncOK
 	}

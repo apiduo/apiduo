@@ -239,11 +239,19 @@ func writeAuthFlowError(c *gin.Context, err error) {
 		return
 	}
 	if errors.Is(err, service.ErrSMSTooFrequent) {
-		c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "message": err.Error()})
+		c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "code": "too_frequent", "message": err.Error()})
 		return
 	}
-	if errors.Is(err, service.ErrSMSDailyLimit) || errors.Is(err, service.ErrSMSBudgetExhausted) {
-		c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "message": err.Error()})
+	if errors.Is(err, service.ErrSMSDailyLimit) || errors.Is(err, service.ErrSMSBudgetExhausted) || errors.Is(err, service.ErrWechatBindSMSQuota) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "code": "sms_limit_exceeded", "message": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrPhonePrefixBlocked) {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "code": "phone_prefix_blocked", "message": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrPhoneSceneDisabled) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "code": "auth_method_disabled", "message": err.Error()})
 		return
 	}
 	if errors.Is(err, service.ErrSMSAuthUnavailable) {
@@ -297,6 +305,11 @@ func refreshPhoneAuthSettings() {
 	}
 	if cfg.DormantDaysThreshold <= 0 {
 		cfg.DormantDaysThreshold = phoneDormantDaysDef
+	}
+	if norm, err := common.NormalizeBlockedPhonePrefixes(cfg.BlockVirtualPrefixes); err == nil {
+		cfg.BlockVirtualPrefixes = norm
+	} else {
+		cfg.BlockVirtualPrefixes = nil
 	}
 	common.SetPhoneAuthSettings(cfg)
 }
@@ -358,6 +371,7 @@ type smsFlowPayload struct {
 	CookieID         string `json:"cookie_id"`
 	PurposeKey       string `json:"purpose_key"`
 	SchemeName       string `json:"scheme_name"`
+	SMSProvider      string `json:"sms_provider,omitempty"`
 	ParentPendingID  string `json:"parent_pending_id,omitempty"`
 	ParentDeviceID   string `json:"parent_device_id,omitempty"`
 	RequesterUserID  int    `json:"requester_user_id,omitempty"`
@@ -391,38 +405,60 @@ func schemeForIntent(intent string) string {
 func sendSMSFlowForScene(c *gin.Context, phoneE164, intent, cookiePrefix string, meta smsFlowPayload) (string, string, error) {
 	withSandboxContext(c)
 	refreshPhoneAuthSettings()
-	dbPurpose, scheme, genPurpose := purposeKeyForSMSIntent(intent)
-	cfg := common.GetPhoneAuthSettings()
-	smsEnabled := cfg.SMSEnabled
-	if service.IsAuthSandboxContext(c.Request.Context()) {
-		smsEnabled = common.GetPhoneAuthAdminSettings().SMSEnabled
-	}
-	if !smsEnabled {
-		return "", "", service.ErrSMSAuthUnavailable
-	}
-	clientIP := c.ClientIP()
-	release, err := service.ReserveSMSQuota(c.Request.Context(), phoneE164, scheme, clientIP)
-	if err != nil {
+	if err := enforceSMSIntentPolicy(c, intent); err != nil {
 		return "", "", err
 	}
-	err = service.SendSMSVerificationCode(c.Request.Context(), phoneE164, scheme)
+	if service.IsPhonePrefixBlocked(phoneE164, common.GetPhoneAuthAdminSettings().BlockVirtualPrefixes) {
+		return "", "", service.ErrPhonePrefixBlocked
+	}
+	dbPurpose, scheme, genPurpose := purposeKeyForSMSIntent(intent)
+	ctx := c.Request.Context()
+
+	// Per-WeChat-pending anti-abuse: one WeChat QR login may trigger at most 3 SMS sends total
+	// (across ANY phone numbers tried) with per-pending cooldown, so a scanner cannot rotate
+	// phone numbers for 10 minutes under a single WeChat identity.
+	var releasePending func()
+	if intent == model.PhoneSceneWechatBind && meta.ParentPendingID != "" {
+		rel, err := service.ReserveWechatPendingBindSMS(ctx, meta.ParentPendingID, 3)
+		if err != nil {
+			return "", "", err
+		}
+		releasePending = rel
+	}
+	releaseAll := func() {
+		if releasePending != nil {
+			releasePending()
+		}
+	}
+
+	clientIP := c.ClientIP()
+	release, err := service.ReserveSMSQuota(ctx, phoneE164, scheme, clientIP)
 	if err != nil {
+		releaseAll()
+		return "", "", err
+	}
+	releaseFailed := func() {
 		release()
+		releaseAll()
+	}
+	smsProvider := service.ActiveSMSProviderForNewSend()
+	if err = service.SendSMSViaProvider(ctx, smsProvider, phoneE164, scheme); err != nil {
+		releaseFailed()
 		return "", "", service.ErrSMSAuthUnavailable
 	}
-	gen, err := service.IncrSMSGeneration(c.Request.Context(), genPurpose, phoneE164)
+	gen, err := service.IncrSMSGeneration(ctx, genPurpose, phoneE164)
 	if err != nil {
-		release()
+		releaseFailed()
 		return "", "", service.ErrSMSAuthUnavailable
 	}
 	cookieID, err := randomCookieID()
 	if err != nil {
-		release()
+		releaseFailed()
 		return "", "", err
 	}
 	cipherPhone, err := model.EncryptAuthFlowSecret(phoneE164)
 	if err != nil {
-		release()
+		releaseFailed()
 		return "", "", err
 	}
 	meta.PhoneCipher = cipherPhone
@@ -432,6 +468,7 @@ func sendSMSFlowForScene(c *gin.Context, phoneE164, intent, cookiePrefix string,
 	meta.CookieID = cookieID
 	meta.PurposeKey = genPurpose
 	meta.SchemeName = scheme
+	meta.SMSProvider = smsProvider
 	payloadBytes, err := common.Marshal(meta)
 	if err != nil {
 		release()
@@ -469,6 +506,76 @@ func wechatAvailableForRequest(c *gin.Context) bool {
 		return common.GetPhoneAuthAdminSettings().WechatEnabled
 	}
 	return common.GetPhoneAuthSettings().WechatEnabled && service.ResolveAuthCredentials().WechatAppID != ""
+}
+
+// wechatBindPhoneAvailableForRequest: post-WeChat OAuth phone binding (independent
+// wechat_bind_phone_enabled switch + SMS channel switch). Pending phone tickets are only minted
+// after a verified WeChat OAuth handoff, so SMS gating here does not re-require AppSecret.
+func wechatBindPhoneAvailableForRequest(c *gin.Context) bool {
+	refreshPhoneAuthSettings()
+	return common.GetPhoneAuthAdminSettings().WechatBindPhoneEnabled &&
+		smsAvailableForRequest(c)
+}
+
+// anonymousPhoneLoginAvailableForRequest: anonymous /sms/send + /sms/verify direct phone login
+// (requires SMS channel switch + anonymous_phone_login_enabled switch; default OFF).
+func anonymousPhoneLoginAvailableForRequest(c *gin.Context) bool {
+	refreshPhoneAuthSettings()
+	if !smsAvailableForRequest(c) {
+		return false
+	}
+	if !common.GetPhoneAuthAdminSettings().AnonymousPhoneLoginEnabled {
+		return false
+	}
+	if site := common.FindBrandSiteByHost(c.Request.Host); site != nil {
+		for _, m := range site.AuthMethods {
+			if m == "mobile" {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+// enforceSMSIntentPolicy validates server-side switch policy for a given SMS scene.
+// Called BOTH at send time and at verify time (where applicable) so toggling a switch off
+// immediately blocks new anonymous logins even for already-issued flows.
+func enforceSMSIntentPolicy(c *gin.Context, intent string) error {
+	admin := common.GetPhoneAuthAdminSettings()
+	// Layer 1: admin feature switches (explicit policy refusal -> 403 auth_method_disabled).
+	switch intent {
+	case model.PhoneSceneLogin:
+		if !admin.SMSEnabled || !admin.AnonymousPhoneLoginEnabled {
+			return service.ErrPhoneSceneDisabled
+		}
+		if site := common.FindBrandSiteByHost(c.Request.Host); site != nil {
+			found := false
+			for _, m := range site.AuthMethods {
+				if m == "mobile" {
+					found = true
+				}
+			}
+			if !found {
+				return service.ErrPhoneSceneDisabled
+			}
+		}
+	case model.PhoneSceneWechatBind:
+		if !admin.SMSEnabled || !admin.WechatBindPhoneEnabled {
+			return service.ErrPhoneSceneDisabled
+		}
+	case model.PhoneSceneBind, model.PhoneScenePhoneRebind, model.PhoneSceneStepUp, model.PhoneSceneDeviceSMS:
+		if !admin.SMSEnabled {
+			return service.ErrSMSAuthUnavailable
+		}
+	default:
+		return service.ErrPhoneSceneDisabled
+	}
+	// Layer 2: effective SMS channel readiness (PNVS credentials / pepper) -> 503 unavailable.
+	if !smsAvailableForRequest(c) {
+		return service.ErrSMSAuthUnavailable
+	}
+	return nil
 }
 
 func smsResendCooldownSeconds() int {
@@ -524,7 +631,7 @@ func verifySMSFlowShared(c *gin.Context, rawToken string, match model.AuthFlowMa
 	}
 	// Cloud verification first (3.5s timeout): transient cloud/network errors do NOT burn user attempts.
 	cctx, cancel := context.WithTimeout(c.Request.Context(), 3500*time.Millisecond)
-	res := service.CheckSMSVerificationCode(cctx, phoneE164, code, p.SchemeName)
+	res := service.CheckSMSCodeForProvider(cctx, phoneE164, code, p.SchemeName, p.SMSProvider)
 	cancel()
 	if res.Err != nil {
 		return nil, common.NewMessage("SMS verification service temporarily unavailable. Please retry.")
@@ -573,6 +680,10 @@ func respondRetrySendCode(c *gin.Context) {
 	})
 }
 
+// isMobileRegistrationAllowed reports automatic registration of NEW phone numbers.
+// In WeChat-priority model, new phone numbers are anchored via WeChat sign-in + phone binding
+// (PhoneSceneWechatBind branch A), which is allowed whenever WeChat-bind-phone is enabled.
+// Pure password/anonymous paths cannot create new phone-only accounts when anonymous phone login is off.
 func isMobileRegistrationAllowed(brandSite *common.BrandSite) bool {
 	if !common.RegisterEnabled || operation_setting.SelfUseModeEnabled {
 		return false
@@ -585,4 +696,11 @@ func isMobileRegistrationAllowed(brandSite *common.BrandSite) bool {
 		return false
 	}
 	return true
+}
+
+func isMobileRegistrationAllowedForRequest(c *gin.Context, brandSite *common.BrandSite) bool {
+	if !isMobileRegistrationAllowed(brandSite) {
+		return false
+	}
+	return anonymousPhoneLoginAvailableForRequest(c)
 }
