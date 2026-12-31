@@ -377,6 +377,13 @@ func SettleTokenDelta(userID, id int, key string, delta int) error {
 // 当结算找零或退款（delta>0）把余额加回正数时，在同一条 UPDATE 中原子恢复 Enabled：
 // 只恢复 status=Exhausted 的行，绝不触碰管理员手动禁用（Disabled）或过期（Expired）的令牌，也不增加 SQL 条数。
 func exhaustedRecoveryStatusExpr(delta int) any {
+	// 注意 GORM 按 key 字典序生成 SET 子句：remain_quota 排在 status 之前。
+	// MySQL 单表 UPDATE 从左到右逐列赋值，执行到 status 时 remain_quota 已是新值；
+	// PostgreSQL / SQLite 对同行列引用求的是语句开始前的旧值（含正在更新的列的旧快照），因此需加 delta。
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		return gorm.Expr("CASE WHEN status = ? AND unlimited_quota = ? AND remain_quota > 0 THEN ? ELSE status END",
+			common.TokenStatusExhausted, false, common.TokenStatusEnabled)
+	}
 	return gorm.Expr("CASE WHEN status = ? AND unlimited_quota = ? AND (remain_quota + ?) > 0 THEN ? ELSE status END",
 		common.TokenStatusExhausted, false, delta, common.TokenStatusEnabled)
 }

@@ -165,6 +165,7 @@ func trustTokenTestBackend(t *testing.T, dialect string, useRealRedis bool) *gor
 	require.NoError(t, model.InitLogDB())
 	common.IsMasterNode = prevMaster
 	t.Setenv("LOG_WRITER_SPOOL_DIR", t.TempDir())
+	t.Setenv("LOG_SYNC_FALLBACK_SPOOL_DIR", t.TempDir())
 
 	common.BatchUpdateEnabled = false
 	common.MemoryCacheEnabled = false
@@ -520,8 +521,8 @@ func tokenStatusEnabled() int { return common.TokenStatusEnabled }
 func TestTrustQuotaTokenGapEvidenceAmounts(t *testing.T) {
 	t.Run("H2 token pre-consume commit unknown records full token attempt", func(t *testing.T) {
 		db := trustTokenTestBackend(t, "sqlite", false)
-		spool := t.TempDir()
-		t.Setenv("LOG_WRITER_SPOOL_DIR", spool)
+		spool := os.Getenv("LOG_WRITER_SPOOL_DIR")
+		t.Cleanup(func() { resetTrustLogSpool(t) })
 
 		const tokenRemain, walletQuota = 20_000_000, 20_000_000
 		user, tok := newTrustTokenFixture(t, db, tokenRemain, walletQuota)
@@ -555,8 +556,8 @@ func TestTrustQuotaTokenGapEvidenceAmounts(t *testing.T) {
 
 	t.Run("H3 token settle failure records opposite-sign token refund direction", func(t *testing.T) {
 		db := trustTokenTestBackend(t, "sqlite", false)
-		spool := t.TempDir()
-		t.Setenv("LOG_WRITER_SPOOL_DIR", spool)
+		spool := os.Getenv("LOG_WRITER_SPOOL_DIR")
+		t.Cleanup(func() { resetTrustLogSpool(t) })
 
 		const tokenRemain, walletQuota = 15_000_000, 20_000_000
 		user, tok := newTrustTokenFixture(t, db, tokenRemain, walletQuota)
@@ -858,4 +859,21 @@ func TestTrustQuotaTokenHoldWithBatchUpdateAndRedis(t *testing.T) {
 			assertBalances(t, db, user.Id, tok.Id, walletQuota-500_000, tokenRemain-500_000, 500_000)
 		})
 	}
+}
+
+// resetTrustLogSpool 清理本测试产生的 .pending gap 文件（重命名为 .resolved 供扫描器忽略），
+// 并调用 model.StartLogWriter 触发非 ClickHouse 模式的 restoreLogGaps 复位进程内 logReplayBlocked 标志，
+// 避免后续同进程 BillingExport 等测试因 "log spool gap requires replay" 失败。
+func resetTrustLogSpool(t *testing.T) {
+	t.Helper()
+	for _, dir := range []string{os.Getenv("LOG_WRITER_SPOOL_DIR"), os.Getenv("LOG_SYNC_FALLBACK_SPOOL_DIR")} {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		files, _ := filepath.Glob(filepath.Join(dir, "log-gap-*.pending"))
+		for _, f := range files {
+			_ = os.Rename(f, f+".resolved")
+		}
+	}
+	require.NoError(t, model.StartLogWriter())
 }
