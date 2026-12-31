@@ -1,0 +1,274 @@
+package common
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+// BrandSite describes one brand domain served by this process.
+// Configured statically via APIDUO_BRAND_SITES_JSON; loaded once at startup.
+type BrandSite struct {
+	Hosts                 []string `json:"hosts"`
+	PublicOrigin          string   `json:"public_origin"`
+	SiteName              string   `json:"site_name"`
+	Logo                  string   `json:"logo"`
+	Surface               string   `json:"surface"`
+	ICPNumber             string   `json:"icp_number"`
+	AuthMethods           []string `json:"auth_methods"`
+	MobileRegisterEnabled bool     `json:"mobile_register_enabled"`
+	PasswordLoginEnabled  bool     `json:"password_login_enabled"`
+	PlanIDs               []int    `json:"plan_ids"`
+}
+
+var (
+	brandSitesOnce sync.Once
+	brandSitesList []BrandSite
+	brandSitesErr  error
+
+	brandICPRegexp = regexp.MustCompile(`^[\p{Han}]{1,6}ICP备\d{4,20}号(-\d{1,4})?$`)
+)
+
+// LoadBrandSites parses APIDUO_BRAND_SITES_JSON once per process.
+func LoadBrandSites() ([]BrandSite, error) {
+	brandSitesOnce.Do(func() {
+		raw := strings.TrimSpace(os.Getenv("APIDUO_BRAND_SITES_JSON"))
+		if raw == "" {
+			brandSitesList = nil
+			return
+		}
+		var list []BrandSite
+		if err := Unmarshal([]byte(raw), &list); err != nil {
+			brandSitesErr = fmt.Errorf("APIDUO_BRAND_SITES_JSON invalid JSON: %w", err)
+			return
+		}
+		seenHosts := make(map[string]bool)
+		for i := range list {
+			s := &list[i]
+			s.PublicOrigin = strings.TrimRight(strings.TrimSpace(s.PublicOrigin), "/")
+			s.ICPNumber = strings.TrimSpace(s.ICPNumber)
+			if len(s.Hosts) == 0 {
+				brandSitesErr = fmt.Errorf("APIDUO_BRAND_SITES_JSON[%d] hosts must not be empty", i)
+				return
+			}
+			cleanHosts := make([]string, 0, len(s.Hosts))
+			for _, h := range s.Hosts {
+				h = strings.ToLower(strings.TrimSpace(h))
+				if h == "" {
+					continue
+				}
+				if seenHosts[h] {
+					brandSitesErr = fmt.Errorf("APIDUO_BRAND_SITES_JSON duplicate host %q", h)
+					return
+				}
+				seenHosts[h] = true
+				cleanHosts = append(cleanHosts, h)
+			}
+			s.Hosts = cleanHosts
+			if !strings.HasPrefix(s.PublicOrigin, "https://") && !strings.HasPrefix(s.PublicOrigin, "http://localhost") && !strings.HasPrefix(s.PublicOrigin, "http://127.0.0.1") {
+				brandSitesErr = fmt.Errorf("APIDUO_BRAND_SITES_JSON[%d] public_origin must be https (except localhost): %s", i, s.PublicOrigin)
+				return
+			}
+			originHost := extractOriginHost(s.PublicOrigin)
+			hostMatch := false
+			for _, h := range s.Hosts {
+				if h == originHost {
+					hostMatch = true
+					break
+				}
+			}
+			if !hostMatch {
+				brandSitesErr = fmt.Errorf("APIDUO_BRAND_SITES_JSON[%d] public_origin host %q not in hosts", i, originHost)
+				return
+			}
+			if s.ICPNumber != "" && !brandICPRegexp.MatchString(s.ICPNumber) {
+				brandSitesErr = fmt.Errorf("APIDUO_BRAND_SITES_JSON[%d] invalid icp_number format", i)
+				return
+			}
+			if s.Surface == "" {
+				s.Surface = "coding"
+			}
+			if len(s.AuthMethods) == 0 {
+				s.AuthMethods = []string{"mobile"}
+			}
+			allowedMethods := map[string]bool{"mobile": true, "wechat": true, "password": true}
+			for _, m := range s.AuthMethods {
+				if !allowedMethods[m] {
+					brandSitesErr = fmt.Errorf("APIDUO_BRAND_SITES_JSON[%d] unsupported auth_method %q", i, m)
+					return
+				}
+			}
+		}
+		brandSitesList = list
+	})
+	return brandSitesList, brandSitesErr
+}
+
+// ResetBrandSitesForTest resets the cached BrandSites for unit tests.
+func ResetBrandSitesForTest() {
+	brandSitesOnce = sync.Once{}
+	brandSitesList = nil
+	brandSitesErr = nil
+}
+
+func extractOriginHost(origin string) string {
+	s := strings.TrimPrefix(origin, "https://")
+	s = strings.TrimPrefix(s, "http://")
+	if idx := strings.IndexByte(s, '/'); idx >= 0 {
+		s = s[:idx]
+	}
+	if h, _, err := net.SplitHostPort(s); err == nil {
+		return strings.ToLower(h)
+	}
+	return strings.ToLower(s)
+}
+
+// NormalizeRequestHostname strips port and lowercases a request Host header.
+func NormalizeRequestHostname(hostHeader string) string {
+	host := strings.ToLower(strings.TrimSpace(hostHeader))
+	if host == "" {
+		return ""
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		return h
+	}
+	return strings.TrimSuffix(host, ".")
+}
+
+// FindBrandSiteByHost returns the BrandSite matching the request Host header, if any.
+func FindBrandSiteByHost(hostHeader string) *BrandSite {
+	sites, err := LoadBrandSites()
+	if err != nil || len(sites) == 0 {
+		return nil
+	}
+	h := NormalizeRequestHostname(hostHeader)
+	if h == "" {
+		return nil
+	}
+	for i := range sites {
+		for _, candidate := range sites[i].Hosts {
+			if candidate == h {
+				return &sites[i]
+			}
+		}
+	}
+	return nil
+}
+
+// TrustedBrandOriginSet returns all BrandSite public_origins plus server callback origin.
+func TrustedBrandOriginSet() map[string]bool {
+	out := make(map[string]bool)
+	sites, err := LoadBrandSites()
+	if err == nil {
+		for _, s := range sites {
+			out[strings.TrimRight(s.PublicOrigin, "/")] = true
+		}
+	}
+	for _, extra := range strings.Split(os.Getenv("SESSION_COOKIE_TRUSTED_URL"), ",") {
+		extra = strings.TrimRight(strings.TrimSpace(extra), "/")
+		if extra != "" {
+			out[extra] = true
+		}
+	}
+	return out
+}
+
+// PhoneAuthSettings holds runtime-tunable anti-abuse parameters persisted under an apiduo option key.
+type PhoneAuthSettings struct {
+	SMSEnabled             bool `json:"sms_enabled"`
+	WechatEnabled          bool `json:"wechat_enabled"`
+	MobileRegisterEnabled  bool `json:"mobile_register_enabled"`
+	ResendCooldownSeconds  int  `json:"resend_cooldown_seconds"`
+	DailyPerPhoneLimit     int  `json:"daily_per_phone_limit"`
+	DailyGlobalBudgetCount int  `json:"daily_global_budget_count"`
+	DormantDaysThreshold   int  `json:"dormant_days_threshold"`
+	NewDeviceSMSRequired   bool `json:"new_device_sms_required"`
+}
+
+func DefaultPhoneAuthSettings() PhoneAuthSettings {
+	return PhoneAuthSettings{
+		SMSEnabled:             true,
+		WechatEnabled:          true,
+		MobileRegisterEnabled:  true,
+		ResendCooldownSeconds:  60,
+		DailyPerPhoneLimit:     10,
+		DailyGlobalBudgetCount: 2000,
+		DormantDaysThreshold:   90,
+		NewDeviceSMSRequired:   true,
+	}
+}
+
+// SMSAntiAbuseSettings is loaded dynamically from common.OptionMap (owned by service/model refresh).
+var (
+	phoneAuthSettingsMu sync.RWMutex
+	phoneAuthSettings   = DefaultPhoneAuthSettings()
+)
+
+func SetPhoneAuthSettings(s PhoneAuthSettings) {
+	phoneAuthSettingsMu.Lock()
+	phoneAuthSettings = s
+	phoneAuthSettingsMu.Unlock()
+}
+
+func GetPhoneAuthSettings() PhoneAuthSettings {
+	phoneAuthSettingsMu.RLock()
+	s := phoneAuthSettings
+	phoneAuthSettingsMu.RUnlock()
+	// Gate runtime availability on actual credentials presence so unconfigured deployments
+	// never break existing login pages or emit failing SMS calls.
+	pnvsReady := os.Getenv("PNVS_ACCESS_KEY_ID") != "" && os.Getenv("PNVS_SIGN_NAME") != "" && os.Getenv("PNVS_TEMPLATE_CODE") != ""
+	if os.Getenv("APIDUO_PHONE_SMS_FORCE_ENABLE") == "1" {
+		pnvsReady = true
+	}
+	s.SMSEnabled = s.SMSEnabled && pnvsReady
+	wechatReady := os.Getenv("WECHAT_OPEN_APP_ID") != "" && os.Getenv("WECHAT_OPEN_APP_SECRET") != ""
+	s.WechatEnabled = s.WechatEnabled && wechatReady
+	return s
+}
+
+// GetPhoneAuthAdminSettings returns the raw admin-configured toggles (without
+// credential-readiness masking). Sandbox-enabled requests use this so sandbox mode
+// only opens modules on sandbox-allowed hosts, never globally on production domains.
+func GetPhoneAuthAdminSettings() PhoneAuthSettings {
+	phoneAuthSettingsMu.RLock()
+	defer phoneAuthSettingsMu.RUnlock()
+	return phoneAuthSettings
+}
+
+// AuthSandboxEnabled reports whether the local/external-review sandbox channel is
+// explicitly enabled via APIDUO_AUTH_SANDBOX=1. Callers MUST still verify request
+// host allowlisting with IsSandboxHostAllowed before using sandbox behaviors.
+func AuthSandboxEnabled() bool {
+	return strings.TrimSpace(os.Getenv("APIDUO_AUTH_SANDBOX")) == "1"
+}
+
+// IsSandboxHostAllowed restricts sandbox mode to loopback hosts plus explicitly
+// listed APIDUO_AUTH_SANDBOX_HOSTS entries (so a production domain can never
+// accidentally accept sandbox codes or simulated WeChat identities).
+func IsSandboxHostAllowed(hostHeader string) bool {
+	if !AuthSandboxEnabled() {
+		return false
+	}
+	h := NormalizeRequestHostname(hostHeader)
+	if h == "localhost" || h == "127.0.0.1" || h == "::1" {
+		return true
+	}
+	for _, item := range strings.Split(os.Getenv("APIDUO_AUTH_SANDBOX_HOSTS"), ",") {
+		item = strings.ToLower(strings.TrimSpace(item))
+		if item != "" && item == h {
+			return true
+		}
+	}
+	return false
+}
+
+func PhoneDormantCutoffUnix(days int) int64 {
+	if days <= 0 {
+		days = 90
+	}
+	return time.Now().Add(-time.Duration(days) * 24 * time.Hour).Unix()
+}

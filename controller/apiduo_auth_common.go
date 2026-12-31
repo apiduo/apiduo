@@ -1,0 +1,556 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/gin-gonic/gin"
+)
+
+const (
+	apiduoPhoneOptionKey = "ApiduoPhoneAuthSettings"
+	phoneMaxBodyBytes    = 16 * 1024
+	phoneDormantDaysDef  = 90
+)
+
+var (
+	cookieIDPattern           = regexp.MustCompile(`^[A-Za-z0-9]{8}$`)
+	errAuthFlowBad            = errors.New("Authentication flow expired or invalid. Please start again.")
+	errResponseAlreadyWritten = errors.New("response already written")
+)
+
+func recordSMSFlowFailedAttempt(rawToken string, match model.AuthFlowMatch, currentPayload string, maxAttempts int) (int, bool) {
+	cur := currentPayload
+	for range 4 {
+		var p smsFlowPayload
+		if common.Unmarshal([]byte(cur), &p) != nil {
+			return maxAttempts, true
+		}
+		p.FailedAttempts++
+		if p.FailedAttempts >= maxAttempts {
+			return p.FailedAttempts, true
+		}
+		nb, _ := common.Marshal(p)
+		ok, err := model.UpdateAuthFlowPayload(rawToken, match, cur, string(nb))
+		if err == nil && ok {
+			return p.FailedAttempts, false
+		}
+		f2, err := model.GetAuthFlow(rawToken, match)
+		if err != nil || f2 == nil {
+			return maxAttempts, true
+		}
+		cur = f2.Payload
+	}
+	return maxAttempts, true
+}
+
+func randomCookieID() (string, error) {
+	for range 4 {
+		s := common.GetRandomString(8)
+		if validCookieID(s) {
+			return s, nil
+		}
+	}
+	return "", errors.New("failed to generate cookie id")
+}
+
+func validCookieID(s string) bool {
+	return cookieIDPattern.MatchString(s)
+}
+
+func isPlainHTTPLoopbackRequest(c *gin.Context) bool {
+	if c == nil || c.Request == nil || c.Request.TLS != nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https") {
+		return false
+	}
+	h := common.NormalizeRequestHostname(c.Request.Host)
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+// apiduoAuthCookieWireName maps __Host- cookies to a non-prefixed local name ONLY on
+// plain-HTTP loopback requests (browsers refuse to store __Host- cookies without Secure).
+// On HTTPS / production this always returns the original __Host- name unchanged.
+func apiduoAuthCookieWireName(c *gin.Context, name string) string {
+	if strings.HasPrefix(name, "__Host-") && isPlainHTTPLoopbackRequest(c) {
+		return "ap_local_" + strings.TrimPrefix(name, "__Host-")
+	}
+	return name
+}
+
+func setApiduoAuthCookie(c *gin.Context, name, value string, maxAge int, httpOnly bool) {
+	secure := !isPlainHTTPLoopbackRequest(c)
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     apiduoAuthCookieWireName(c, name),
+		Value:    value,
+		Path:     "/",
+		MaxAge:   maxAge,
+		Secure:   secure,
+		HttpOnly: httpOnly,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func readApiduoCookie(c *gin.Context, name string) string {
+	v, err := c.Cookie(apiduoAuthCookieWireName(c, name))
+	if err != nil {
+		return ""
+	}
+	return v
+}
+
+func strictAuthJSON(c *gin.Context, dst any) bool {
+	withSandboxContext(c)
+	ct := c.GetHeader("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil || mediaType != "application/json" {
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"success": false, "message": "Content-Type must be application/json"})
+		return false
+	}
+	if !checkAuthOrigin(c) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Origin not allowed"})
+		return false
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, phoneMaxBodyBytes)
+	if err := common.DecodeJsonBody(c.Request.Body, dst); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return false
+	}
+	return true
+}
+
+func checkAuthOrigin(c *gin.Context) bool {
+	origin := strings.TrimRight(strings.TrimSpace(c.GetHeader("Origin")), "/")
+	if origin == "" {
+		return true
+	}
+	allowed := common.TrustedBrandOriginSet()
+	if allowed[origin] {
+		return true
+	}
+	if site := common.FindBrandSiteByHost(c.Request.Host); site != nil && site.PublicOrigin == origin {
+		return true
+	}
+	if origin == "https://passport.tokenduo.cn" {
+		return true
+	}
+	// Same-origin requests (Origin host:port equals request Host) are always same-site.
+	if u, err := url.Parse(origin); err == nil && strings.EqualFold(u.Host, c.Request.Host) {
+		return true
+	}
+	return false
+}
+
+func brandPublicOriginForRequest(c *gin.Context) string {
+	if c != nil && c.Request != nil {
+		if withSandboxContext(c) || common.IsSandboxHostAllowed(c.Request.Host) {
+			return requestOriginForCallback(c)
+		}
+		if site := common.FindBrandSiteByHost(c.Request.Host); site != nil {
+			return strings.TrimRight(site.PublicOrigin, "/")
+		}
+		host := common.NormalizeRequestHostname(c.Request.Host)
+		if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+			return requestOriginForCallback(c)
+		}
+		if common.ApiduoSurfaceForHost(c.Request.Host) == common.SurfaceCoding {
+			if o := strings.TrimRight(common.ApiduoCodingPublicOrigin(), "/"); o != "" {
+				return o
+			}
+		}
+	}
+	return "https://passport.tokenduo.cn"
+}
+
+func requireSessionIdentity(c *gin.Context) (model.AuthSessionIdentity, bool) {
+	identity, ok := middleware.GetSessionAuthIdentity(c)
+	if !ok || c.GetBool("use_access_token") {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Browser session required"))
+		return model.AuthSessionIdentity{}, false
+	}
+	if _, isPATSession := model.ParseAccessTokenSessionID(identity.SessionID); isPATSession {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Browser session required"))
+		return model.AuthSessionIdentity{}, false
+	}
+	return model.AuthSessionIdentity(identity), true
+}
+
+// withSandboxContext attaches sandbox capability to the request context only when
+// the server has APIDUO_AUTH_SANDBOX=1 AND the request Host is loopback (or explicitly
+// listed in APIDUO_AUTH_SANDBOX_HOSTS).
+func withSandboxContext(c *gin.Context) bool {
+	if c == nil || c.Request == nil {
+		return false
+	}
+	if common.IsSandboxHostAllowed(c.Request.Host) {
+		if !service.IsAuthSandboxContext(c.Request.Context()) {
+			c.Request = c.Request.WithContext(service.WithAuthSandbox(c.Request.Context()))
+		}
+		return true
+	}
+	return false
+}
+
+func requestOriginForCallback(c *gin.Context) string {
+	scheme := "https"
+	if c.Request.TLS == nil {
+		scheme = "http"
+	}
+	if proto := c.GetHeader("X-Forwarded-Proto"); proto == "https" || proto == "http" {
+		scheme = proto
+	}
+	return scheme + "://" + c.Request.Host
+}
+
+func writeAuthFlowError(c *gin.Context, err error) {
+	if err == nil || errors.Is(err, errResponseAlreadyWritten) {
+		return
+	}
+	if errors.Is(err, model.ErrAuthFlowInvalid) || errors.Is(err, model.ErrAuthFlowExpired) || errors.Is(err, model.ErrAuthFlowConsumed) || errors.Is(err, errAuthFlowBad) {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "code": "auth_flow_invalid", "message": "Authentication session expired. Please try again."})
+		return
+	}
+	if errors.Is(err, service.ErrSMSTooFrequent) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrSMSDailyLimit) || errors.Is(err, service.ErrSMSBudgetExhausted) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrSMSAuthUnavailable) {
+		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage(err.Error()))
+		return
+	}
+	if errors.Is(err, model.ErrMobileAlreadyBound) || errors.Is(err, model.ErrWechatAlreadyBound) || errors.Is(err, model.ErrExternalIdentityAlreadyClaimed) {
+		common.ApiErrorStatus(c, http.StatusConflict, common.NewMessage(err.Error()))
+		return
+	}
+	if errors.Is(err, model.ErrLastLoginMethod) {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Add another login method before unlinking this account."))
+		return
+	}
+	if errors.Is(err, service.ErrPowRequired) {
+		c.JSON(http.StatusOK, gin.H{"success": false, "code": "pow_required", "message": err.Error()})
+		return
+	}
+	if errors.Is(err, service.ErrCaptchaRejected) {
+		c.JSON(http.StatusOK, gin.H{"success": false, "code": "captcha_rejected", "message": err.Error()})
+		return
+	}
+	common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(err.Error()))
+}
+
+func writeAuthFlowSuccess(c *gin.Context, data any) {
+	setAuthNoStore(c)
+	common.ApiSuccess(c, data)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PhoneAuth runtime settings (persisted under own option key via model.MutateOption)
+// ─────────────────────────────────────────────────────────────────────────────
+
+func refreshPhoneAuthSettings() {
+	common.OptionMapRWMutex.RLock()
+	raw := common.OptionMap[apiduoPhoneOptionKey]
+	common.OptionMapRWMutex.RUnlock()
+	cfg := common.DefaultPhoneAuthSettings()
+	if strings.TrimSpace(raw) != "" {
+		_ = common.Unmarshal([]byte(raw), &cfg)
+	}
+	if cfg.ResendCooldownSeconds <= 0 {
+		cfg.ResendCooldownSeconds = 60
+	}
+	if cfg.DailyPerPhoneLimit <= 0 {
+		cfg.DailyPerPhoneLimit = 10
+	}
+	if cfg.DailyGlobalBudgetCount <= 0 {
+		cfg.DailyGlobalBudgetCount = 2000
+	}
+	if cfg.DormantDaysThreshold <= 0 {
+		cfg.DormantDaysThreshold = phoneDormantDaysDef
+	}
+	common.SetPhoneAuthSettings(cfg)
+}
+
+func init() {
+	// Refresh from OptionMap after model.InitOptionMap runs.
+	go func() {
+		for {
+			refreshPhoneAuthSettings()
+			time.Sleep(30 * time.Second)
+		}
+	}()
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Preflight checks
+// ─────────────────────────────────────────────────────────────────────────────
+
+func ApiduoPhoneAuthPreflight() error {
+	cfg := common.GetPhoneAuthSettings()
+	if !cfg.SMSEnabled && !cfg.WechatEnabled {
+		return nil
+	}
+	if strings.TrimSpace(common.SessionSecret) == "" {
+		return errors.New("SESSION_SECRET must be explicitly configured")
+	}
+	if cfg.SMSEnabled {
+		if !common.RedisEnabled || common.RDB == nil {
+			return errors.New("SMS login requires REDIS_CONN_STRING (Redis enabled)")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		err := common.RDB.Ping(ctx).Err()
+		cancel()
+		if err != nil {
+			return errors.New("SMS login Redis ping failed")
+		}
+		if strings.TrimSpace(os.Getenv("APIDUO_PHONE_PEPPER")) == "" {
+			return errors.New("APIDUO_PHONE_PEPPER is required when SMS login is enabled")
+		}
+	}
+	return nil
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SMS send orchestration shared by all send endpoints (SQL Intent + SchemeName isolation)
+// ─────────────────────────────────────────────────────────────────────────────
+
+type smsFlowPayload struct {
+	PhoneE164        string `json:"phone_e164"`
+	SubjectHash      string `json:"subject_hash"`
+	Gen              int64  `json:"gen"`
+	FailedAttempts   int    `json:"failed_attempts"`
+	CookieID         string `json:"cookie_id"`
+	PurposeKey       string `json:"purpose_key"`
+	SchemeName       string `json:"scheme_name"`
+	ParentPendingID  string `json:"parent_pending_id,omitempty"`
+	ParentDeviceID   string `json:"parent_device_id,omitempty"`
+	RequesterUserID  int    `json:"requester_user_id,omitempty"`
+	RequesterSession string `json:"requester_session,omitempty"`
+	InviteCode       string `json:"invite_code,omitempty"`
+}
+
+func purposeKeyForSMSIntent(intent string) (dbPurpose, scheme, genPurpose string) {
+	switch intent {
+	case model.PhoneSceneLogin:
+		return model.AuthFlowPurposeApiduoSMS, service.PhoneSchemeLogin, "login"
+	case model.PhoneSceneWechatBind:
+		return model.AuthFlowPurposeApiduoSMS, service.PhoneSchemeWxBind, "wxbind"
+	case model.PhoneSceneBind:
+		return model.AuthFlowPurposeApiduoSMS, service.PhoneSchemeBind, "bind"
+	case model.PhoneScenePhoneRebind:
+		return model.AuthFlowPurposeApiduoSMS, service.PhoneSchemeRebind, "rebind"
+	case model.PhoneSceneStepUp:
+		return model.AuthFlowPurposeStepUpSMS, service.PhoneSchemeStepUp, "stepup"
+	case model.PhoneSceneDeviceSMS:
+		return model.AuthFlowPurposeDeviceSMS, service.PhoneSchemeDevice, "device"
+	}
+	return model.AuthFlowPurposeApiduoSMS, service.PhoneSchemeLogin, "login"
+}
+
+func schemeForIntent(intent string) string {
+	_, scheme, _ := purposeKeyForSMSIntent(intent)
+	return scheme
+}
+
+func sendSMSFlowForScene(c *gin.Context, phoneE164, intent, cookiePrefix string, meta smsFlowPayload) (string, string, error) {
+	withSandboxContext(c)
+	refreshPhoneAuthSettings()
+	dbPurpose, scheme, genPurpose := purposeKeyForSMSIntent(intent)
+	cfg := common.GetPhoneAuthSettings()
+	smsEnabled := cfg.SMSEnabled
+	if service.IsAuthSandboxContext(c.Request.Context()) {
+		smsEnabled = common.GetPhoneAuthAdminSettings().SMSEnabled
+	}
+	if !smsEnabled {
+		return "", "", service.ErrSMSAuthUnavailable
+	}
+	clientIP := c.ClientIP()
+	release, err := service.ReserveSMSQuota(c.Request.Context(), phoneE164, scheme, clientIP)
+	if err != nil {
+		return "", "", err
+	}
+	err = service.SendSMSVerificationCode(c.Request.Context(), phoneE164, scheme)
+	if err != nil {
+		release()
+		return "", "", service.ErrSMSAuthUnavailable
+	}
+	gen, err := service.IncrSMSGeneration(c.Request.Context(), genPurpose, phoneE164)
+	if err != nil {
+		release()
+		return "", "", service.ErrSMSAuthUnavailable
+	}
+	cookieID, err := randomCookieID()
+	if err != nil {
+		release()
+		return "", "", err
+	}
+	meta.PhoneE164 = phoneE164
+	meta.SubjectHash = model.MobileSubjectHash(phoneE164)
+	meta.Gen = gen
+	meta.FailedAttempts = 0
+	meta.CookieID = cookieID
+	meta.PurposeKey = genPurpose
+	meta.SchemeName = scheme
+	payloadBytes, err := common.Marshal(meta)
+	if err != nil {
+		release()
+		return "", "", err
+	}
+	token, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
+		Purpose:   dbPurpose,
+		Intent:    intent,
+		UserId:    meta.RequesterUserID,
+		SessionId: meta.RequesterSession,
+		Payload:   string(payloadBytes),
+		ExpiresAt: time.Now().Add(5 * time.Minute),
+	})
+	if err != nil {
+		release()
+		return "", "", err
+	}
+	if cookiePrefix != "" {
+		setApiduoAuthCookie(c, cookiePrefix+cookieID, token, 300, true)
+	}
+	return cookieID, token, nil
+}
+
+func smsAvailableForRequest(c *gin.Context) bool {
+	withSandboxContext(c)
+	if service.IsAuthSandboxContext(c.Request.Context()) {
+		return common.GetPhoneAuthAdminSettings().SMSEnabled
+	}
+	return common.GetPhoneAuthSettings().SMSEnabled
+}
+
+func wechatAvailableForRequest(c *gin.Context) bool {
+	withSandboxContext(c)
+	if service.IsAuthSandboxContext(c.Request.Context()) {
+		return common.GetPhoneAuthAdminSettings().WechatEnabled
+	}
+	return common.GetPhoneAuthSettings().WechatEnabled && service.WechatAppIDFromEnv() != ""
+}
+
+func smsResendCooldownSeconds() int {
+	refreshPhoneAuthSettings()
+	sec := common.GetPhoneAuthSettings().ResendCooldownSeconds
+	if sec <= 0 {
+		return 60
+	}
+	return sec
+}
+
+// sandboxDebugFields returns debug_code only for sandbox-enabled loopback/allowlisted hosts.
+func sandboxDebugFields(c *gin.Context, phoneE164, scheme string) gin.H {
+	if !withSandboxContext(c) {
+		return nil
+	}
+	code := service.SandboxSMSDebugCode(phoneE164, scheme)
+	if code == "" {
+		return gin.H{"sandbox_mode": true}
+	}
+	return gin.H{"sandbox_mode": true, "debug_code": code}
+}
+
+// verifySMSFlowShared runs local flow + Cookie + generation check, CAS failed_attempts increment,
+// PNVS cloud verification, and final pre-commit generation re-check.
+// Returns verified payload on success. It never consumes the flow in DB (caller consumes inside its own business transaction).
+func verifySMSFlowShared(c *gin.Context, rawToken string, match model.AuthFlowMatch, cookiePrefix, flowID, code string) (*smsFlowPayload, error) {
+	if rawToken == "" || flowID == "" || strings.TrimSpace(code) == "" {
+		return nil, errAuthFlowBad
+	}
+	if match.Intent == model.PhoneSceneStepUp {
+		// step-up sms uses its own purpose
+		match.Purpose = model.AuthFlowPurposeStepUpSMS
+	}
+	flow, err := model.GetAuthFlow(rawToken, match)
+	if err != nil {
+		return nil, errAuthFlowBad
+	}
+	var p smsFlowPayload
+	if common.Unmarshal([]byte(flow.Payload), &p) != nil || p.CookieID != flowID || p.FailedAttempts >= 5 {
+		if p.FailedAttempts >= 5 {
+			model.MarkAuthFlowConsumedBestEffort(rawToken, match.Purpose)
+		}
+		return nil, errAuthFlowBad
+	}
+	clientIP := c.ClientIP()
+	if service.IsSMSVerifySourceBlocked(p.PhoneE164, clientIP) {
+		return nil, service.ErrSMSTooFrequent
+	}
+	// Cloud verification first (3.5s timeout): transient cloud/network errors do NOT burn user attempts.
+	cctx, cancel := context.WithTimeout(c.Request.Context(), 3500*time.Millisecond)
+	res := service.CheckSMSVerificationCode(cctx, p.PhoneE164, code, p.SchemeName)
+	cancel()
+	if res.Err != nil {
+		return nil, common.NewMessage("SMS verification service temporarily unavailable. Please retry.")
+	}
+	if !res.Pass {
+		service.RecordSMSVerifyFailure(p.PhoneE164, clientIP)
+		attempts, exhausted := recordSMSFlowFailedAttempt(rawToken, match, flow.Payload, 5)
+		if exhausted || attempts >= 5 {
+			model.MarkAuthFlowConsumedBestEffort(rawToken, match.Purpose)
+			return nil, errAuthFlowBad
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"success":         false,
+			"code":            "invalid_sms_code",
+			"remaining_tries": max(0, 5-attempts),
+			"message":         "Verification code incorrect",
+		})
+		return nil, errResponseAlreadyWritten
+	}
+	// Re-check generation right before business transaction to close the TOCTOU window.
+	latestGen, err := service.GetSMSGeneration(context.Background(), p.PurposeKey, p.PhoneE164)
+	if err != nil || latestGen != p.Gen {
+		model.MarkAuthFlowConsumedBestEffort(rawToken, match.Purpose)
+		return nil, errAuthFlowBad
+	}
+	service.ClearSMSVerifyFailures(p.PhoneE164, clientIP)
+	return &p, nil
+}
+
+func handleSMSPassThenRollback(token, dbPurpose, phoneE164, schemeName string, userID int) {
+	model.MarkAuthFlowConsumedBestEffort(token, dbPurpose)
+	// Release cooldown for this specific scheme so user can immediately request a fresh code.
+	service.ReleasePhoneCooldown(phoneE164, schemeName)
+	if userID > 0 {
+		model.RecoverUserAuthFence(userID)
+	}
+}
+
+func respondRetrySendCode(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"success": false,
+		"code":    "retry_send_code",
+		"message": "Operation conflicted with another request. Please request a new verification code.",
+	})
+}
+
+func isMobileRegistrationAllowed(brandSite *common.BrandSite) bool {
+	if !common.RegisterEnabled || operation_setting.SelfUseModeEnabled {
+		return false
+	}
+	cfg := common.GetPhoneAuthSettings()
+	if !cfg.MobileRegisterEnabled {
+		return false
+	}
+	if brandSite != nil && !brandSite.MobileRegisterEnabled {
+		return false
+	}
+	return true
+}

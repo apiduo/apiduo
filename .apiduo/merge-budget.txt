@@ -1787,3 +1787,15 @@ files	494
 blocks	2442
 added	28396
 deleted	8922
+# 2026-12-31 Passport P1 手机/微信登录补全登记：
+# 1) files 494->495 与 deleted 8922->8940 来自基线后已合入 HEAD 的并行提交
+#    （e73ce42ae 设置元数据拆出 section-meta、6c7444d81 移除 web/src AGPL 头），非本轮新增删除；
+# 2) 本轮仅新增 2 个上游文件挂接点（均在文件末尾 APIDUO 块内，0 删除上游行，单文件块数 2 远低于 ≤3 约束）：
+#    - web/src/features/system-settings/site/section-registry.tsx（+2 blocks / +10 added）：
+#      按 CONVENTIONS「后台设置页须登记」硬约束，在 SITE_SECTIONS 末尾注册 phone-auth 分区（id/标题/build 不可拆）。
+#    - web/src/features/security/index.tsx（+2 blocks / +6 added）：
+#      在「Login & Authentication -> Account Bindings」卡片内挂载手机与微信安全入口卡片，使非 coding 门面（full 站点）也能进入解绑/换绑。
+files	495
+blocks	2446
+added	28412
+deleted	8940

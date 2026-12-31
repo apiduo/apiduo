@@ -598,6 +598,9 @@ var codingPlanSQLiteTableColumns = []struct {
 // 不经过 GORM AutoMigrate，新列只能在这里按 PRAGMA table_info 的差集补齐。
 // 三库都在 Task 自动迁移后补齐重试扫描索引。
 func EnsureCodingPlanSchema() error {
+	if err := MigrateApiduoAuthTables(); err != nil {
+		return err
+	}
 	const index = "idx_tasks_pending_id"
 	m := DB.Migrator()
 	if m.HasTable(&Task{}) && !m.HasIndex(&Task{}, index) {

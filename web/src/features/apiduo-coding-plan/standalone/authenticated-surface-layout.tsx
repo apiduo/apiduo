@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { AuthenticatedLayout } from '@/components/layout'
+import { AuthHandoffBridge } from '@/features/apiduo-auth/handoff-bridge'
 
 import { useCodingSurface } from '../lib/surface'
 import { CodingStandaloneLayout } from './coding-shell'
@@ -26,6 +27,14 @@ import { CodingStandaloneLayout } from './coding-shell'
  */
 export function AuthenticatedSurfaceLayout() {
   const surface = useCodingSurface()
-  if (surface === 'coding') return <CodingStandaloneLayout />
-  return <AuthenticatedLayout />
+  return (
+    <>
+      <AuthHandoffBridge />
+      {surface === 'coding' ? (
+        <CodingStandaloneLayout />
+      ) : (
+        <AuthenticatedLayout />
+      )}
+    </>
+  )
 }

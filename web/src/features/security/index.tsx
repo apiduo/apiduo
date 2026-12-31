@@ -3,6 +3,9 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout/components/section-page-layout'
+// APIDUO:phone-auth-security:BEGIN
+import { PhoneWechatSecurityEntryCard } from '@/features/apiduo-auth/security-entry-card'
+// APIDUO:phone-auth-security:END
 import { Button } from '@/components/ui/button'
 import {
   Empty,
@@ -80,6 +83,9 @@ export function Security() {
               disableHoverEffect
             >
               <AccountBindings profile={profile} onUpdate={refreshProfile} />
+              {/* APIDUO:phone-auth-security:BEGIN */}
+              <PhoneWechatSecurityEntryCard />
+              {/* APIDUO:phone-auth-security:END */}
             </TitledCard>
           </section>
           <section aria-labelledby='security-access' className='space-y-4'>

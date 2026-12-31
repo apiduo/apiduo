@@ -48,11 +48,12 @@ import { useTranslation } from 'react-i18next'
 
 import { NavLinkItem } from '@/components/layout/components/nav-link-item'
 import { apiduoAppearanceQueryOptions } from '@/features/apiduo-appearance/hooks'
+import { AuthHandoffBridge } from '@/features/apiduo-auth/handoff-bridge'
+import { ApiduoAuthPanel } from '@/features/apiduo-auth/login-panel'
 import { TermsFooter } from '@/features/auth/components/terms-footer'
 // APIDUO:signup-guard:BEGIN
 import { registrationAvailability } from '@/features/auth/lib/registration-availability'
 // APIDUO:signup-guard:END
-import { UserAuthForm } from '@/features/auth/sign-in/components/user-auth-form'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 
@@ -833,7 +834,8 @@ export function ApiduoSignIn() {
               {t('Sign in to your account to continue')}
             </p>
 
-            <UserAuthForm redirectTo={redirect} />
+            <ApiduoAuthPanel redirectTo={redirect} />
+            <AuthHandoffBridge />
 
             {status && registrationAvailability(status).any && (
               <p className='al-card__foot'>

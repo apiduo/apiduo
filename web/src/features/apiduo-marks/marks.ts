@@ -24,6 +24,7 @@ import {
   Layers,
   PanelsTopLeft,
   Plug,
+  Smartphone,
   Sparkles,
 } from 'lucide-react'
 
@@ -133,6 +134,7 @@ const APIDUO_SETTINGS_SECTIONS: ReadonlySet<string> = new Set([
   'plaza',
   // Coding Plan subscription plans: coding-only fields and the global switch.
   'coding-plan',
+  'phone-auth',
 ])
 
 /**
@@ -155,6 +157,7 @@ const APIDUO_SETTINGS_SECTION_ICONS: Record<string, LucideIcon> = {
   plaza: ImageIcon,
   // A plan stacks quota windows / concurrency / model lists: layers fits.
   'coding-plan': Layers,
+  'phone-auth': Smartphone,
 }
 
 export function apiduoSettingsSectionIcon(

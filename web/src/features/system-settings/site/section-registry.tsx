@@ -31,6 +31,9 @@ import { ObservabilitySection } from './observability-section'
 // APIDUO:plaza-settings:BEGIN
 import { PlazaSettingsSection } from './plaza-settings-section'
 // APIDUO:plaza-settings:END
+// APIDUO:phone-auth-settings:BEGIN
+import { PhoneAuthSettingsSection } from '@/features/apiduo-auth/admin/phone-auth-settings-section'
+// APIDUO:phone-auth-settings:END
 
 const SITE_SECTIONS = [
   {
@@ -154,6 +157,13 @@ const SITE_SECTIONS = [
     build: () => <CodingPlanSettingsSection />,
   },
   // APIDUO:coding-plan-settings:END
+  // APIDUO:phone-auth-settings:BEGIN
+  {
+    id: 'phone-auth',
+    titleKey: 'Phone & WeChat login',
+    build: () => <PhoneAuthSettingsSection />,
+  },
+  // APIDUO:phone-auth-settings:END
 ] as const
 
 export type SiteSectionId = (typeof SITE_SECTIONS)[number]['id']

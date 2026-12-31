@@ -117,6 +117,11 @@ func UserListPublicCodingPlans(c *gin.Context) {
 // CodingPublicOriginForRequest 返回 coding 门面对外公开 origin：
 // 优先 APIDUO_CODING_PUBLIC_ORIGIN，其次 server_address，最后按请求 Host 推导。
 func CodingPublicOriginForRequest(c *gin.Context) string {
+	if c != nil && c.Request != nil {
+		if site := common.FindBrandSiteByHost(c.Request.Host); site != nil && site.PublicOrigin != "" {
+			return site.PublicOrigin
+		}
+	}
 	if origin := common.ApiduoCodingPublicOrigin(); origin != "" {
 		return origin
 	}

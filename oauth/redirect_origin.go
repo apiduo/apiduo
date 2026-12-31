@@ -14,6 +14,11 @@ import (
 // 最后按请求 scheme+host 回落；其余请求（含未配置的 Host）一律使用 ServerAddress，
 // 避免任意 Host 头污染 redirect_uri。
 func RedirectBaseForRequest(c *gin.Context) string {
+	if c != nil && c.Request != nil {
+		if site := common.FindBrandSiteByHost(c.Request.Host); site != nil && site.PublicOrigin != "" {
+			return site.PublicOrigin
+		}
+	}
 	server := strings.TrimRight(strings.TrimSpace(system_setting.ServerAddress), "/")
 	if c == nil || c.Request == nil || common.ApiduoSurfaceForHost(c.Request.Host) != common.SurfaceCoding {
 		return server

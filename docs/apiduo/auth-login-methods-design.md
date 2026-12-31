@@ -1,6 +1,7 @@
 # 登录/注册改造：手机验证码与微信登录
 
-> 状态：设计稿（未动代码）
+> **【已被取代】** 2026-12-30 起请以 `docs/apiduo/phone-wechat-auth-solution-2026-12-30.md` 为准（含最新代码核查、旧稿勘误、Login CSRF 防护、step-up 闭环与 ASVS 5.0.0 对照）。
+> 状态：历史设计稿（未动代码；部分前提如验证码 Redis 存储、注册入口隐藏、邮箱无唯一保护已与当前代码不符）
 > 日期：2026-11-30
 > 关联：`web/src/features/apiduo-login/`、`web/src/features/auth/`、`controller/user.go`、`service/auth_session*`
 > 原型：`docs/apiduo/assets/auth-login-methods-prototype.html`

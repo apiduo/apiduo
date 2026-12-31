@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { CreditCard, LogOut, Menu, ShieldCheck } from 'lucide-react'
+import { CreditCard, KeyRound, LogOut, Menu, ShieldCheck } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -32,6 +32,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { AccountSecurityDialog } from '@/features/apiduo-auth/account-security-dialog'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { useUserDisplay } from '@/hooks/use-user-display'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
@@ -57,6 +58,7 @@ export function CodingStandaloneLayout() {
   const user = useAuthStore((state) => state.auth.user)
   const { displayName: userName } = useUserDisplay(user)
   const [signOutOpen, setSignOutOpen] = useState(false)
+  const [phoneAuthOpen, setPhoneAuthOpen] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
@@ -149,6 +151,10 @@ export function CodingStandaloneLayout() {
                   <ShieldCheck className='size-4' />
                   {t('Security & Access')}
                 </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setPhoneAuthOpen(true)}>
+                  <KeyRound className='size-4' />
+                  {t('Phone & WeChat login')}
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   variant='destructive'
@@ -193,6 +199,10 @@ export function CodingStandaloneLayout() {
       </footer>
 
       <SignOutDialog open={signOutOpen} onOpenChange={setSignOutOpen} />
+      <AccountSecurityDialog
+        open={phoneAuthOpen}
+        onOpenChange={setPhoneAuthOpen}
+      />
     </div>
   )
 }

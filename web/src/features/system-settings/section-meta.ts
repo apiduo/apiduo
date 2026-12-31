@@ -137,4 +137,7 @@ export const {
   mcp: 'MCP',
   plaza: 'Model plaza',
   'coding-plan': 'Coding Plan',
+  // APIDUO:phone-auth-settings:BEGIN
+  'phone-auth': 'Phone & WeChat login',
+  // APIDUO:phone-auth-settings:END
 })
