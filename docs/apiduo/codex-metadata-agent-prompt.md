@@ -91,26 +91,34 @@ curl -sS --max-time 30 -H "Authorization: Bearer $APIDUO_PAT" \
 #### 6.1 四桶健康度与缺口分析
 
 - 接口：`GET $BASE/api/apiduo/model-authoring/gaps?view=metadata-health`
+  - 注意：只有 `view=metadata-health` 支持 `search` 关键词参数；其它视图如 `view=operations` **不支持 `search`**（传了会忽略并返回全部），查 `view=operations` 时请拉取后用 `model_id` 在本地过滤。
 - 查询参数：
   - `bucket`：四选一（`ready`、`needs_facts`、`needs_review`、`misclassified`），不传或传空字符串表示全部；
   - `search`：模型名包含的子串（不区分大小写）；
   - `limit`（1–200，默认 50）、`offset`（默认 0）。
 - 返回 `data`：`buckets`（四个桶各自的全局总数，**不受当前筛选条件影响**）、`items`（本页模型列表）、`total`（当前筛选条件下的总数）、`limit`、`offset`。
-- 每条 `item` 含：`model_id`（数字）、`model_name`、`kind`、`bucket`、`reasons`（字符串数组）、`operations`（已发布操作名列表）、`sources`、`template_id`、`contract_revision`、`diagnostics`（可选）。
+- 每条 `item` 含：`model_id`（数字）、`model_name`、`kind`、`bucket`、`reasons`（字符串数组）；可选字段（**仅在有值时出现，读取用 `.get()`，不要直接键索引**）：`operations`（已发布操作名列表）、`sources`、`template_id`、`contract_revision`、`endpoints`、`output_modalities`、`diagnostics`。
 - 常见 `reasons` 与处理建议：
   - `contract_ready`：就绪，无需处理。
   - `no_publishable_contract`：无已发布契约。注意 `kind == "tool"` 的专用工具（如超分、去水印）按设计**不生成 `images.generate` 契约**，不要盲目给它们补生图契约；只有 `kind == "model"` 且确实提供生成/对话能力的模型才补契约。
   - `missing_size_facts` / `missing_reference_limit_facts` / `missing_resolution_duration_facts`：模板推导契约缺少尺寸/参考图上限/视频分辨率时长事实 → 适合给模型保存一个显式契约来收敛参数枚举。
+  - **`ready` / `contract_ready` 的含义边界（实测重要提示）**：一旦模型保存了显式契约（`source == "contract"`）且没有诊断告警或过期，四桶就会把它归为 `ready` / `contract_ready`——**这不保证每一项核心参数事实（如 `size.enum` 或 `image.max_items`）都已经声明**！如果治理目标是补齐具体参数（例如 `size` 只允许特定几档），验收时必须额外回读 `mcp_parameters` / `effective` 中目标参数的真实值，不能只看桶从 `needs_facts` 变成了 `ready` 就收工。
   - `contract_outdated`：已保存契约的模板版本过旧 → 查看最新模板迁移到新模板版本。
   - `diagnostic_warning`：契约解析有告警（看 `diagnostics` 里的 `code`，例如 `OPERATION_UNCONFIRMED` 或 `PROTOCOL_CONVERSION_LOSS`）→ 通常是渠道 `advanced_routes` 声明了非原生路由；优先通过主档 `endpoints` 声明或显式契约收敛发布范围，若必须改渠道需向用户说明。
   - `tool_with_generation_contract` / `image_contract_without_image_endpoint` / `non_image_modality_with_image_contract`：归类异常（misclassified）→ 修正主档 `kind`/`output_modalities`/`endpoints`，或删除错误的显式契约。
 
 #### 6.2 模型主档 CRUD（`/api/models`）
 
-1. **搜索模型（管理后台视角）**：
-   `GET $BASE/api/models/?search=<关键词>&page=1&page_size=20`
-   - **注意尾斜杠**：带斜杠的 `/api/models/` 返回 `data` 为分页对象 `{"items": [...], "total": N, ...}`；不带斜杠的 `/api/models` 返回 `data` 为数组（结构不同，不要混用）。做管理分页请固定用 `GET /api/models/`。
-2. **按 ID 查详情**：`GET $BASE/api/models/{id}` → `data` 为该模型完整对象（含 `id`, `model_name`, `endpoints`, `kind` 等）。
+1. **列模型（分页）与搜索模型（参数名极易混淆，已实测校准）**：
+   - **分页列出全部模型**：`GET $BASE/api/models/?p=<页码>&page_size=<每页条数>`
+     - 分页参数名是 **`p`**（**不是 `page`**！传 `page=2` 会被忽略、永远返回第 1 页）。
+     - `page_size` 最大有效值受服务端上限限制（`page_size=200` 也会被截到上限，建议 `page_size` 传 100 并按 `total` 和 `p=1,2,3...` 翻页遍历）。`GET /api/models/` 返回的 `data.page` 是回显页码，`data.total` 是总数。
+     - **`GET /api/models/` 不支持 `search` 查询参数**！给 `/api/models/?search=xxx` 传关键词后端不会过滤，而是原样返回全量分页（会把没有过滤误以为没有重复模型）。
+   - **按名称搜索/过滤模型（正确接口）**：`GET $BASE/api/models/search?keyword=<关键词>&page_size=100`（或 `GET /api/models/search?keyword=...&p=1`）
+     - 搜索参数名是 **`keyword`**，分页参数同样是 **`p`**，路径是 `/api/models/search`（`GET` 方法，权限 scope 为 `model:read`）。
+     - 想精确按完整模型名查主档数字 ID，调 `GET $BASE/api/models/search?keyword=<完整名称>` 后在 `data.items` 中筛选 `model_name` 完全相等的那条（不要只依赖契约查询，因为尚未配置契约的新模型查契约接口会返回 404）。
+   - 不带斜杠的 `GET /api/models` 与带斜杠的 `GET /api/models/` 返回结构可能不同，做管理查询统一用上面的明确路径。
+2. **按 ID 查详情**：`GET $BASE/api/models/{id}` → `data` 为模型对象（含 `id`、`model_name`、`kind`、`endpoints` 等）。注意 **`endpoints` 回读时是 JSON 字符串**（例如 `"{\"image-generation\":\"/v1/images/generations\"}"`），而空 `tags` 等空字段在 JSON 序列化时可能被 `omitempty` 省略（键不存在，用 `.get()` 判存在）。解析 `endpoints` 时先用 `json.loads` 解码成字典再比较，不要直接拿请求里的字典去对比字符串。
 3. **局部更新字段**：`PATCH $BASE/api/models/{id}`
    - Body：JSON 对象，只放要改的字段。合法字段白名单以 `GET /api/models/schema` 返回的 `data.fields` 为准，常见字段：
      - `endpoints`：**JSON 对象**（也接受序列化后的对象字符串），例如 `{"image-generation": "/v1/images/generations"}` 或 `{"openai": {"method": "POST", "path": "/v1/chat/completions"}}`。**禁止传数组**（PATCH 明确拒绝数组）。
@@ -121,7 +129,19 @@ curl -sS --max-time 30 -H "Authorization: Bearer $APIDUO_PAT" \
      - `description`、`icon`、`vendor_id`、`context_length`、`max_output_tokens`、`sort_order`、`release_date`、`sunset_date` 等。
    - **`model_name` 不在 PATCH 白名单内**，传了会报错。
    - 写入成功后调 `GET /api/models/{id}` 回读确认目标字段已变为期望值。
-4. **批量修改（支持 dry_run 预演）**：`POST /api/models/batch`
+4. **新建模型主档（推荐用 upsert）**：`POST $BASE/api/models/upsert`
+   - Body 示例：
+     ```json
+     {
+       "model_name": "my-model",
+       "patch": { "kind": "model", "status": 1, "output_modalities": "image", "endpoints": { "image-generation": "/v1/images/generations" } },
+       "create_if_missing": true
+     }
+     ```
+   - 外层字段固定为 `model_name`（下划线，不是 `modelName`）、`patch`（对象，字段规则与 `PATCH /api/models/:id` 完全相同）、`create_if_missing`（**JSON 布尔值** `true`/`false`，严禁写成字符串 `"true"`）。
+   - **严格 JSON 解码**：服务端用 `DisallowUnknownFields` 解码，外层多传未知字段直接报 `Invalid request`（HTTP 200 + `success:false`）。
+   - 存在则按 `patch` 局部更新、不存在且 `create_if_missing:true` 时新建。成功返回 `data` 结构为 `{"action": "created" 或 "updated", "model": {...模型对象...}}`：**主档数字 ID 在 `data.model.id`（不在 `data.id`）**。若代码解析响应报错想重试，先调 `GET /api/models/search?keyword=<名称>` 精确查回已建好的模型 ID，避免重复 upsert。修改已有模型时把 `create_if_missing` 设为 `false` 可避免误新建。
+5. **批量修改（支持 dry_run 预演）**：`POST /api/models/batch`
    - Body：
      ```json
      {
@@ -130,18 +150,9 @@ curl -sS --max-time 30 -H "Authorization: Bearer $APIDUO_PAT" \
        "dry_run": true
      }
      ```
-   - 也支持用 `"ids": [1, 2]` 指定数字 ID；`dry_run` 可省略，默认 `false`。
-   - **强烈建议所有批量修改先传 `"dry_run": true`**，确认返回 `data.failed` 为空后再去掉 `dry_run` 正式执行。
-5. **按模型名幂等 Upsert**：`POST /api/models/upsert`
-   - Body：
-     ```json
-     {
-       "model_name": "some-model",
-       "patch": { "description": "..." },
-       "create_if_missing": false
-     }
-     ```
-   - `patch` 规则与 `PATCH /api/models/:id` 相同。默认建议 `create_if_missing: false`（避免误建新模型行），确需新建时才传 `true`。
+   - 也支持用 `"ids": [1, 2]` 指定数字 ID；`dry_run` 同样必须是 JSON 布尔值。
+   - **所有批量修改先传 `"dry_run": true`**，确认返回 `data.failed` 为空列表 `[]` 后再传 `false` 正式执行。
+   - 注意 `dry_run: true` 时返回的 `data.updated` 里也会列出 ID（如 `[163]`），这代表**预计将更新哪些模型，并未真正落库**，不代表已经修改成功。
 
 #### 6.3 模型契约 CRUD（`/api/apiduo/model-contracts`）
 
@@ -185,10 +196,12 @@ curl -sS --max-time 30 -H "Authorization: Bearer $APIDUO_PAT" \
    - 若返回 HTTP 409（`MODEL_CONTRACT_CONFLICT`）：说明期间被别人改过。重新 `GET` 契约读取最新 `contract.revision` 和 `delta`，合并你的修改后重试（最多 2 次，仍冲突则向用户报告）。
    - 保存成功后回读 `GET .../model-contracts?model_id={model_id}`，确认 `contract.revision` 已加 1 且 `mcp_parameters` 包含你预期的参数。
 5. **删除显式契约（退回模板推导）**：`DELETE $BASE/api/apiduo/model-contracts/{model_id}?expected_revision={当前revision}`
+   - 成功返回 HTTP 200、`{"success": true, "data": {"deleted": true}}`。
+   - 删除后重新 GET 契约详情会返回 HTTP 200、`data.contract: null`（不会返回 404），且只要模型还能从渠道/模板推导出操作，`operations` 里就仍有该操作、`source` 恢复为 `"template"`，`mcp_parameters` 恢复为模板参数。**「删除显式契约」只解除该模型的契约覆盖，不等于停用或删除模型能力。**
 
 **编写 `delta` 的核心规则（必读）**：
-- **只准收紧，不准放宽模板**：枚举 `enum` 只能缩小为模板允许值的子集；上限 `max` / `max_items` / `max_chars` 只能改小，下限 `min` / `min_items` / `min_chars` 只能改大；不能把一个可选参数改成更宽松的范围。
-- **`delta` 顶层允许字段**：`params`（对象）、`async`（布尔，按需）等以模板接口返回的 schema 为准。标准参数（如 `n`, `size`, `quality`, `image`, `response_format`）直接写在 `delta.params` 下即可。
+- **只准收紧，不准放宽模板**：模板已定义枚举时，`enum` 只能缩小为模板允许值的子集；模板某字符串参数（如 `images.generate@1` 的 `quality`）本身未预设 `enum` 时，可以在 `delta` 中为其新增限定枚举（例如 `["low"]`），以 preview 的 `valid: true` 为准；上限 `max` / `max_items` / `max_chars` 只能改小，下限 `min` / `min_items` / `min_chars` 只能改大；不能把一个可选参数改成更宽松的范围。
+- **`delta` 编写与校验依据**：`templates` 接口给出模板的 `params` 类型和默认范围，`guide` 给出 delta 编写规则，最终以 `POST /api/apiduo/model-contracts/preview` 的 `data.valid` 和 `data.errors` 为服务端唯一判据。最常用的写法是 `{"params": {...}}`（参数名如 `n`、`size`、`quality`、`watermark` 全部放在 `params` 键下面，不要直接把 `n` 放 `delta` 顶层；图片模型同步模式可加 `"async": false`）。
 - **扩展参数（模板 params 里没有的参数，如 `watermark`、`aspect_ratio`）**：必须在参数 patch 里显式带上 `"type"`（取值 `"string"`、`"boolean"`、`"integer"`、`"number"`），例如：
   ```json
   "watermark": { "type": "boolean", "note": "传 false 关闭水印" }
@@ -208,18 +221,25 @@ curl -sS --max-time 30 -H "Authorization: Bearer $APIDUO_PAT" \
   - `expected_version` 放在 **URL 查询参数**里：
     - 新建画像（库里尚无该模型画像）：传 `0` 或不传；
     - 修改已有画像：传你刚读到的画像的 `version` 值（强烈建议传，防并发覆盖）。
-  - Body 为 JSON 对象，只传要改的字段（局部合并），例如：
-    `{"display_name": "Sky GPT Image 2.6", "summary": "支持 low 档快速出图", "max_ref_images": 10}`
-  - 常用可 patch 字段（已核对后端 upsert 字段表）：`display_name`、`summary`、`kind`、`cost`、`parameters`、`priority`、`max_ref_images`、`max_prompt_chars`。传入任何其它不认识的 key 前，先用 `GET /api/mcp/profiles` 查看接口实际返回的字段名。
+  - Body 为 JSON 对象，只传要改的字段（局部合并），分两种情况：
+    - **首次新建画像（必须显式传 `kind`！）**：不传 `kind` 会报 `success:false`（`产物类型不合法: ""（可用: image / video / files / search / fetch / audio）`）。MCP 画像的 `kind` 是**产物类型枚举**：`image` / `video` / `files` / `search` / `fetch` / `audio`，**跟模型主档的 `kind`（`model`/`tool`/`file`）完全不是一回事，千万别把主档的 `"model"` 抄过来**！图片模型画像写 `"kind": "image"`：
+      ```json
+      {"kind": "image", "display_name": "Sky GPT Image 2.6", "summary": "支持 low 档快速出图", "cost": "$0.02/张"}
+      ```
+    - **更新已有画像（局部合并）**：可省略 `kind`，只传要改的字段：
+      `{"summary": "支持 low 档快速出图", "max_ref_images": 10}`
+  - 常用可 patch 字段（已核对后端 upsert 字段表）：`kind`（限上述 6 种产物类型）、`display_name`、`summary`、`cost`、`parameters`、`priority`、`max_ref_images`、`max_prompt_chars`、`tags`、`async`。传入未列出的其它 key 前先用 `GET /api/mcp/profiles` 对照。
+  - **`parameters` 空值格式**：未传 `parameters` 时返回里可能是**空字符串 `""`**（不是 `{}` 也不是 `"{}"`）。Python 解析请容错：`json.loads(p["parameters"]) if isinstance(p.get("parameters"), str) and p["parameters"].strip() else {}`。
   - **4 条硬规则**：
     1. `model_id` 只放 URL query 里；如果 body 里也写了 `model_id`，必须与 query 完全一致，否则接口拒绝。
     2. **body 里严禁传 `enabled` 字段**！`upsert` 不支持改启停，传了直接报错。启停请单独调 toggle 接口（见下）。
     3. 有显式契约的模型，MCP 参数由契约驱动，`parameters` 传空对象或 `{}` 字符串（跟库里现有格式一致）即可，避免和契约冲突。
-    4. **并发冲突处理**：若返回 HTTP 409 且 `code` 为 `MCP_PROFILE_VERSION_CONFLICT`，响应顶层 `data.current` 里**已经附带了最新的完整画像**（含最新 `version`）。直接基于 `data.current` 重新应用你的 patch 并用新的 `version` 重试一次即可，无需再发 GET。
-  - 成功返回 `data` 结构为 `{"created": bool, "profile": {...最新画像...}}`，下次更新用 `data.profile.version` 作为新的 `expected_version`。
+    4. **并发冲突处理**：若返回 HTTP 409 且 `code` 为 `MCP_PROFILE_VERSION_CONFLICT`，响应 `data` 含 `{"exists": true/false, "current": {...最新已保存画像字段...}}`（注意 `data.current` 只含持久化字段，不一定有详情接口附带的 `model_card` 投影字段）。直接读 `data.current.version` 并基于它重新应用你的 patch 重试一次即可，无需再发 GET。
+  - 成功返回 `data` 结构为 `{"created": bool, "profile": {...画像持久化字段...}}`，下次更新用 `data.profile.version` 作为新的 `expected_version`。
 - **启用 / 停用画像**：`POST $BASE/api/mcp/profiles/{id}/toggle`
   - 路径里的 `{id}` 是画像的**数字自增 `id`**（不是模型名）。
   - Body：`{"enabled": true}` 或 `{"enabled": false}`。
+  - **每次 toggle 也会使画像 `version` +1**！toggle 后如果还要调 upsert 修改其它字段，务必重新读取 `GET .../by-model` 的 `version` 或用最新回读值作为 `expected_version`，不要继续用过期版本号。
 
 #### 6.5 画像参数批量迁移进契约（两阶段 preview + apply）
 
@@ -228,8 +248,8 @@ curl -sS --max-time 30 -H "Authorization: Bearer $APIDUO_PAT" \
   - 返回 `data.items` 每项含：
     - `model_id`、`model_name`、`kind`、`template`
     - `expected_revision`（当前版本，用于 apply）
-    - `current_delta`、`suggested_delta`（建议写入的契约 delta）
-    - `status`：四态之一——`clean`（已干净，无需动）、`tighten_available`（有收紧建议，可迁移）、`conflict`（有冲突）、`mcp_invalid`（画像参数不合法或不受模板支持）。
+    - `current_delta`（当前 delta），以及**仅在需要收紧时才出现的可选字段 `suggested_delta`**（`status` 为 `clean` 时不存在 `suggested_delta` 键，读取用 `.get("suggested_delta")`）；其它字段如 `facts_summary`、`rollback_payload` 可选存在。
+    - `status`：四态之一——`clean`（没有需要迁移收紧的参数，无需动；注意 `clean` **只代表迁移层面无改动项，不代表模型在四桶里已经 `ready`，也不代表显式契约存在**）、`tighten_available`（有收紧建议，可迁移）、`conflict`（有冲突）、`mcp_invalid`（画像参数不合法或不受模板支持）。
 - **阶段 2：应用**：`POST $BASE/api/apiduo/model-contracts/migrate-apply`
   - Body：`{"items": [...]}`，`items` 中每个元素格式：
     `{"model_id": 36, "template": "images.generate@1", "delta": <上一步该项的suggested_delta>, "expected_revision": <上一步该项的expected_revision>}`
