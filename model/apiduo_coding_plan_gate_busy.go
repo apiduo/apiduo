@@ -7,8 +7,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"gorm.io/gorm"
-
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
 )
 
