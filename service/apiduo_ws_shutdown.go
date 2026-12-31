@@ -107,28 +107,7 @@ func (s *BillingSession) failedSettlement(actual int, funding bool, err error) {
 	if s.socket != nil {
 		return
 	}
-	// 参数 funding 表示资金来源腿是否已成功提交（true=资金已扣、令牌调整失败；false=资金扣款失败、令牌尚未调整）。
-	// 钱包差额（actual-preConsumedQuota）与令牌净消耗差额（actual-tokenConsumed）方向可能相反，
-	// 例如信任额度钱包预扣 0、令牌预扣 8,000,200、实消 500,000：钱包尝试扣 +500,000，令牌尝试退 -7,500,200。
-	fundingAttempt := actual - s.preConsumedQuota
-	evidence := s.billingEvidence("settlement", actual, fundingAttempt)
-	out, _ := confirmCharge(s.relayInfo, funding, false, err)
-	evidence.SetOutcome(out)
-	evidence.FundingAttempt = fundingAttempt
-	if out.Funding == "confirmed" {
-		evidence.FundingConfirmed = fundingAttempt
-	} else {
-		evidence.FundingConfirmed = 0
-	}
-	if funding {
-		// 资金已提交，令牌调整（SettleTokenDelta 入参为 tokenConsumed-actual）已尝试但失败，净消耗增量为 actual-tokenConsumed。
-		evidence.TokenAttempt = actual - s.tokenConsumed
-		evidence.TokenConfirmed = 0
-	} else {
-		// 资金未提交，流程未走到令牌调整。
-		evidence.Token, evidence.TokenAttempt, evidence.TokenConfirmed = "not_attempted", 0, 0
-	}
-	model.RecordBillingGap(evidence)
+	model.RecordBillingGap(s.dualLegSettlementGap(actual, funding, err))
 }
 
 func recordUnsettledCharge(info *relaycommon.RelayInfo, phase string, actual, delta int, funded bool, err error) {
@@ -140,4 +119,92 @@ func recordUnsettledCharge(info *relaycommon.RelayInfo, phase string, actual, de
 	out, _ := confirmCharge(info, funded, false, err)
 	evidence.SetOutcome(out)
 	model.RecordBillingGap(evidence)
+}
+
+// dualLegSettlementGap builds HTTP gap evidence with independent per-leg deltas.
+func (s *BillingSession) dualLegSettlementGap(actual int, fundingSettled bool, err error) wsmanager.SessionInfo {
+	ev := s.billingEvidence("settlement", actual, actual-s.preConsumedQuota)
+	out, _ := confirmCharge(s.relayInfo, fundingSettled, false, err)
+	tokenAttempted := fundingSettled // token delta only attempted after funding succeeded
+	if !tokenAttempted {
+		out.Token = "not_attempted"
+	}
+	ev.ApplyDualLegs(out, actual-s.preConsumedQuota, actual-s.tokenConsumed, tokenAttempted)
+	return ev
+}
+
+func (s *BillingSession) settlementWithLegsGap(actualQuota int, committed bool, settleErr error) wsmanager.SessionInfo {
+	ev := s.billingEvidence("settlement", actualQuota, actualQuota-s.preConsumedQuota)
+	// Use tokenAccepted=false in confirmCharge to compute failed-attempt states, then set token status cleanly:
+	out, _ := confirmCharge(s.relayInfo, committed, false, settleErr)
+	if settleErr == nil {
+		out = wsmanager.ChargeOutcome{Funding: "confirmed", Token: "confirmed", FundingFlush: "direct", TokenFlush: "direct"}
+	}
+	if committed {
+		ev.ApplyDualLegs(out, actualQuota-s.preConsumedQuota, actualQuota-s.tokenConsumed, true)
+	} else {
+		out.Token = "not_attempted"
+		ev.ApplyDualLegs(out, actualQuota-s.preConsumedQuota, 0, false)
+	}
+	return ev
+}
+
+// settleWSReport handles WS settlement reporting when token hold differs from wallet hold.
+// Returns true if handled.
+func (s *BillingSession) settleWSReport(session *wsmanager.Session, id string, actualQuota int, committed bool, settleErr error) bool {
+	if s == nil || session == nil || s.tokenConsumed == s.preConsumedQuota {
+		return false
+	}
+	ev := s.settlementWithLegsGap(actualQuota, committed, settleErr)
+	out := wsmanager.ChargeOutcome{
+		Funding: ev.Funding, Token: ev.Token,
+		FundingFlush: ev.FundingFlush, TokenFlush: ev.TokenFlush,
+	}
+	session.RecordOutcomeDual(id, out, settleErr, ev.FundingAttempt, ev.TokenAttempt, out.Token != "not_attempted")
+	return true
+}
+
+func recordWSRefundAttemptDual(s *BillingSession, requestID string) {
+	if s.socket == nil {
+		return
+	}
+	if s.tokenConsumed != s.preConsumedQuota {
+		s.socket.RefundAttemptDual(requestID, -s.preConsumedQuota, -s.tokenConsumed)
+		return
+	}
+	s.socket.Attempt(requestID, "refund", -s.preConsumedQuota)
+}
+
+func recordWSRefundOutcomeDual(s *BillingSession, socket *wsmanager.Session, requestID string, refundInfo wsmanager.SessionInfo, out wsmanager.ChargeOutcome, failure error, tokenConsumed int) {
+	if socket != nil {
+		if s.tokenConsumed != s.preConsumedQuota {
+			socket.RecordOutcomeDual(requestID, out, failure, -s.preConsumedQuota, -tokenConsumed, out.Token != "not_attempted")
+		} else {
+			socket.RecordOutcome(requestID, out, failure)
+		}
+		socket.ReportRequest(requestID, model.RecordWebSocketGap)
+		return
+	}
+	outInfo := refundInfo
+	outInfo.ApplyDualLegs(out, -s.preConsumedQuota, -tokenConsumed, out.Token != "not_attempted")
+	model.RecordBillingGap(outInfo)
+}
+
+func noteWSTokenHoldPreConsume(c *gin.Context, ws *wsmanager.Session, relayInfo *relaycommon.RelayInfo) {
+	if ws == nil || relayInfo == nil {
+		return
+	}
+	bs, ok := relayInfo.Billing.(*BillingSession)
+	if !ok || bs == nil || bs.tokenConsumed <= 0 || bs.tokenConsumed == bs.preConsumedQuota {
+		return
+	}
+	id := c.GetString(common.RequestIdKey)
+	if id == "" {
+		id = bs.socketRequest
+	}
+	if id == "" {
+		return
+	}
+	ws.Reserved(id, relayInfo.UserId, relayInfo.TokenId, relayInfo.SubscriptionId, bs.preConsumedQuota, relayInfo.BillingSource)
+	ws.ReservationStepDual(id, "pending", "reserved", bs.preConsumedQuota, bs.tokenConsumed, false)
 }

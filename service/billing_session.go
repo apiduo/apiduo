@@ -37,6 +37,7 @@ type BillingSession struct {
 	socketRequest     string
 	reserveUnresolved bool
 	preConsumeTarget  int
+	lastGroupRatio    float64
 	// APIDUO:ws-supplement:END
 	relayInfo        *relaycommon.RelayInfo
 	funding          FundingSource
@@ -208,7 +209,7 @@ func (s *BillingSession) refund(c *gin.Context, wait bool, decision *model.Submi
 	refundInfo := s.billingEvidence("refund", 0, -s.preConsumedQuota)
 	socket, requestID := s.socket, s.socketRequest
 	if socket != nil {
-		socket.Attempt(requestID, "refund", -s.preConsumedQuota)
+		recordWSRefundAttemptDual(s, requestID)
 	}
 	// APIDUO:subscription-refund:END
 	funding := s.funding
@@ -276,20 +277,7 @@ func (s *BillingSession) refund(c *gin.Context, wait bool, decision *model.Submi
 				if fundingErr != nil && tokenErr != nil {
 					out.Token = "unknown"
 				}
-				if socket != nil {
-					socket.RecordOutcome(requestID, out, failure)
-					socket.ReportRequest(requestID, model.RecordWebSocketGap)
-				} else {
-					refundInfo.SetOutcome(out)
-					// 双腿预扣可能不同（如钱包信任预扣 0、令牌持有保证金），退款净变化分别记录（负号表示返还）。
-					refundInfo.FundingAttempt = -s.preConsumedQuota
-					if out.Token != "not_attempted" {
-						refundInfo.TokenAttempt = -tokenConsumed
-					} else {
-						refundInfo.TokenAttempt = 0
-					}
-					model.RecordBillingGap(refundInfo)
-				}
+				recordWSRefundOutcomeDual(s, socket, requestID, refundInfo, out, failure, tokenConsumed)
 			}
 		}
 		return failure
@@ -366,13 +354,10 @@ func (s *BillingSession) reserve(targetQuota int, requireAvailableQuota bool) er
 	if s.settled || s.refunded {
 		return nil
 	}
-	if s.trusted && !requireAvailableQuota {
-		if s.tokenOutputHoldNeeded() {
-			return s.reserveTrustedTokenOnly(nil, targetQuota)
-		}
-		return nil
+	if s.tokenOutputHoldNeeded() {
+		return s.reserveTokenHoldSupplement(nil, targetQuota, requireAvailableQuota)
 	}
-	if targetQuota <= s.preConsumedQuota {
+	if s.trusted && !requireAvailableQuota || targetQuota <= s.preConsumedQuota {
 		return nil
 	}
 
@@ -474,7 +459,10 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		s.socket = ws
 	}
 	id := ""
-	tracked := ws != nil && effectiveQuota > 0
+	if lr := s.relayInfo.PriceData.GroupRatioInfo.ModelMultiplier(); lr > 0 {
+		s.lastGroupRatio = lr
+	}
+	tracked := ws != nil && (effectiveQuota > 0 || s.tokenOutputHoldNeeded())
 	tokenState := "not_attempted"
 	if tracked {
 		id = c.GetString(common.RequestIdKey)
@@ -527,7 +515,11 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 			if !s.relayInfo.IsPlayground && s.relayInfo.TokenId > 0 {
 				tokenState = "reserved"
 			}
-			ws.ReservationStep(id, "pending", tokenState, effectiveQuota, false)
+			if s.tokenConsumed != effectiveQuota {
+				ws.ReservationStepDual(id, "pending", tokenState, effectiveQuota, s.tokenConsumed, false)
+			} else {
+				ws.ReservationStep(id, "pending", tokenState, effectiveQuota, false)
+			}
 		}
 		// APIDUO:ws-reserve:END
 	}

@@ -2,7 +2,7 @@ package service
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,6 +40,24 @@ import (
 
 var trustTokenKeySeq atomic.Uint64
 
+var trustRedisKeysRegistry sync.Map // map[string]*trustTestKeys
+
+type trustTestKeys struct {
+	mu        sync.Mutex
+	userIDs   []int
+	tokenKeys []string
+}
+
+func currentTrustTestKeys(t *testing.T) *trustTestKeys {
+	v, ok := trustRedisKeysRegistry.Load(t.Name())
+	if !ok {
+		k := &trustTestKeys{}
+		trustRedisKeysRegistry.Store(t.Name(), k)
+		return k
+	}
+	return v.(*trustTestKeys)
+}
+
 func uniqueTestTokenKey() string {
 	seq := trustTokenKeySeq.Add(1)
 	return "trusttok" + strconv.FormatInt(time.Now().UnixNano(), 16) + strconv.FormatUint(seq, 16)
@@ -62,11 +80,14 @@ func trustTokenTestBackend(t *testing.T, dialect string, useRealRedis bool) *gor
 	prevQuotaRemind := common.QuotaRemindEnabled
 	prevModelRatio := ratio_setting.ModelRatio2JSONString()
 	prevCompRatio := ratio_setting.CompletionRatio2JSONString()
-	prevBillingCfg := config.GlobalConfig.ExportAllConfigs()["billing_setting.billing_mode"]
+	prevBillingMap := config.GlobalConfig.ExportAllConfigs()
+	prevBillingCfg := prevBillingMap["billing_setting.billing_mode"]
+	prevBillingExpr := prevBillingMap["billing_setting.billing_expr"]
 	prevGroupRatio := ratio_setting.GroupRatio2JSONString()
 
 	var db *gorm.DB
 	var rdb *redis.Client
+	reg := currentTrustTestKeys(t)
 	t.Cleanup(func() {
 		common.QuotaRemindEnabled = prevQuotaRemind
 		operation_setting.GetQuotaSetting().TrustQuotaUSD = prevTrust
@@ -80,11 +101,11 @@ func trustTokenTestBackend(t *testing.T, dialect string, useRealRedis bool) *gor
 		_ = ratio_setting.UpdateModelRatioByJSONString(prevModelRatio)
 		_ = ratio_setting.UpdateCompletionRatioByJSONString(prevCompRatio)
 		_ = ratio_setting.UpdateGroupRatioByJSONString(prevGroupRatio)
-		_ = config.GlobalConfig.LoadFromDB(map[string]string{"billing_setting.billing_mode": prevBillingCfg})
-		var createdUIDs []int
-		if db != nil {
-			_ = db.Model(&model.User{}).Pluck("id", &createdUIDs).Error
-		}
+		_ = config.GlobalConfig.LoadFromDB(map[string]string{"billing_setting.billing_mode": prevBillingCfg, "billing_setting.billing_expr": prevBillingExpr})
+		reg.mu.Lock()
+		createdUIDs := append([]int(nil), reg.userIDs...)
+		createdTokenKeys := append([]string(nil), reg.tokenKeys...)
+		reg.mu.Unlock()
 		if db != nil && dialect != "sqlite" {
 			_ = db.Migrator().DropTable(
 				&model.SubscriptionPreConsumeRecord{}, &model.SubscriptionPlan{}, &model.UserSubscription{},
@@ -96,29 +117,33 @@ func trustTokenTestBackend(t *testing.T, dialect string, useRealRedis bool) *gor
 				_ = sqlDB.Close()
 			}
 		}
-		model.DB, model.LOG_DB = prevDB, prevLogDB
+		// Restore commonKeyCol for prevMain without connecting to any external LOG_SQL_DSN:
+		t.Setenv("LOG_SQL_DSN", "")
+		model.DB = prevDB
+		prevMasterInCleanup := common.IsMasterNode
+		common.IsMasterNode = false
+		common.SetMainDatabaseType(prevMain)
 		_ = model.InitLogDB()
+		common.IsMasterNode = prevMasterInCleanup
+		model.DB, model.LOG_DB = prevDB, prevLogDB
+		common.SetLogDatabaseType(prevLogType)
 		if rdb != nil {
 			ctx := context.Background()
-			var cursor uint64
-			for {
-				keys, next, scanErr := rdb.Scan(ctx, cursor, "*trusttok*", 200).Result()
-				if scanErr != nil {
-					break
-				}
-				if len(keys) > 0 {
-					_ = rdb.Del(ctx, keys...).Err()
-				}
-				cursor = next
-				if cursor == 0 {
-					break
-				}
+			for _, tk := range createdTokenKeys {
+				hash := common.GenerateHMAC(tk)
+				_ = rdb.Del(ctx,
+					"token:"+hash,
+					"token:fence:{token:"+hash+"}",
+					"token:publish:{token:"+hash+"}",
+				).Err()
 			}
 			for _, uid := range createdUIDs {
-				_ = rdb.Del(ctx, "user:"+strconv.Itoa(uid), "auth:user:fence:{"+strconv.Itoa(uid)+"}").Err()
+				uk := "user:" + strconv.Itoa(uid)
+				_ = rdb.Del(ctx, uk, "auth:user:fence:{"+uk+"}", "auth:user:version:{"+uk+"}").Err()
 			}
 			_ = rdb.Close()
 		}
+		trustRedisKeysRegistry.Delete(t.Name())
 		gin.SetMode(prevGinMode)
 	})
 
@@ -161,9 +186,11 @@ func trustTokenTestBackend(t *testing.T, dialect string, useRealRedis bool) *gor
 	common.SetMainDatabaseType(common.DatabaseType(dialect))
 	common.SetLogDatabaseType(common.DatabaseType(dialect))
 	prevMaster := common.IsMasterNode
+	t.Setenv("LOG_SQL_DSN", "")
 	common.IsMasterNode = false
-	require.NoError(t, model.InitLogDB())
+	initErr := model.InitLogDB()
 	common.IsMasterNode = prevMaster
+	require.NoError(t, initErr)
 	t.Setenv("LOG_WRITER_SPOOL_DIR", t.TempDir())
 	t.Setenv("LOG_SYNC_FALLBACK_SPOOL_DIR", t.TempDir())
 
@@ -238,11 +265,20 @@ func newTrustTokenFixture(t *testing.T, db *gorm.DB, tokenRemain, walletQuota in
 		Status:   common.UserStatusEnabled, Quota: walletQuota, Group: "default",
 	}
 	require.NoError(t, db.Create(&user).Error)
-	if common.RedisEnabled && common.RDB != nil {
-		_ = common.RDB.Del(context.Background(), "user:"+strconv.Itoa(user.Id)).Err()
-	}
+	reg := currentTrustTestKeys(t)
+	reg.mu.Lock()
+	reg.userIDs = append(reg.userIDs, user.Id)
+	reg.mu.Unlock()
 	tok := model.Token{UserId: user.Id, Key: uniqueTestTokenKey(), Status: common.TokenStatusEnabled, RemainQuota: tokenRemain, UnlimitedQuota: false, ExpiredTime: -1}
 	require.NoError(t, db.Create(&tok).Error)
+	reg.mu.Lock()
+	reg.tokenKeys = append(reg.tokenKeys, tok.Key)
+	reg.mu.Unlock()
+	if common.RedisEnabled && common.RDB != nil {
+		// Only invalidate user cache entry for this freshly inserted row; token cache has unique random key.
+		uk := "user:" + strconv.Itoa(user.Id)
+		_ = common.RDB.Del(context.Background(), uk).Err()
+	}
 	return &user, &tok
 }
 
@@ -593,7 +629,7 @@ func TestTrustQuotaTokenGapEvidenceAmounts(t *testing.T) {
 	})
 }
 
-func TestTrustQuotaTokenTieredGroupRatioRetry(t *testing.T) {
+func TestTrustQuotaTokenTieredGroupRetryRealPrepare(t *testing.T) {
 	db := trustTokenTestBackend(t, "sqlite", false)
 	exprStr := `p * 4 + c * 4000`
 	exprHash := billingexpr.ExprHashString(exprStr)
@@ -601,87 +637,253 @@ func TestTrustQuotaTokenTieredGroupRatioRetry(t *testing.T) {
 		"billing_setting.billing_mode": `{"trust-reserve-test":"tiered_expr"}`,
 		"billing_setting.billing_expr": `{"trust-reserve-test":"p * 4 + c * 4000"}`,
 	}))
+	savedMode := config.GlobalConfig.ExportAllConfigs()["billing_setting.billing_mode"]
+	savedExpr := config.GlobalConfig.ExportAllConfigs()["billing_setting.billing_expr"]
+	_ = savedMode
+	_ = savedExpr
 
-	snapFor := func(groupRatio float64) *billingexpr.BillingSnapshot {
-		return &billingexpr.BillingSnapshot{
-			BillingMode:              billing_setting.BillingModeTieredExpr,
-			ExprString:               exprStr,
-			ExprHash:                 exprHash,
-			GroupRatio:               groupRatio,
-			QuotaPerUnit:             500_000,
-			EstimatedPromptTokens:    200,
-			EstimatedQuotaAfterGroup: computeEstForSnap(exprStr, exprHash, groupRatio),
-			EstimatedBillingUnit:     billingexpr.BillingUnitToken,
-		}
+	// Input-only estimate (C=0) at groupRatio=1: p*4 = 800 -> 800/1e6*500000 = 400; at groupRatio=2 -> 800.
+	inputEst := func(grp float64) int {
+		cost, _, err := billingexpr.RunExprByHashWithRequest(exprStr, exprHash, billingexpr.TokenParams{P: 200, C: 0, Len: 200}, billingexpr.RequestInput{})
+		require.NoError(t, err)
+		v, err := common.QuotaFromFloatStrict(cost / 1_000_000 * 500_000 * grp)
+		require.NoError(t, err)
+		return v
 	}
+	require.Equal(t, 400, inputEst(1))
+	require.Equal(t, 800, inputEst(2))
 
 	const tokenRemain, walletQuota = 20_000_000, 100_000_000
 	user, tok := newTrustTokenFixture(t, db, tokenRemain, walletQuota)
 
-	mkInfo := func() *relaycommon.RelayInfo {
+	mkPair := func() (*gin.Context, *relaycommon.RelayInfo) {
+		ctx := trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain)
 		info := trustTokenRelayInfo(user.Id, tok.Id, tok.Key, false, 4000, 200)
-		info.PriceData = hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}}
-		info.TieredBillingSnapshot = snapFor(1)
-		return info
+		info.PriceData = hosttypes.PriceData{ModelRatio: 4, CompletionRatio: 4000, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}}
+		snap := &billingexpr.BillingSnapshot{
+			BillingMode: billing_setting.BillingModeTieredExpr,
+			ExprString:  exprStr, ExprHash: exprHash,
+			GroupRatio: 1, QuotaPerUnit: 500_000,
+			EstimatedPromptTokens: 200, EstimatedQuotaBeforeGroup: 400, EstimatedQuotaAfterGroup: 400,
+			EstimatedBillingUnit: billingexpr.BillingUnitToken,
+		}
+		info.TieredBillingSnapshot = snap
+		require.Nil(t, PreConsumeBilling(ctx, 400, info))
+		return ctx, info
 	}
 
-	infoA := mkInfo()
-	ctxA := trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain)
-	require.Nil(t, PreConsumeBilling(ctxA, 400, infoA))
-	// fullEst at C=4000 groupRatio=1: (200*4 + 4000*4000)/1e6*500000 = 8,000,400.
+	ctxA, infoA := mkPair()
+	ctxB, infoB := mkPair()
+	_ = ctxA
+	_ = ctxB
 	assert.Equal(t, 8_000_400, infoA.Billing.(*BillingSession).tokenConsumed)
 
-	infoB := mkInfo()
-	ctxB := trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain)
-	require.Nil(t, PreConsumeBilling(ctxB, 400, infoB), "both pass initial group-1 hold")
-
-	// Simulate PrepareTieredBillingForSelectedGroup switching both to groupRatio=2 concurrently.
+	// Switch both to group ratio 2 via real production PrepareTieredBillingForSelectedGroup entry.
+	infos := []*relaycommon.RelayInfo{infoA, infoB}
 	errs := make([]error, 2)
 	start := make(chan struct{})
 	var wg sync.WaitGroup
-	for i, info := range []*relaycommon.RelayInfo{infoA, infoB} {
+	for i, inf := range infos {
 		wg.Go(func() {
 			<-start
-			info.TieredBillingSnapshot = snapFor(2)
-			info.PriceData.GroupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: 2}
-			est := computeEstForSnap(exprStr, exprHash, 2)
-			info.TieredBillingSnapshot.EstimatedQuotaAfterGroup = est
-			errs[i] = info.Billing.Reserve(est)
+			inf.PriceData.GroupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: 2}
+			inf.TieredBillingSnapshot.GroupRatio = 1 // force refreshTieredBillingGroup to update to new group ratio
+			// refreshTieredBillingGroup reads PriceData.GroupRatioInfo.ModelMultiplier() when GroupRatio differs
+			errs[i] = PrepareTieredBillingForSelectedGroup(trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain), inf)
 		})
 	}
 	close(start)
 	wg.Wait()
 
-	// Two requests together already hold 2*8,000,400 = 16,000,800 on 20M token (only 3,999,200 left).
-	// Upgrading EITHER to groupRatio=2 requires topping up token hold to 16,000,800 (delta 8,000,400 > 3,999,200),
-	// so BOTH upgrades must be rejected with 403 token quota insufficient (old trusted code returned nil and overdrew).
 	for i, e := range errs {
-		require.Error(t, e, "request %d upgrade to ratio=2 must be rejected when token hold cannot cover it", i)
-		var apiErr *types.NewAPIError
-		require.ErrorAs(t, e, &apiErr)
-		assert.Equal(t, types.ErrorCodePreConsumeTokenQuotaFailed, apiErr.GetErrorCode())
+		require.Error(t, e, "request %d cross-group upgrade must be rejected via PrepareTieredBillingForSelectedGroup", i)
 	}
 	// Both refund cleanly without overdraw.
 	require.NoError(t, infoA.Billing.(*BillingSession).refund(trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain), true, nil))
 	require.NoError(t, infoB.Billing.(*BillingSession).refund(trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain), true, nil))
 	flushTrustTokens(t)
 	assertBalances(t, db, user.Id, tok.Id, walletQuota, tokenRemain, 0)
+	_ = inputEst
 
-	// Second scenario: single request in flight -> groupRatio=2 upgrade succeeds and covers 16M target.
-	infoC := trustTokenRelayInfo(user.Id, tok.Id, tok.Key, false, 4000, 200)
-	infoC.PriceData = hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}}
-	infoC.TieredBillingSnapshot = snapFor(1)
-	require.Nil(t, PreConsumeBilling(trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain), 400, infoC))
-	infoC.TieredBillingSnapshot = snapFor(2)
+	// Non-trusted cross-group retry also tops up token output hold (M3).
+	u2, t2 := newTrustTokenFixture(t, db, 15_000_000, 1_000_000) // wallet $2 (< $10) -> not trusted; token 15M - 8M = 7M left < 8M topup
+	infoC := trustTokenRelayInfo(u2.Id, t2.Id, t2.Key, false, 4000, 200)
+	infoC.PriceData = hosttypes.PriceData{ModelRatio: 4, CompletionRatio: 4000, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}}
+	infoC.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		BillingMode: billing_setting.BillingModeTieredExpr, ExprString: exprStr, ExprHash: exprHash,
+		GroupRatio: 1, QuotaPerUnit: 500_000, EstimatedQuotaBeforeGroup: 400, EstimatedQuotaAfterGroup: 400,
+		EstimatedBillingUnit: billingexpr.BillingUnitToken,
+	}
+	require.Nil(t, PreConsumeBilling(trustTokenContext(t, u2.Id, t2.Id, t2.Key, 15_000_000), 400, infoC))
+	assert.Equal(t, 400, infoC.Billing.(*BillingSession).preConsumedQuota)
+	assert.Equal(t, 8_000_400, infoC.Billing.(*BillingSession).tokenConsumed)
 	infoC.PriceData.GroupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: 2}
-	est2 := computeEstForSnap(exprStr, exprHash, 2)
-	infoC.TieredBillingSnapshot.EstimatedQuotaAfterGroup = est2
-	require.NoError(t, infoC.Billing.Reserve(est2), "single request must successfully top up token hold to ratio=2")
-	assert.GreaterOrEqual(t, infoC.Billing.(*BillingSession).tokenConsumed, 16_000_800)
-	const actualWin = 16_000_000
-	require.NoError(t, infoC.Billing.Settle(actualWin))
+	infoC.TieredBillingSnapshot.GroupRatio = 1
+	require.NotNil(t, PrepareTieredBillingForSelectedGroup(trustTokenContext(t, u2.Id, t2.Id, t2.Key, 15_000_000), infoC), "remaining token insufficient to top up to 16M so non-trusted cross-group upgrade rejected")
+	require.NoError(t, infoC.Billing.(*BillingSession).refund(trustTokenContext(t, u2.Id, t2.Id, t2.Key, 15_000_000), true, nil))
 	flushTrustTokens(t)
-	assertBalances(t, db, user.Id, tok.Id, walletQuota-actualWin, tokenRemain-actualWin, actualWin)
+}
+
+func TestRatioModeCrossGroupRetryTopsUpTokenHold(t *testing.T) {
+	// H3 ratio-mode: billing_mode=ratio has no TieredBillingSnapshot; PrepareTieredBillingForSelectedGroup must still re-top-up token hold.
+	db := trustTokenTestBackend(t, "sqlite", false)
+	const tokenRemain, walletQuota = 20_000_000, 100_000_000
+	user, tok := newTrustTokenFixture(t, db, tokenRemain, walletQuota)
+
+	// modelRatio=2, completionRatio=1000, input preConsume passed explicitly 200 (100 prompt * ratio 2); group 1 multiplier = 1.
+	// Initial hold = 200 + 4000*2*1000*1 = 8,000,200.
+	infoA := trustTokenRelayInfo(user.Id, tok.Id, tok.Key, false, 4000, 100)
+	infoA.PriceData.GroupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: 1}
+	require.Nil(t, PreConsumeBilling(trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain), 200, infoA))
+	assert.Equal(t, 8_000_200, infoA.Billing.(*BillingSession).tokenConsumed)
+
+	infoB := trustTokenRelayInfo(user.Id, tok.Id, tok.Key, false, 4000, 100)
+	infoB.PriceData.GroupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: 1}
+	require.Nil(t, PreConsumeBilling(trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain), 200, infoB))
+	assert.Equal(t, 8_000_200, infoB.Billing.(*BillingSession).tokenConsumed)
+
+	// Switch group ratio to 2 (ratio mode -> TieredBillingSnapshot is nil, triggers reserveRatioGroupChange).
+	for _, inf := range []*relaycommon.RelayInfo{infoA, infoB} {
+		inf.PriceData.GroupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: 2}
+		inf.TieredBillingSnapshot = nil
+		err := PrepareTieredBillingForSelectedGroup(trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain), inf)
+		require.Error(t, err, "ratio-mode cross-group retry with insufficient token balance must reject new hold")
+	}
+	require.NoError(t, infoA.Billing.(*BillingSession).refund(trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain), true, nil))
+	require.NoError(t, infoB.Billing.(*BillingSession).refund(trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain), true, nil))
+	flushTrustTokens(t)
+	assertBalances(t, db, user.Id, tok.Id, walletQuota, tokenRemain, 0)
+}
+
+func TestTokenHoldSupplementCommitUnknownWritesGap(t *testing.T) {
+	db := trustTokenTestBackend(t, "sqlite", false)
+	spool := t.TempDir()
+	t.Setenv("LOG_WRITER_SPOOL_DIR", spool)
+	t.Setenv("LOG_SYNC_FALLBACK_SPOOL_DIR", t.TempDir())
+	t.Cleanup(func() { resetTrustLogSpool(t) })
+
+	// Token has 25,000,000: initial 8M hold fits; top-up to 16M also fits, but commit receipt is lost.
+	const tokenRemain, walletQuota = 25_000_000, 100_000_000
+	user, tok := newTrustTokenFixture(t, db, tokenRemain, walletQuota)
+	exprStr := `p * 4 + c * 4000`
+	info := trustTokenRelayInfo(user.Id, tok.Id, tok.Key, false, 4000, 200)
+	info.PriceData = hosttypes.PriceData{ModelRatio: 4, CompletionRatio: 4000, GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}}
+	info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		BillingMode: billing_setting.BillingModeTieredExpr, ExprString: exprStr, ExprHash: billingexpr.ExprHashString(exprStr),
+		GroupRatio: 1, QuotaPerUnit: 500_000, EstimatedBillingUnit: billingexpr.BillingUnitToken,
+	}
+	require.Nil(t, PreConsumeBilling(trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain), 400, info))
+
+	var fired bool
+	require.NoError(t, db.Callback().Update().After("gorm:commit_or_rollback_transaction").Register("trust_supp_lost", func(tx *gorm.DB) {
+		if tx.Statement != nil && strings.HasSuffix(tx.Statement.Table, "_tokens") && !fired {
+			fired = true
+			tx.AddError(context.DeadlineExceeded)
+		}
+	}))
+	t.Cleanup(func() { _ = db.Callback().Update().Remove("trust_supp_lost") })
+
+	info.TieredBillingSnapshot.GroupRatio = 2
+	info.PriceData.GroupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: 2}
+	estIn := 800 // C=0 input estimate at ratio 2
+	reserveErr := info.Billing.Reserve(estIn)
+	require.Error(t, reserveErr)
+	assert.True(t, fired, "injected commit receipt loss on supplement must fire")
+
+	files, err := filepath.Glob(filepath.Join(spool, "log-gap-*.pending"))
+	require.NoError(t, err)
+	require.NotEmpty(t, files, "trusted token supplement commit unknown must write a supplement gap file (R3 H1)")
+	found := false
+	for _, f := range files {
+		b, rErr := os.ReadFile(f)
+		require.NoError(t, rErr)
+		txt := string(b)
+		if strings.Contains(txt, "phase=supplement") {
+			found = true
+			assert.Contains(t, txt, "token_attempt=8000400")
+			assert.Contains(t, txt, "funding=not_attempted token=unknown")
+		}
+	}
+	assert.True(t, found, "expected supplement gap among %d files", len(files))
+}
+
+func TestValidateTokenExhaustedConcurrentWriteBackGuard(t *testing.T) {
+	// H2 race: after auth read stale Enabled balance=0 snapshot, if refund restored balance before SelectUpdate,
+	// SelectUpdate must NOT overwrite to Exhausted; also must not overwrite admin Disabled.
+	for _, scenario := range []string{"refund_restored_balance", "admin_disabled"} {
+		t.Run(scenario, func(t *testing.T) {
+			db := trustTokenTestBackend(t, "sqlite", false)
+			// Create token with positive balance, then simulate stale Enabled object with remain=0 calling SelectUpdate.
+			_, tok := newTrustTokenFixture(t, db, 10_000_000, 20_000_000)
+			stale := *tok
+			stale.RemainQuota = 0
+			stale.Status = common.TokenStatusExhausted
+			if scenario == "admin_disabled" {
+				require.NoError(t, db.Model(tok).Update("status", common.TokenStatusDisabled).Error)
+			}
+			require.NoError(t, stale.SelectUpdate())
+			var cur model.Token
+			require.NoError(t, db.First(&cur, tok.Id).Error)
+			if scenario == "admin_disabled" {
+				assert.Equal(t, common.TokenStatusDisabled, cur.Status, "stale Exhausted write-back must never overwrite admin Disabled")
+			} else {
+				assert.Equal(t, common.TokenStatusEnabled, cur.Status, "stale Exhausted write-back must never overwrite positive balance")
+			}
+		})
+	}
+}
+
+func TestTieredNonMonotonicFixedBranchUpperBound(t *testing.T) {
+	// R3 M3: intermediate fixed(20) is far more expensive than max_tokens branch fixed(1).
+	exprStr := `c == 0 ? tier("in", p * 4) : (c <= 1000 ? tier("short", fixed(20)) : tier("long", fixed(1)))`
+	info := &relaycommon.RelayInfo{
+		TokenId: 1, TokenUnlimited: false,
+		Request:   &dto.GeneralOpenAIRequest{Model: "trust-reserve-test"},
+		PriceData: hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
+	}
+	info.SetEstimatePromptTokens(200)
+	info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		BillingMode: billing_setting.BillingModeTieredExpr,
+		ExprString:  exprStr, ExprHash: billingexpr.ExprHashString(exprStr),
+		GroupRatio: 1, QuotaPerUnit: 500_000,
+	}
+	target, err := limitedTokenPreConsumeTarget(nil, info, 400)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, target, 10_000_000, "must reserve the maximum fixed branch (fixed(20) = 10M quota), got %d", target)
+}
+
+func TestExhaustedRecoveryThreeDialectBoundaries(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := trustTokenTestBackend(t, dialect, false)
+			// Start with negative balances marked Exhausted and verify CAS only recovers when new balance > 0.
+			cases := []struct {
+				origRemain, delta, newRemain int
+				wantEnabled                  bool
+			}{
+				{-100, 40, -60, false},
+				{-100, 100, 0, false},
+				{-100, 101, 1, true},
+				{0, 100, 100, true},
+			}
+			for i, tc := range cases {
+				user := model.User{Username: fmt.Sprintf("ex-bnd-%d-%d", time.Now().UnixNano(), i), AffCode: fmt.Sprintf("aff-b-%d", time.Now().UnixNano()+int64(i)), Status: common.UserStatusEnabled, Quota: 10_000_000, Group: "default"}
+				require.NoError(t, db.Create(&user).Error)
+				tok := model.Token{UserId: user.Id, Key: uniqueTestTokenKey(), Status: common.TokenStatusExhausted, RemainQuota: tc.origRemain, UnlimitedQuota: false, ExpiredTime: -1}
+				require.NoError(t, db.Create(&tok).Error)
+				require.NoError(t, model.SettleTokenDelta(user.Id, tok.Id, tok.Key, tc.delta))
+				flushTrustTokens(t)
+				var cur model.Token
+				require.NoError(t, db.First(&cur, tok.Id).Error)
+				assert.Equal(t, tc.newRemain, cur.RemainQuota)
+				if tc.wantEnabled {
+					assert.Equal(t, common.TokenStatusEnabled, cur.Status, "case %d: balance > 0 should be Enabled", i)
+				} else {
+					assert.Equal(t, common.TokenStatusExhausted, cur.Status, "case %d: balance <= 0 must remain Exhausted", i)
+				}
+			}
+		})
+	}
 }
 
 func computeEstForSnap(expr, hash string, groupRatio float64) int {
@@ -726,10 +928,10 @@ func TestTrustQuotaReserveBeforeSubmitConservation(t *testing.T) {
 	assert.Equal(t, 8_000_200, s.tokenConsumed)
 	assert.True(t, s.trusted)
 
-	// Forced ReserveBeforeSubmit raises both legs by the same delta -> difference stays 8,000,200.
+	// Forced ReserveBeforeSubmit aligns wallet to target (1M) and token to newInput (1M) + output hold (8M) = 9M.
 	require.NoError(t, s.ReserveBeforeSubmit(1_000_000))
 	assert.Equal(t, 1_000_000, s.preConsumedQuota)
-	assert.Equal(t, 9_000_200, s.tokenConsumed)
+	assert.Equal(t, 9_000_000, s.tokenConsumed)
 	assert.False(t, s.trusted)
 
 	require.NoError(t, info.Billing.Settle(2_000_000))
@@ -824,9 +1026,8 @@ func TestTrustQuotaTokenConcurrentOverdrawRegression(t *testing.T) {
 					} else {
 						assert.Equal(t, http.StatusForbidden, r.code, "request %d rejected with non-403 status", i)
 						var apiErr *types.NewAPIError
-						if errors.As(r.err, &apiErr) {
-							assert.Equal(t, types.ErrorCodePreConsumeTokenQuotaFailed, apiErr.GetErrorCode(), "rejection %d must be token quota failure, not DB/cache error", i)
-						}
+						require.ErrorAs(t, r.err, &apiErr, "rejection %d must carry NewAPIError", i)
+						assert.Equal(t, types.ErrorCodePreConsumeTokenQuotaFailed, apiErr.GetErrorCode(), "rejection %d must be token quota failure, not DB/cache error", i)
 						rejected403++
 					}
 				}

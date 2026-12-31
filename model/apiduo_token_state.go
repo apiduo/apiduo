@@ -370,7 +370,23 @@ func SettleTokenDelta(userID, id int, key string, delta int) error {
 		}
 	}
 	syncTokenQuotaLocked(id, key, delta)
+	if delta > 0 {
+		clearStaleExhaustedTokenCacheLocked(id, key)
+	}
 	return nil
+}
+
+// clearStaleExhaustedTokenCacheLocked busts cached Exhausted metadata via epoch mismatch (never edits MAC-signed hash).
+func clearStaleExhaustedTokenCacheLocked(id int, key string) {
+	if !common.RedisEnabled || common.RDB == nil || key == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	val, err := common.RDB.HGet(ctx, getTokenCacheKey(key), "Status").Result()
+	if err == nil && val == strconv.Itoa(common.TokenStatusExhausted) {
+		distrustTokenQuota(id)
+	}
 }
 
 // 临时保证金/并发预扣可把有限额令牌余额短暂扣到 0，触发鉴权在无 Redis 模式下把状态落库为 Exhausted。
@@ -607,6 +623,17 @@ func (token *Token) updateMetadata(statusOnly bool) error {
 			return err
 		}
 		if statusOnly {
+			// Guard stale auth write-back: only transition to Exhausted/Expired from current Enabled
+			// and only when balance/expiry still satisfies it under the row lock (never overwrite Disabled).
+			if token.Status == common.TokenStatusExhausted {
+				if current.Status != common.TokenStatusEnabled || current.UnlimitedQuota || current.RemainQuota+pendingTokenQuota(current.Id) > 0 {
+					return nil
+				}
+			} else if token.Status == common.TokenStatusExpired {
+				if current.Status != common.TokenStatusEnabled || current.ExpiredTime == -1 || current.ExpiredTime > common.GetTimestamp() {
+					return nil
+				}
+			}
 			return tx.Model(token).Select("accessed_time", "status").Updates(token).Error
 		}
 		return token.updateInDB(tx)
