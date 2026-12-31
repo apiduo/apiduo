@@ -524,10 +524,14 @@ func getWechatPending(c *gin.Context, pendingID string) (string, *model.AuthFlow
 }
 
 func ApiduoAuthWechatPendingSMSSend(c *gin.Context) {
-	// Only post-WeChat OAuth pending phone binding (pending_id + HttpOnly cookie) may use this path,
-	// and only while both wechat_bind_phone_enabled and sms_enabled are on.
-	if err := enforceSMSIntentPolicy(c, model.PhoneSceneWechatBind); err != nil {
-		writeAuthFlowError(c, err)
+	// Order of checks (fail-closed, leak-free):
+	// 1) Admin switch policy -> 403 auth_method_disabled
+	// 2) Pending ticket + HttpOnly Cookie authenticity -> 400 auth_flow_invalid (no SMS, no info leak)
+	// 3) SMS channel runtime readiness (PNVS credentials) -> 503 ErrSMSAuthUnavailable
+	admin := common.GetPhoneAuthAdminSettings()
+	refreshPhoneAuthSettings()
+	if !admin.SMSEnabled || !admin.WechatBindPhoneEnabled {
+		writeAuthFlowError(c, service.ErrPhoneSceneDisabled)
 		return
 	}
 	var req struct {
@@ -543,6 +547,10 @@ func ApiduoAuthWechatPendingSMSSend(c *gin.Context) {
 	_, _, pp, ok := getWechatPending(c, req.PendingID)
 	if !ok || pp.Status != "awaiting_phone" {
 		writeAuthFlowError(c, errAuthFlowBad)
+		return
+	}
+	if !smsAvailableForRequest(c) {
+		writeAuthFlowError(c, service.ErrSMSAuthUnavailable)
 		return
 	}
 	phoneE164, err := model.NormalizePhoneE164(req.Phone)

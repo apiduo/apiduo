@@ -44,7 +44,7 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 	}
 	wechatAvailable := wechatAvailableForRequest(c)
 	anonymousSMSAvailable := anonymousPhoneLoginAvailableForRequest(c)
-	wechatBindPhoneAvailable := wechatBindPhoneAvailableForRequest(c)
+	wechatBindPhoneEnabled := refreshAndGetWechatBindPhoneEnabled()
 	// Mobile tab (anonymous SMS login) requires anonymous_phone_login_enabled; do NOT show
 	// a broken SMS login tab when only WeChat phone binding is enabled.
 	if !anonymousSMSAvailable {
@@ -69,7 +69,7 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 		"auth_methods":              authMethods,
 		"mobile_register_enabled":   mobileReg && anonymousSMSAvailable,
 		"password_login_enabled":    passwordLogin,
-		"wechat_bind_phone_enabled": wechatBindPhoneAvailable,
+		"wechat_bind_phone_enabled": wechatBindPhoneEnabled,
 		"captcha_scene_id":          captchaSceneID,
 		"captcha_prefix":            captchaPrefix,
 		"captcha_region":            captchaRegion,
@@ -78,6 +78,11 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 		"resend_cooldown":           smsResendCooldownSeconds(),
 		"passkey_enabled":           system_setting.PasskeySettingsSnapshot().Enabled,
 	})
+}
+
+func refreshAndGetWechatBindPhoneEnabled() bool {
+	refreshPhoneAuthSettings()
+	return common.GetPhoneAuthAdminSettings().WechatBindPhoneEnabled
 }
 
 func filterStrings(in []string, drop string) []string {
