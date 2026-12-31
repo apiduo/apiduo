@@ -1799,3 +1799,20 @@ files	495
 blocks	2446
 added	28412
 deleted	8940
+
+# 2026-12-31 第三轮对抗审查修复合入 origin/main (Passport P1 8076c02e3) 后的预算认账：
+# 相对 origin/main (495/2446/28412/8940) 增量：files +0、blocks +3、added +26、deleted +5。
+# 上游 files 0 新增；单文件标记块 ≤3（quota.go 仅在既有 2 个 quota-notify-gate 块内原地包装闭包、0 新增块）。
+# 增量明细：
+#   1) middleware/distributor.go 既有 playground-path-alias 块内单行挂守卫（+0 块 / +1 added）；
+#   2) router/main.go 既有 ark-task-alias 块内 +1 行注册函数（+0 块 / +1 added）；
+#   3) model/pricing.go 既有 task-usage-facts 块内补非插件 tiered_expr 基准样例（+0 块 / +8 added）；
+#   4) relaykit/types/error.go publicMessage 修基线误吞凭据脱敏文案（+1 块 / +4 added / +1 deleted）；
+#   5) .github/workflows/ci.yml ci-coverage 块内补 react-icons 桶生成与前端超时 20m（+2 块 / +7 added / +1 deleted）；
+#   6) web/src/features/pricing/components/model-price-cell.tsx 既有 discount 块内把 FREE offerBadge 移到价格文案下方避免拆开价格文本（+0 块 / +1 added / +1 deleted）；
+#   7) service/quota.go 既有 quota-notify-gate 块内 `gopool.Go(func(){...})` 原地改为 `gopool.Go(quotaNotifyAsyncWrap(func(){...}))` 以便测试精确等待真实生产闭包返回（+0 块 / +4 added / +2 deleted）。
+# 路由注册表 router/apiduo_routes.go 为 OWN 文件，已去掉多余的 unified-metadata 标记块（0 块）。
+files	495
+blocks	2449
+added	28438
+deleted	8945

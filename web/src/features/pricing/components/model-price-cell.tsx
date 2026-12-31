@@ -356,13 +356,13 @@ export function ModelPriceCell(props: {
           </span>
         ))}
       </span>
-      {offerBadge}
       <span
         className='text-muted-foreground block text-xs font-normal break-words whitespace-normal sm:truncate'
         title={caption}
       >
         {caption}
       </span>
+      {offerBadge}
     </span>
   )
   // APIDUO:discount:END

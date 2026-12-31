@@ -32,7 +32,25 @@ export function OperationParameters(props: {
   view?: OperationContractSummary
 }) {
   const { t, i18n } = useTranslation()
-  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const language = i18n.resolvedLanguage || i18n.language || 'en'
+  const locale = toIntlLocale(language)
+  const labelLocale = language.startsWith('zh-TW')
+    ? 'zh-TW'
+    : language.startsWith('zh')
+      ? 'zh'
+      : 'en'
+  const isExplicitContract = props.view?.source === 'contract'
+  const sourceLabel = (source: string) => {
+    if (source === 'facts') return t('Execution capability constraint')
+    if (source === 'override') return t('Configured')
+    if (isExplicitContract) return t('Configured')
+    return t('General reference (subject to model)')
+  }
+  const sourceVariant = (source: string): 'default' | 'secondary' | 'outline' => {
+    if (source === 'facts') return 'default'
+    if (source === 'override' || isExplicitContract) return 'secondary'
+    return 'outline'
+  }
   const rows = props.view ? parameterRows(props.view, t, locale) : []
   const groups = {
     required: t('Required parameters'),
@@ -99,7 +117,28 @@ export function OperationParameters(props: {
                             <code key={part}>{part}</code>
                           ))
                         : '—'}
+                      {row.enumLabels && Object.keys(row.enumLabels).length > 0 && (
+                        <div className='flex flex-wrap gap-1 pt-1'>
+                          {Object.entries(row.enumLabels).map(([value, labels]) => {
+                            const text = labels[labelLocale] || labels.en || value
+                            return (
+                              <Badge key={value} variant='outline' className='font-normal'>
+                                {text === value ? value : `${value}: ${text}`}
+                              </Badge>
+                            )
+                          })}
+                        </div>
+                      )}
                     </div>
+                  ),
+                },
+                {
+                  id: 'source',
+                  header: t('Source'),
+                  cell: (row) => (
+                    <Badge variant={sourceVariant(row.source)}>
+                      {sourceLabel(row.source)}
+                    </Badge>
                   ),
                 },
                 {

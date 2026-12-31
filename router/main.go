@@ -26,6 +26,7 @@ func SetRouter(router *gin.Engine, assets WebAssets) {
 	// APIDUO:mcp:END
 	// APIDUO:ark-task-alias:BEGIN
 	SetApiduoArkTaskAliasRoutes(router)
+	RegisterPlaygroundContractRoutes(router)
 	// APIDUO:ark-task-alias:END
 	SetTaskRouter(router)
 	pluginDispatcher := SetPluginRouter(router)

@@ -28,6 +28,7 @@ import {
   paySubscriptionStripe,
 } from '@/features/subscriptions/api'
 import { useTopupInfo } from '@/features/wallet/hooks/use-topup-info'
+import { formatTimestampToDate } from '@/lib/format'
 import type { TopupInfo } from '@/features/wallet/types'
 import { api, getSelf } from '@/lib/api'
 
@@ -610,9 +611,12 @@ describe('CodingPlanPurchaseDialog', () => {
     expect(
       await screen.findByText(/New subscription starts immediately/)
     ).toHaveTextContent(/Lite/)
+    // Date is rendered in the viewer's local timezone (formatTimestampToDate); compute
+    // the expected date string with the same formatter so CI (UTC) and local (UTC+8) agree.
+    const expectedDate = formatTimestampToDate(1702592000).slice(0, 10)
     expect(
       screen.getByText(/New subscription starts immediately/)
-    ).toHaveTextContent(/2023-12-15/)
+    ).toHaveTextContent(expectedDate)
   })
 
   it('does not show the carry-over notice for a first purchase', async () => {

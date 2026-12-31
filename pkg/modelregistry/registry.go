@@ -175,12 +175,19 @@ func allTemplates() []Template {
 func init() { baseTemplates() }
 
 // ListTemplates returns a copy of the list. Nested template data is read-only.
-func ListTemplates() []Template { return slices.Clone(allTemplates()) }
+func ListTemplates() []Template {
+	in := allTemplates()
+	out := make([]Template, len(in))
+	for i, tpl := range in {
+		out[i] = cloneTemplate(tpl)
+	}
+	return out
+}
 
 func GetTemplate(id string) (Template, bool) {
 	for _, tpl := range allTemplates() {
 		if tpl.ID == id {
-			return tpl, true
+			return cloneTemplate(tpl), true
 		}
 	}
 	return Template{}, false
@@ -190,10 +197,50 @@ func LatestForOperation(op string) (Template, bool) {
 	var latest Template
 	for _, tpl := range allTemplates() {
 		if tpl.Operation == op && tpl.Version > latest.Version {
-			latest = tpl
+			latest = cloneTemplate(tpl)
 		}
 	}
 	return latest, latest.Version > 0
+}
+
+func cloneTemplate(tpl Template) Template {
+	tpl.EndpointTypes = slices.Clone(tpl.EndpointTypes)
+	tpl.Required = slices.Clone(tpl.Required)
+	if tpl.AsyncOperation != nil {
+		cp := *tpl.AsyncOperation
+		tpl.AsyncOperation = &cp
+	}
+	tpl.StreamOperation = clonePtr(tpl.StreamOperation)
+	if tpl.Params != nil {
+		cp := make(map[string]ParamSpec, len(tpl.Params))
+		for k, p := range tpl.Params {
+			cp[k] = cloneParamSpec(p)
+		}
+		tpl.Params = cp
+	}
+	return tpl
+}
+
+func cloneParamSpec(p ParamSpec) ParamSpec {
+	p.Enum = cloneValue(p.Enum).([]any)
+	if p.Enum == nil {
+		p.Enum = nil
+	}
+	p.Min, p.Max = clonePtr(p.Min), clonePtr(p.Max)
+	p.MinChars, p.MaxChars = clonePtr(p.MinChars), clonePtr(p.MaxChars)
+	p.MinItems, p.MaxItems = clonePtr(p.MinItems), clonePtr(p.MaxItems)
+	p.MinPixels, p.MaxPixels = clonePtr(p.MinPixels), clonePtr(p.MaxPixels)
+	p.Default = cloneValue(p.Default)
+	p.Example = cloneValue(p.Example)
+	p.EnumLabels = cloneEnumLabels(p.EnumLabels)
+	if p.Properties != nil {
+		props := make(map[string]ParamSpec, len(p.Properties))
+		for k, sub := range p.Properties {
+			props[k] = cloneParamSpec(sub)
+		}
+		p.Properties = props
+	}
+	return p
 }
 
 func (tpl Template) MatchingEndpoint(types []string) string {

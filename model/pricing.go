@@ -63,6 +63,7 @@ type Pricing struct {
 	// APIDUO:plaza-price-missing-field:BEGIN
 	PriceMissing       bool                            `json:"price_missing,omitempty"`
 	OperationContracts []modelregistry.ContractSummary `json:"operation_contracts,omitempty"`
+	TaskPricePreview   []TaskPricePreview              `json:"task_price_preview,omitempty"`
 	// SortOrder / ListedAt let the plaza apply its default ordering before the
 	// catalog request settles (or when the catalog endpoint is unavailable).
 	SortOrder int   `json:"sort_order,omitempty"`
@@ -506,6 +507,13 @@ func updatePricing() {
 			pricing.BillingMode == billing_setting.BillingModeTieredExpr &&
 			len(billingexpr.UsedUsageKeys(pricing.BillingExpr)) > 0 {
 			pricing.BillingUsageSchema = billing_setting.AdvancedAsyncUsageSchema()
+		}
+		if pricing.BillingMode == billing_setting.BillingModeTieredExpr {
+			examples, previews := taskUsageBaselineExamples(pricing.BillingExpr, pricing.BillingUsageSchema)
+			if len(pricing.BillingUsageExamples) == 0 && len(examples) > 0 {
+				pricing.BillingUsageExamples = examples
+			}
+			pricing.TaskPricePreview = previews
 		}
 		// APIDUO:task-usage-facts:END
 		providers := pluginGeneration.PluginsByModel(model)

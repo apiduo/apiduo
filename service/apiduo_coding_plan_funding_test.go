@@ -93,6 +93,8 @@ func setupCodingPlanFundingTestBackend(t *testing.T, dialect, dsn string) (*mode
 		miniRedis := miniredis.RunT(t)
 		redisClient = redis.NewClient(&redis.Options{Addr: miniRedis.Addr()})
 	}
+	// Low-balance reminder gate is disabled for this test binary (see apiduo_perf_metrics_test_guard_test.go),
+	// so postConsumeQuota never spawns gopool reminder goroutines that race on common.RDB / common.RedisEnabled.
 	common.RedisEnabled = true
 	common.RDB = redisClient
 

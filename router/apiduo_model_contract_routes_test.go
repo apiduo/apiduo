@@ -37,5 +37,7 @@ func TestModelContractRoutesSkipMigrationOnNonMaster(t *testing.T) {
 		"POST /api/apiduo/model-contracts/preview",
 		"PUT /api/apiduo/model-contracts/:modelId",
 		"DELETE /api/apiduo/model-contracts/:modelId",
+		"POST /api/apiduo/model-contracts/migrate-preview",
+		"POST /api/apiduo/model-contracts/migrate-apply",
 	}, routes)
 }

@@ -19,6 +19,8 @@ type ContractEndpointEvidence struct {
 	unconfirmed      []constant.EndpointType
 	codexResponses   bool
 	otherResponses   bool
+	candidates       []modelRouteCandidate
+	allowedGroups    []string
 }
 
 type ContractCandidate struct {
@@ -33,6 +35,8 @@ type ContractCandidate struct {
 
 func buildContractEvidence(abilities []AbilityWithChannel, configs map[int]*dto.AdvancedCustomConfig) map[string]ContractEndpointEvidence {
 	index := make(map[string]ContractEndpointEvidence)
+	channelsByID := loadEnabledChannelMap(abilities)
+	routeCandidates := buildModelRouteCandidates(abilities, configs, channelsByID)
 	for _, ability := range abilities {
 		name := ability.Model
 		evidence := index[name]
@@ -82,9 +86,71 @@ func buildContractEvidence(abilities []AbilityWithChannel, configs map[int]*dto.
 				}
 			}
 		}
+		if cands, ok := routeCandidates[name]; ok {
+			evidence.candidates = cands
+			evidence.addImageRouteEvidence(cands)
+		}
+		index[name] = evidence
+	}
+	for name, cands := range routeCandidates {
+		evidence, ok := index[name]
+		if !ok {
+			evidence = ContractEndpointEvidence{}
+		}
+		evidence.candidates = cands
+		evidence.addImageRouteEvidence(cands)
 		index[name] = evidence
 	}
 	return index
+}
+
+// loadEnabledChannelMap reads enabled channels referenced by enabled abilities.
+// It prefers the in-memory cache when populated (zero extra DB queries during
+// pricing refresh) and falls back to DB only when memory cache is disabled.
+func loadEnabledChannelMap(abilities []AbilityWithChannel) map[int]*Channel {
+	out := make(map[int]*Channel)
+	if DB == nil {
+		return out
+	}
+	missing := make([]int, 0, 4)
+	seenMissing := map[int]bool{}
+	allCached := true
+	if common.MemoryCacheEnabled {
+		channelSyncLock.RLock()
+		for _, ab := range abilities {
+			if _, exists := out[ab.ChannelId]; exists {
+				continue
+			}
+			if ch, ok := channelsIDM[ab.ChannelId]; ok && ch != nil {
+				out[ch.Id] = ch
+			} else {
+				allCached = false
+			}
+		}
+		channelSyncLock.RUnlock()
+		if allCached {
+			return out
+		}
+	}
+	for _, ab := range abilities {
+		if _, inCache := out[ab.ChannelId]; !inCache && !seenMissing[ab.ChannelId] {
+			seenMissing[ab.ChannelId] = true
+			missing = append(missing, ab.ChannelId)
+		}
+	}
+	if len(missing) == 0 {
+		return out
+	}
+	channels, err := GetChannelsByIds(missing)
+	if err != nil {
+		return out
+	}
+	for _, ch := range channels {
+		if ch != nil {
+			out[ch.Id] = ch
+		}
+	}
+	return out
 }
 
 // ContractEvidenceFor reads the published snapshot without warming or refreshing it.
@@ -93,6 +159,8 @@ func ContractEvidenceFor(name string) ContractEndpointEvidence {
 		e := snapshot.contracts[name]
 		e.SupportedTypes = slices.Clone(e.SupportedTypes)
 		e.ConfiguredRoutes = slices.Clone(e.ConfiguredRoutes)
+		e.candidates = slices.Clone(e.candidates)
+		e.allowedGroups = slices.Clone(e.allowedGroups)
 		return e
 	}
 	return ContractEndpointEvidence{}
@@ -151,7 +219,7 @@ func legacyOpenAIChatInferred(m *Model, types []string) bool {
 }
 
 func (m *Model) conversationModel() bool {
-	if m.Kind != "" && m.Kind != "model" || slices.Contains(splitCSV(m.Capabilities), "embeddings") || endpoint.IsSynthetic(m.ModelName) {
+	if m.Kind != "" && m.Kind != "model" || m.speechSynthesisModel() || slices.Contains(splitCSV(m.Capabilities), "embeddings") || endpoint.IsSynthetic(m.ModelName) {
 		return false
 	}
 	if outputs := splitCSV(m.OutputModalities); len(outputs) > 0 && !slices.Contains(outputs, "text") {
@@ -171,6 +239,12 @@ func (m *Model) contractEndpoints(evidence ContractEndpointEvidence) []string {
 			types = appendPricingEndpoint(types, string(typ))
 		}
 	}
+	// audio.speech uses the dedicated derivation key "audio-speech" so multimodal
+	// chat models tagged "audio" never derive TTS. Add it only when the model
+	// declares /v1/audio/speech or only emits audio (no text output modality).
+	if m.speechSynthesisModel() {
+		types = appendPricingEndpoint(types, "audio-speech")
+	}
 	slices.Sort(types)
 	return types
 }
@@ -183,6 +257,12 @@ func (m *Model) contractCandidates(types []string, evidence ContractEndpointEvid
 	routes := m.declaredContractRoutes()
 	var candidates []ContractCandidate
 	for _, tpl := range modelregistry.DeriveTemplates(types) {
+		// kind=tool (search, watermark removal, etc.) never gets media generation
+		// templates inferred. An operator-saved explicit contract is still attached
+		// in contractView with source="contract".
+		if m.Kind == "tool" && (tpl.Operation == "images.generate" || tpl.Operation == "video.ark.create" || modelregistry.IsConversation(tpl.Operation)) {
+			continue
+		}
 		key := tpl.MatchingEndpoint(types)
 		typ := constant.EndpointType(key)
 		route, declared := routes[key]
@@ -212,6 +292,10 @@ func (m *Model) contractCandidates(types []string, evidence ContractEndpointEvid
 			c.Evidence = "configured"
 		case tpl.Operation == "video.ark.create":
 			c.Evidence, c.Publishable, c.Reason = "unknown", false, "OPERATION_UNCONFIRMED"
+		case tpl.Operation == "audio.speech":
+			if key == "audio-speech" {
+				c.Evidence = "configured"
+			}
 		case configured && (tpl.Operation == "chat.completions" || !modelregistry.IsConversation(tpl.Operation) || m.conversationModel()):
 			c.Evidence = "configured"
 		case tpl.Operation == "chat.completions" && legacyOpenAIChatInferred(m, types):
@@ -222,4 +306,31 @@ func (m *Model) contractCandidates(types []string, evidence ContractEndpointEvid
 		candidates = append(candidates, c)
 	}
 	return candidates
+}
+
+func (m *Model) speechSynthesisModel() bool {
+	if m.Kind != "" && m.Kind != "model" {
+		return false
+	}
+	for _, route := range m.declaredContractRoutes() {
+		if strings.TrimSpace(route.Path) == "/v1/audio/speech" {
+			return true
+		}
+	}
+	outputs := splitCSV(m.OutputModalities)
+	return len(outputs) == 1 && outputs[0] == "audio"
+}
+
+func (e *ContractEndpointEvidence) addImageRouteEvidence(cands []modelRouteCandidate) {
+	if !slices.ContainsFunc(cands, func(c modelRouteCandidate) bool { return c.servesSync || c.servesAsync }) {
+		return
+	}
+	hasImg := slices.ContainsFunc(e.SupportedTypes, func(t constant.EndpointType) bool {
+		return t == constant.EndpointTypeImageGeneration
+	})
+	if !hasImg {
+		e.SupportedTypes = append(e.SupportedTypes, constant.EndpointTypeImageGeneration)
+		// Route-proven image surface is configured, not merely guessed from names.
+		e.ConfiguredRoutes = append(e.ConfiguredRoutes, constant.EndpointTypeImageGeneration)
+	}
 }

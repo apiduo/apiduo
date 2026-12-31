@@ -82,6 +82,7 @@ interface ComposerProps {
   allowRefs?: boolean
   /** 覆盖参考图容量：聊天模型不在图片能力表里，由工作区声明。 */
   refCap?: number
+  maxCountOverride?: number
   /** 运营把模型标成「新」时，行里加一个 NEW 角标。 */
   isNew?: (model: string) => boolean
   /* A clip's references are positional, not a bag: the first image opens the
@@ -239,6 +240,7 @@ export function Composer({
   onStop,
   allowRefs = true,
   refCap,
+  maxCountOverride,
   isNew,
   videoFrames,
   onVideoFrame,
@@ -286,7 +288,11 @@ export function Composer({
 
   // capabilityFor 是纯查表；按 model 记住结果，attachFiles 的依赖（maxRefs）才
   // 能被 React Compiler 认可为稳定依赖。
-  const capability = useMemo(() => capabilityFor(model), [model])
+  const baseCapability = useMemo(() => capabilityFor(model), [model])
+  const capability = useMemo(
+    () => (maxCountOverride !== undefined ? { ...baseCapability, maxCount: maxCountOverride } : baseCapability),
+    [baseCapability, maxCountOverride]
+  )
   const supports = (list: string[], id: string) => list.includes(id)
   // Unsupported entries are dimmed rather than dropped: the shape space has to
   // stay the same size when the model changes, so the reader can see what was

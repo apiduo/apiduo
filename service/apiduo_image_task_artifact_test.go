@@ -173,12 +173,26 @@ func TestPersistImageTaskResultURLHonorsMaxObjectBytes(t *testing.T) {
 func TestPersistImageTaskResultURLStopsReadingPastMaxObjectBytes(t *testing.T) {
 	fixture := newTaskArtifactFixture(t, `{"artifact_storage":{"enabled":true}}`)
 	system_setting.GetArtifactStorageSetting().MaxObjectBytes = 1 << 20
+	// Observe client disconnect via the request context (client closed early) rather
+	// than relying on w.Write returning an error, because small writes can succeed
+	// into kernel socket buffers before the close propagates back to the server.
 	truncated := make(chan struct{}, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
 		w.Header().Set("Content-Length", strconv.Itoa(2<<20))
-		if _, err := w.Write(make([]byte, 2<<20)); err != nil {
+		_, err := w.Write(make([]byte, 2<<20))
+		if err != nil {
+			select {
+			case truncated <- struct{}{}:
+			default:
+			}
+			return
+		}
+		// Write buffered locally; wait for client close or give slow networks a grace window.
+		select {
+		case <-r.Context().Done():
 			truncated <- struct{}{}
+		case <-time.After(400 * time.Millisecond):
 		}
 	}))
 	defer server.Close()

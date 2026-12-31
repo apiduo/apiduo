@@ -56,6 +56,9 @@ import {
   VIDEO_RESOLUTIONS,
   type VideoTaskSnapshot,
 } from './api'
+import { findModel as findPricingModel, getCachedPricing } from '../billing/pricing'
+import { classifyTaskPhase, extractArtifactUrls, resolveVideoContractParams } from '../lib/contract-form'
+import { submitVideoByContract } from '../lib/contract-submit'
 
 type WorkspaceVideoTask = VideoTask & { pollingPaused?: boolean }
 
@@ -126,6 +129,7 @@ export function VideoTaskPoller({
       progress: snapshot.progress,
       url: snapshot.url || task.url,
       error: snapshot.error || task.error,
+      requestId: snapshot.requestId || task.requestId,
     })
     if (snapshot.status === 'succeeded') {
       settle(task.id, {
@@ -147,6 +151,48 @@ export function VideoTaskPoller({
     let cancelled = false
     let failures = 0
     async function poll() {
+      if (task.pollUrl) {
+        // Contract-driven polling: fetch via generic getJson and parse with contract vocabulary.
+        // task.id remains the stable local ledger key; task.pollUrl carries the remote task id.
+        const { getJson } = await import('../lib/request')
+        const res = await getJson<Record<string, unknown>>(task.pollUrl)
+        if (cancelled) return
+        if (res.status === 404 || res.status === 410) {
+          patchTask(task.id, { status: 'failed', error: TASK_NOT_FOUND, pollingPaused: true })
+          return
+        }
+        if (res.error || !res.data) {
+          failures += 1
+          if (failures >= MAX_POLL_FAILURES) patchTask(task.id, { pollingPaused: true })
+          else timer = window.setTimeout(poll, Math.min(POLL_INTERVAL_MS * 2 ** (failures - 1), MAX_POLL_DELAY_MS))
+          return
+        }
+        failures = 0
+        const contracts = findPricingModel(getCachedPricing(), task.model)?.operationContracts
+        const view = contracts?.find((c) => c.operation === 'video.ark.create')
+        const { phase, terminal } = classifyTaskPhase(res.data, view)
+        const urls = extractArtifactUrls(res.data)
+        const failedStatuses = phase === 'failure' || phase === 'cancelled' || phase === 'expired'
+        const succeededWithArtifact = !failedStatuses && (phase === 'succeeded' || urls.length > 0) && urls.length > 0
+        const nextStatus: VideoTaskStatus =
+          succeededWithArtifact ? 'succeeded'
+          : failedStatuses || (terminal && urls.length === 0) ? 'failed'
+          : phase === 'running' ? 'running' : 'queued'
+        const errMsg = nextStatus === 'failed'
+          ? extractVideoErrorMessage(res.data) ?? (phase === 'succeeded' ? 'Task succeeded without video URL' : `Task ${phase}`)
+          : ''
+        applySnapshot({
+          taskId: task.remoteTaskId ?? task.id,
+          status: nextStatus,
+          progress: nextStatus === 'succeeded' ? 100 : nextStatus === 'running' ? 50 : 10,
+          url: urls[0] ?? '',
+          error: errMsg,
+          requestId: res.requestId || task.requestId,
+        })
+        if (nextStatus === 'succeeded' || nextStatus === 'failed') return
+        timer = window.setTimeout(poll, POLL_INTERVAL_MS)
+        return
+      }
       const result = await fetchVideoTask(task.id)
       if (cancelled) return
       if (result.kind === 'not-found') {
@@ -179,7 +225,7 @@ export function VideoTaskPoller({
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [task.id, task.pollingPaused, patchTask])
+  }, [task.id, task.pollUrl, task.model, task.pollingPaused, patchTask])
 
   return null
 }
@@ -324,7 +370,48 @@ export function VideoWorkspace({
         ? await fileToDataUrl(frames.first.file)
         : ''
       const lastFrame = frames.last ? await fileToDataUrl(frames.last.file) : ''
-      const { snapshot, error } = await createVideoTask({
+      const view = findModel(ledger.pricing, model)?.operationContracts?.find(
+        (c) => c.operation === 'video.ark.create'
+      )
+      if (view) {
+        // Contract path: route, parameters and polling all derive from the model's operation_contracts.
+        // Align duration/resolution/ratio to the contract domain and surface any adjustment explicitly.
+        const aligned = resolveVideoContractParams(view, { duration, resolution })
+        if (aligned.notice) toast.info(aligned.notice)
+
+        const submitted = await submitVideoByContract({
+          view,
+          model,
+          group,
+          prompt: trimmed,
+          duration: aligned.duration,
+          resolution: aligned.resolution,
+          ratio: aligned.ratio,
+          firstFrame,
+          lastFrame,
+        })
+        const terminalNow = submitted.status === 'failed' || (submitted.status === 'succeeded' && Boolean(submitted.url))
+        const pollPath = view.operation === 'video.ark.create'
+          ? '/pg/contract/ark-tasks/' + encodeURIComponent(submitted.taskId)
+          : undefined
+        patchTask(localId, {
+          id: localId,
+          remoteTaskId: submitted.taskId || undefined,
+          status: submitted.status,
+          progress: submitted.progress,
+          url: submitted.url,
+          error: submitted.error ?? (submitted.status === 'failed' ? 'Task failed' : ''),
+          requestId: submitted.requestId,
+          pollUrl: !terminalNow && submitted.taskId && pollPath ? pollPath : undefined,
+          durationSeconds: aligned.duration,
+          resolution: aligned.resolution ?? resolution,
+        })
+        if (submitted.error) toast.error(submitted.error)
+        return
+      }
+
+      // Fallback: model has no video.ark.create contract — keep legacy submit + poll unchanged.
+      const legacy = await createVideoTask({
         model,
         group,
         prompt: trimmed,
@@ -333,19 +420,14 @@ export function VideoWorkspace({
         firstFrame,
         lastFrame,
       })
-
-      if (error || !snapshot) {
-        patchTask(localId, {
-          status: 'failed',
-          error: error ?? 'Request failed',
-        })
-        toast.error(error ?? 'Request failed')
+      if (legacy.error || !legacy.snapshot) {
+        patchTask(localId, { status: 'failed', error: legacy.error ?? 'Request failed' })
+        toast.error(legacy.error ?? 'Request failed')
         return
       }
-
-      const realId = snapshot.taskId || localId
+      const snapshot = legacy.snapshot
       patchTask(localId, {
-        id: realId,
+        id: snapshot.taskId || localId,
         status: snapshot.status,
         progress: snapshot.progress,
         url: snapshot.url,
@@ -587,10 +669,58 @@ export function VideoWorkspace({
         running={running}
         totalOf={() => ''}
         videoDuration={duration}
-        videoDurations={VIDEO_DURATIONS}
+        videoDurations={contractVideoDurations(findModel(ledger.pricing, model)?.operationContracts)}
         videoResolution={resolution}
-        videoResolutions={VIDEO_RESOLUTIONS}
+        videoResolutions={contractVideoResolutions(findModel(ledger.pricing, model)?.operationContracts)}
       />
     </div>
   )
+}
+
+function contractVideoDurations(
+  contracts?: ReadonlyArray<import('@/lib/operation-contracts').OperationContractSummary>
+): readonly number[] {
+  const view = contracts?.find((c) => c.operation === 'video.ark.create')
+  if (!view) return VIDEO_DURATIONS
+  const d = view.params?.duration
+  if (d?.enum && d.enum.length > 0) {
+    const nums = d.enum.filter((x): x is number => typeof x === 'number')
+    if (nums.length > 0) return nums
+  }
+  if (d?.max !== undefined && Number.isFinite(d.max)) {
+    const cap = Math.min(d.max, 30)
+    const base = [4, 5, 6, 8, 10, 12, 15, 20, 30].filter((n) => n <= cap && (d.min === undefined || n >= d.min))
+    return base.length > 0 ? base : [Math.max(1, Math.floor(cap))]
+  }
+  return VIDEO_DURATIONS
+}
+
+function contractVideoResolutions(
+  contracts?: ReadonlyArray<import('@/lib/operation-contracts').OperationContractSummary>
+): readonly string[] {
+  const view = contracts?.find((c) => c.operation === 'video.ark.create')
+  const r = view?.params?.resolution
+  if (r?.enum && r.enum.length > 0) {
+    const vals = r.enum.filter((x): x is string => typeof x === 'string')
+    if (vals.length > 0) return vals
+  }
+  return VIDEO_RESOLUTIONS
+}
+
+function extractVideoErrorMessage(data: unknown): string | undefined {
+  if (!data || typeof data !== 'object') return undefined
+  const rec = data as Record<string, unknown>
+  if (typeof rec.fail_reason === 'string' && rec.fail_reason) return rec.fail_reason
+  if (typeof rec.message === 'string' && rec.message) return rec.message
+  const err = rec.error
+  if (typeof err === 'string' && err) return err
+  if (err && typeof err === 'object' && typeof (err as Record<string, unknown>).message === 'string') {
+    return (err as Record<string, unknown>).message as string
+  }
+  const content = rec.content
+  if (content && typeof content === 'object') {
+    const ce = (content as Record<string, unknown>).error
+    if (typeof ce === 'string' && ce) return ce
+  }
+  return undefined
 }

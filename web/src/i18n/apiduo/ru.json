@@ -2004,6 +2004,14 @@
     "Use SMS verification code": "Использовать SMS-код",
     "Verify with linked WeChat": "Подтвердить через привязанный WeChat",
     "WeChat linked": "WeChat привязан",
-    "WeChat not linked": "WeChat не привязан"
+    "WeChat not linked": "WeChat не привязан",
+    "Sync / async": "Синхр. / асинхр.",
+    "Contract extra parameters (JSON)": "Дополнительные параметры контракта (JSON)",
+    "Execution capability constraint": "Ограничение исполнения",
+    "Returns a task ID to poll; delivers one result URL per async task": "Возвращает ID задачи для опроса; один URL на задачу",
+    "Returns the result directly in the response": "Результат сразу в ответе, без опроса",
+    "Async task": "Асинхронная задача",
+    "General reference (subject to model)": "Общий справочно (зависит от модели)",
+    "Sync direct": "Сразу результат"
   }
 }

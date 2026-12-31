@@ -35,6 +35,27 @@ type ParamSpec struct {
 	// 只列可选值会让 agent 以为声明漏了，于是换个措辞继续试探同一个方向；
 	// 写清原因，它才会换模型或接受 720P。
 	Note string `json:"note,omitempty"`
+	// Extended contract fields (omitted when unset so legacy JSON is unchanged).
+	Type           string                       `json:"type,omitempty"`
+	ItemType       string                       `json:"item_type,omitempty"`
+	MinChars       *int                         `json:"min_chars,omitempty"`
+	MaxChars       *int                         `json:"max_chars,omitempty"`
+	MinItems       *int                         `json:"min_items,omitempty"`
+	MaxItems       *int                         `json:"max_items,omitempty"`
+	Pattern        string                       `json:"pattern,omitempty"`
+	ValueFormat    string                       `json:"value_format,omitempty"`
+	Semantic       string                       `json:"semantic,omitempty"`
+	EnumLabels     map[string]map[string]string `json:"enum_labels,omitempty"`
+	Required       bool                         `json:"required,omitempty"`
+	Properties     map[string]ParamSpec         `json:"properties,omitempty"`
+	UIControl      string                       `json:"ui_control,omitempty"`
+	Example        any                          `json:"example,omitempty"`
+	EnumOpen       bool                         `json:"enum_open,omitempty"`
+	MinPixels      *int64                       `json:"min_pixels,omitempty"`
+	MaxPixels      *int64                       `json:"max_pixels,omitempty"`
+	MaxAspectRatio *float64                     `json:"max_aspect_ratio,omitempty"`
+	MinSidePixels  *int64                       `json:"min_side_pixels,omitempty"`
+	MaxSidePixels  *int64                       `json:"max_side_pixels,omitempty"`
 }
 
 // paramNameRe 限制参数名，因为它要拼进 SQL 路径。
@@ -581,37 +602,5 @@ func suggestMax(rows []ParamStat) string {
 // ModelCard 是给 agent 看的能力摘要。它不是新的事实来源，
 // 而是把声明与观察拼成一句话 —— 少了它，agent 只能靠模型 ID 猜差别。
 func ModelCard(p ModelProfile) map[string]any {
-	card := map[string]any{
-		"model_id": p.ModelId,
-		"kind":     p.Kind,
-		"execution": map[string]any{
-			"task": map[bool]string{true: "async", false: "sync"}[p.Async],
-		},
-	}
-	if p.Summary != "" {
-		card["summary"] = p.Summary
-	}
-	if p.Cost != "" {
-		card["cost"] = p.Cost
-	}
-	if p.Tags != "" {
-		card["tags"] = strings.Split(p.Tags, ",")
-	}
-	input := map[string]any{}
-	if p.MaxRefImages != nil {
-		input["max_reference_images"] = *p.MaxRefImages
-	}
-	if p.MaxRefVideos != nil {
-		input["max_reference_videos"] = *p.MaxRefVideos
-	}
-	if p.MaxPromptChars != nil {
-		input["max_prompt_chars"] = *p.MaxPromptChars
-	}
-	if len(input) > 0 {
-		card["input"] = input
-	}
-	if specs := ParseSpecs(p.Parameters); len(specs) > 0 {
-		card["parameters"] = specs
-	}
-	return card
+	return viewFromProfile(p).card()
 }

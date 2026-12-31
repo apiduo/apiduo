@@ -51,6 +51,7 @@ var apiduoModules = []apiduoModule{
 	{"model-authoring", registerApiduoModelAuthoring},
 	{"coding-plan", registerApiduoCodingPlan},
 	{"auth", registerApiduoAuthRoutes},
+	{"model-catalog-public", registerPublicModelCatalog},
 }
 
 // registerApiduoRoutes 是 `api-router.go` 里的唯一挂接点。
@@ -311,6 +312,16 @@ func registerApiduoModelContract(g *gin.RouterGroup) {
 	group.POST("/preview", controller.PreviewModelContract)
 	group.PUT("/:modelId", controller.PutModelContract)
 	group.DELETE("/:modelId", controller.DeleteModelContract)
+	// APIDUO:unified-metadata:BEGIN
+	group.POST("/migrate-preview", controller.PreviewModelMetadataMigration)
+	group.POST("/migrate-apply", controller.ApplyModelMetadataMigration)
+	
+}
+
+func registerPublicModelCatalog(g *gin.RouterGroup) {
+	// No DisableCache(): handler writes Cache-Control: private, max-age=0, must-revalidate
+	// plus ETag so If-None-Match yields 304.
+	g.GET("/apiduo/model-catalog", middleware.HeaderNavModuleAuth("pricing"), controller.GetPublicModelCatalog)
 }
 
 func registerApiduoModelAuthoring(g *gin.RouterGroup) {

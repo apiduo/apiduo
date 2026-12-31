@@ -148,6 +148,7 @@ func Distribute() func(c *gin.Context) {
 		}
 		/* APIDUO:playground-group:END */
 		// APIDUO:playground-path-alias:BEGIN
+		if rejected, status, msg, code := ContractGuardBeforeRoute(c, modelRequest); rejected { abortWithOpenAiMessage(c, status, msg, code); return }
 		if group := modelRequest.Group; group != "" && isPlaygroundRequest(c) {
 			userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 			if !playgroundGroupAllowed(userGroup, group) {

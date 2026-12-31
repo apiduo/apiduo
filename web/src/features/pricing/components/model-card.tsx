@@ -40,6 +40,7 @@ import type { PricingModel, PriceType, TokenUnit } from '../types'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelCapabilityChips, ModelModalityFlow } from './model-catalog-meta'
 import { ModelLifecycleBadges } from './model-lifecycle-badge'
+import { ModelExecutionBadge } from './model-execution-badge'
 import { ModelOfferBadge } from './model-offer-badge'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
 import { OfferDisplayContext } from './offer-display'
@@ -470,6 +471,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 </span>
               )}
               <ModelLifecycleBadges model={model} />
+              <ModelExecutionBadge model={props.model} />
             </h3>
             <div className='text-muted-foreground mt-1 text-[12px]'>
               <div className='flex min-h-[18px] min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden'>

@@ -497,7 +497,10 @@ func TestLifecycleCodingProtection(t *testing.T) {
 	require.NoError(t, DB.Model(&plan).Update("enabled", false).Error)
 	prefixes, err := loadCodingPlanProtectionPrefixes(now.Unix())
 	require.NoError(t, err)
-	assert.Equal(t, []string{"snapshot"}, prefixes)
+	// Effective coding prefixes include the shared common prefixes (shared-*) alongside subscription-specific ones (snapshot).
+	assert.Contains(t, prefixes, "snapshot")
+	assert.Contains(t, prefixes, "shared-*")
+	assert.Len(t, prefixes, 2)
 	require.NoError(t, DB.Model(&plan).Updates(map[string]any{"enabled": true, "coding_model_prefixes": "invalid"}).Error)
 	_, err = loadCodingPlanProtectionPrefixes(now.Unix())
 	require.Error(t, err)

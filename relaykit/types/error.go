@@ -191,9 +191,11 @@ func (e *NewAPIError) MaskSensitiveError(upstreamURLs ...string) string {
 }
 
 func (e *NewAPIError) publicMessage(message string, upstreamURLs []string) string {
-	if kitutil.IsNetworkError(e.Err) || kitutil.PublicErrorText(message) != message {
+	// APIDUO:public-error-redact:BEGIN
+	if kitutil.IsNetworkError(e.Err) { // Only network errors mask wholesale.
 		return kitutil.NetworkErrorMessage
 	}
+	// APIDUO:public-error-redact:END
 	// Providers can put the address and port in separate metadata fields.
 	// WithOpenAIError also includes that metadata in the formatted message.
 	if len(e.Metadata) != 0 {

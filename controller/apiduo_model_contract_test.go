@@ -169,7 +169,7 @@ func TestModelContractAuthoringAPI(t *testing.T) {
 			assert.Equal(t, "images.generate@1", v.Get("template_id").String())
 			assert.Equal(t, "false", v.Get("outdated").Raw)
 			assert.Equal(t, "false", v.Get("effective.params.n.required").Raw)
-			assert.False(t, v.Get("effective.params.prompt.example").Exists())
+			assert.Equal(t, "A serene koi pond at sunset.", v.Get("effective.params.prompt.example").String())
 			assert.Equal(t, "demo/a", v.Get("example.model").String())
 			none := contractRequest(t, r, "GET", contractURL+"?model_name=other", "", 200, "")
 			assert.Equal(t, "null", none.Get("contract").Raw)
@@ -641,7 +641,8 @@ func TestModelContractOperations(t *testing.T) {
 			assert.Equal(t, "template", chat.Get("template_source").String())
 			assert.JSONEq(t, saved.Get("contract").Raw, chat.Get("contract").Raw)
 			assert.False(t, chat.Get("effective.params.n").Exists())
-			assert.False(t, chat.Get("effective.params.stream").Exists())
+			assert.True(t, chat.Get("effective.params.stream").Exists())
+			assert.Contains(t, chat.Get("effective.conditional").Value(), "stream")
 			assert.Equal(t, "CAPABILITY_UNKNOWN", chat.Get("diagnostics.0.code").String())
 			const draft = `"template":"chat.completions@1","delta":{"params":{"max_tokens":{"default":4096,"max":8192}}}}`
 			preview := `{"model_name":"multi",` + draft

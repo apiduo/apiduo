@@ -20,6 +20,40 @@ type ModelFacts struct {
 	TokenShape       string
 	ParameterSupport map[string]Availability
 	AllowedEnums     map[string][]any
+	// MaxItems tightens array bounds from execution facts (for example plugin maxReferenceImages).
+	// A value of 0 means reference images are unsupported and hides optional image parameters.
+	MaxItems map[string]int
+	MinItems map[string]int
+	MaxChars map[string]int
+	Min      map[string]float64
+	Max      map[string]float64
+	// ValueFormats overrides the display format hint when facts prove the wire format (pixels vs tier).
+	ValueFormats map[string]string
+	// EnumLabels supplies human-readable labels keyed by string enum value.
+	EnumLabels map[string]map[string]LocalizedText
+	EnumOpen   map[string]bool
+	Patterns   map[string]string
+	// ParameterNotes appends operator-facing explanation to a parameter's note (for example conservative channel intersection).
+	ParameterNotes map[string]string
+	// ParameterExamples provides fact-verified sample values.
+	ParameterExamples map[string]any
+	// PixelBounds constrains pixel-area bounds [minPixels, maxPixels] for size parameters.
+	PixelBounds map[string][2]int64
+	// AspectRatioLimits bounds max(w/h, h/w) for pixel sizes (for example 4, 8, 16).
+	AspectRatioLimits map[string]float64
+	// SideBounds constrains each pixel side w and h to [minSide, maxSide] (some upstreams bound sides, not area).
+	SideBounds map[string][2]int64
+	// Conditional marks parameters that only work on some candidate channels.
+	Conditional map[string]bool
+	// Provenance lists fact sources that tightened this contract (plugin_facts, gateway_facts, mcp_profile).
+	Provenance []string
+	// ChannelVariance marks parameters whose constraints differ across candidate channels.
+	ChannelVariance bool
+	// AsyncOverride tightens execution mode from channel facts: true forces async,
+	// false forces sync. Only honored when the template supports sync_or_async.
+	AsyncOverride *bool
+	// Diagnostics carries fact-level diagnostics (e.g. CAPABILITY_VARIES_BY_CHANNEL).
+	Diagnostics []Diagnostic
 }
 
 type Diagnostic struct {

@@ -2004,6 +2004,14 @@
     "Use SMS verification code": "Dùng mã SMS",
     "Verify with linked WeChat": "Xác minh bằng WeChat đã liên kết",
     "WeChat linked": "Đã liên kết WeChat",
-    "WeChat not linked": "Chưa liên kết WeChat"
+    "WeChat not linked": "Chưa liên kết WeChat",
+    "Sync / async": "Đồng bộ / bất đồng bộ",
+    "Contract extra parameters (JSON)": "Tham số mở rộng hợp đồng (JSON)",
+    "Execution capability constraint": "Ràng buộc năng lực thực thi",
+    "Returns a task ID to poll; delivers one result URL per async task": "Trả ID tác vụ để polling; mỗi tác vụ bất đồng bộ có 1 URL kết quả",
+    "Returns the result directly in the response": "Trả kết quả trực tiếp trong phản hồi",
+    "Async task": "Tác vụ bất đồng bộ",
+    "General reference (subject to model)": "Tham khảo chung (tùy mô hình)",
+    "Sync direct": "Trả trực tiếp"
   }
 }

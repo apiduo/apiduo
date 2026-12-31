@@ -3,6 +3,7 @@ package modelregistry
 import (
 	"maps"
 	"slices"
+	"strings"
 )
 
 // ResolveForModel validates the original delta against the protocol before
@@ -59,9 +60,10 @@ func ResolveForModel(tpl Template, delta Delta, facts ModelFacts) (*Effective, [
 		}
 		if conversation && state == AvailabilityUnknown {
 			switch name {
-			case "tools", "tool_choice", "parallel_tool_calls", "reasoning_effort", "response_format", "stream", "logit_bias", "logprobs", "top_logprobs":
+			case "tools", "tool_choice", "parallel_tool_calls", "reasoning_effort", "response_format", "logit_bias", "logprobs", "top_logprobs":
 				hidden = true
-			case "temperature", "top_p", "stop_sequences", "system", "instructions":
+			case "stream", "temperature", "top_p", "stop_sequences", "system", "instructions":
+				// stream is a core OpenAI-compatible capability: keep visible (conditional) when undeclared.
 				conditional = true
 			case "max_tokens", "max_completion_tokens", "max_output_tokens":
 				conditional = facts.TokenShape == "" || facts.TokenShape == "unknown"
@@ -78,39 +80,214 @@ func ResolveForModel(tpl Template, delta Delta, facts ModelFacts) (*Effective, [
 			name == "reasoning_effort" && facts.AllowedEnums[name] == nil {
 			conditional = true
 		}
+		if facts.Conditional[name] {
+			conditional = true
+		}
 		if conditional && !p.Required && p.Source != "override" {
 			eff.Conditional = append(eff.Conditional, name)
 		}
+		if facts.ChannelVariance {
+			eff.ChannelVariance = true
+		}
+		factTightened := false
 		if conversation && facts.MaxOutputTokens > 0 {
 			switch name {
 			case "max_tokens", "max_completion_tokens", "max_output_tokens":
+				before := clonePtr(p.Max)
 				p.capOutput(facts.MaxOutputTokens)
+				factTightened = before == nil || *p.Max < *before
 			case "generationConfig":
 				if child, ok := p.Properties["maxOutputTokens"]; ok {
+					before := clonePtr(child.Max)
 					child.capOutput(facts.MaxOutputTokens)
 					p.Properties["maxOutputTokens"] = child
+					factTightened = before == nil || *child.Max < *before
 				}
 			}
 		}
 		allowed, restricted := facts.AllowedEnums[name]
 		if restricted && p.Enum == nil {
 			p.Enum = slices.Clone(allowed)
+			p.Source = "facts"
+			factTightened = true
 		}
-		if p.Enum != nil {
+		if p.Enum != nil && !p.EnumOpen {
+			before := slices.Clone(p.Enum)
 			p.Enum = slices.DeleteFunc(p.Enum, func(value any) bool {
 				return !p.accepts(value) || restricted && !inEnum(allowed, value)
 			})
+			if restricted && len(p.Enum) < len(before) {
+				factTightened = true
+			}
+		} else if p.Enum != nil && p.EnumOpen && restricted {
+			// Open-enum presets still narrow by allowed enum values (free values are governed by pattern below).
+			before := slices.Clone(p.Enum)
+			p.Enum = slices.DeleteFunc(p.Enum, func(value any) bool { return !inEnum(allowed, value) })
+			if len(p.Enum) < len(before) {
+				factTightened = true
+			}
 		}
-		if p.invalidRange() != "" || (restricted || p.Enum != nil) && len(p.Enum) == 0 ||
-			p.Default != nil && (!p.accepts(p.Default) || p.Enum != nil && !inEnum(p.Enum, p.Default)) {
+		// Intersect fact bounds with current bounds: facts may only narrow, never loosen.
+		if v, ok := facts.MaxItems[name]; ok && p.Type == "array" {
+			if v <= 0 {
+				if p.Required || p.Default != nil {
+					issues = append(issues, Issue{"MODEL_LIMIT_CONFLICT", "params." + name, "Required parameter is unsupported by model facts.", "Adjust the delta or disable reference images."})
+				} else {
+					delete(eff.Params, name)
+					continue
+				}
+			}
+			if p.MaxItems == nil || v < *p.MaxItems {
+				p.MaxItems = new(v)
+				factTightened = true
+			}
+		}
+		if v, ok := facts.MinItems[name]; ok && p.Type == "array" && v >= 1 {
+			if p.MinItems == nil || v > *p.MinItems {
+				p.MinItems = new(v)
+				factTightened = true
+			}
+			// An array param with min_items >= 1 from facts is mandatory in practice:
+			// omitting it is equivalent to sending 0 items. Mark Required so forms and ValidateParams agree.
+			if !p.Required {
+				p.Required = true
+				eff.Required = append(eff.Required, name)
+				factTightened = true
+			}
+		}
+		if v, ok := facts.MaxChars[name]; ok && p.Type == "string" && v >= 1 {
+			if p.MaxChars == nil || v < *p.MaxChars {
+				p.MaxChars = new(v)
+				factTightened = true
+			}
+		}
+		if v, ok := facts.Min[name]; ok {
+			if p.Min == nil || v > *p.Min {
+				p.Min = new(v)
+				factTightened = true
+			}
+		}
+		if v, ok := facts.Max[name]; ok {
+			if p.Max == nil || v < *p.Max {
+				p.Max = new(v)
+				factTightened = true
+			}
+		}
+		if pattern := facts.Patterns[name]; pattern != "" {
+			p.Pattern = pattern
+			factTightened = true
+		}
+		if facts.EnumOpen[name] {
+			p.EnumOpen = true
+			factTightened = true
+		}
+		if bounds, ok := facts.PixelBounds[name]; ok && p.Type == "string" {
+			lo, hi := bounds[0], bounds[1]
+			if lo > 0 && (p.MinPixels == nil || lo > *p.MinPixels) {
+				p.MinPixels = &lo
+				factTightened = true
+			}
+			if hi > 0 && (p.MaxPixels == nil || hi < *p.MaxPixels) {
+				p.MaxPixels = &hi
+				factTightened = true
+			}
+		}
+		if bounds, ok := facts.SideBounds[name]; ok && p.Type == "string" {
+			lo, hi := bounds[0], bounds[1]
+			if lo > 0 && (p.MinSidePixels == nil || lo > *p.MinSidePixels) {
+				p.MinSidePixels = &lo
+				factTightened = true
+			}
+			if hi > 0 && (p.MaxSidePixels == nil || hi < *p.MaxSidePixels) {
+				p.MaxSidePixels = &hi
+				factTightened = true
+			}
+			factTightened = true
+		}
+		if maxAR, ok := facts.AspectRatioLimits[name]; ok && p.Type == "string" && maxAR > 0 {
+			if p.MaxAspectRatio == nil || maxAR < *p.MaxAspectRatio {
+				v := maxAR
+				p.MaxAspectRatio = &v
+				factTightened = true
+			}
+		}
+		if vf := facts.ValueFormats[name]; vf != "" {
+			p.ValueFormat = vf
+			factTightened = true
+		}
+		if labels := facts.EnumLabels[name]; len(labels) > 0 {
+			merged := cloneEnumLabels(p.EnumLabels)
+			if merged == nil {
+				merged = map[string]LocalizedText{}
+			}
+			for k, v := range labels {
+				merged[k] = v
+			}
+			p.EnumLabels = merged
+			factTightened = true
+		}
+		if extraNote := facts.ParameterNotes[name]; extraNote != "" && !strings.Contains(p.Note, extraNote) {
+			if p.Note != "" {
+				p.Note += " "
+			}
+			p.Note += extraNote
+		}
+		if ex, ok := facts.ParameterExamples[name]; ok && p.Example == nil {
+			p.Example = ex
+		}
+		if factTightened && p.Source == "template" {
+			p.Source = "facts"
+		}
+		// Prune labels that fell out of a narrowed enum, and clear a default that no longer fits.
+		if len(p.EnumLabels) > 0 && p.Enum != nil {
+			for k := range p.EnumLabels {
+				if !inEnum(p.Enum, k) {
+					delete(p.EnumLabels, k)
+				}
+			}
+			if len(p.EnumLabels) == 0 {
+				p.EnumLabels = nil
+			}
+		}
+
+		if restricted && len(p.Enum) == 0 && (!p.EnumOpen || p.Pattern == "") {
+			issues = append(issues, Issue{"MODEL_LIMIT_CONFLICT", "params." + name, "Allowed enum and model facts have no overlap.", "Adjust the delta enum to include supported model values."})
+		}
+		if p.invalidRange() != "" || (p.Enum != nil && !p.EnumOpen && len(p.Enum) == 0) ||
+			p.Default != nil && !p.acceptsEffectiveValue(p.Default) {
 			issues = append(issues, Issue{"MODEL_LIMIT_CONFLICT", "params." + name, "Model limits conflict with the parameter range, enum or default.", "Adjust the delta to fit the model limits."})
 		}
 		eff.Params[name] = p
 	}
+	if facts.AsyncOverride != nil && tpl.Execution == "sync_or_async" {
+		// Operator explicit async=false is only allowed if facts permit sync; otherwise facts win for safety.
+		if *facts.AsyncOverride {
+			eff.Async = true
+		} else if !eff.Async {
+			eff.Async = false
+		}
+	}
+	if len(facts.Diagnostics) > 0 {
+		diagnostics = append(diagnostics, facts.Diagnostics...)
+	}
+	if tpl.Operation == "images.generate" && eff.Async {
+		eff.Provenance = appendUniqueString(eff.Provenance, "gateway_facts")
+		clampAsyncImageParams(eff)
+		eff.Verified = true
+	}
 	if len(issues) > 0 {
 		return nil, issues, diagnostics
 	}
+	eff.Provenance = slices.Compact(append(slices.Clone(eff.Provenance), facts.Provenance...))
+	eff.Verified = len(eff.Provenance) > 0
 	return eff, nil, diagnostics
+}
+
+func appendUniqueString(list []string, value string) []string {
+	if slices.Contains(list, value) {
+		return list
+	}
+	return append(list, value)
 }
 
 func (p *EffectiveParam) capOutput(limit int) {

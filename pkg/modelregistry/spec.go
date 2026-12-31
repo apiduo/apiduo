@@ -18,23 +18,63 @@ type Issue struct {
 
 func (i Issue) Error() string { return i.Field + ": " + i.Message }
 
+type LocalizedText = map[string]string
+
 type ParamSpec struct {
-	Type        string               `json:"type,omitempty"`
-	ItemType    string               `json:"item_type,omitempty"`
-	Enum        []any                `json:"enum,omitempty"`
-	Min         *float64             `json:"min,omitempty"`
-	Max         *float64             `json:"max,omitempty"`
-	MinChars    *int                 `json:"min_chars,omitempty"`
-	MinItems    *int                 `json:"min_items,omitempty"`
-	Properties  map[string]ParamSpec `json:"properties,omitempty"`
-	MaxChars    *int                 `json:"max_chars,omitempty"`
-	MaxItems    *int                 `json:"max_items,omitempty"`
-	Default     any                  `json:"default,omitempty"`
-	Required    bool                 `json:"required,omitempty"`
-	Note        string               `json:"note,omitempty"`
-	Example     any                  `json:"example,omitempty"`
+	Type        string                   `json:"type,omitempty"`
+	ItemType    string                   `json:"item_type,omitempty"`
+	Enum        []any                    `json:"enum,omitempty"`
+	EnumLabels  map[string]LocalizedText `json:"enum_labels,omitempty"`
+	ValueFormat string                   `json:"value_format,omitempty"`
+	Pattern     string                   `json:"pattern,omitempty"`
+	UIControl   string                   `json:"ui_control,omitempty"`
+	Semantic    string                   `json:"semantic,omitempty"`
+	Min         *float64                 `json:"min,omitempty"`
+	Max         *float64                 `json:"max,omitempty"`
+	MinChars    *int                     `json:"min_chars,omitempty"`
+	MinItems    *int                     `json:"min_items,omitempty"`
+	Properties  map[string]ParamSpec     `json:"properties,omitempty"`
+	MaxChars    *int                     `json:"max_chars,omitempty"`
+	MaxItems    *int                     `json:"max_items,omitempty"`
+	Default     any                      `json:"default,omitempty"`
+	Required    bool                     `json:"required,omitempty"`
+	Note        string                   `json:"note,omitempty"`
+	Example     any                      `json:"example,omitempty"`
+	MinPixels   *int64                   `json:"min_pixels,omitempty"`
+	MaxPixels   *int64                   `json:"max_pixels,omitempty"`
+	EnumOpen    bool                     `json:"enum_open,omitempty"`
 	requiredSet bool
 	noteSet     bool
+}
+
+var validValueFormats = map[string]bool{
+	"pixels": true, "tier": true, "ratio": true,
+	"pixels_or_tier": true, "ratio_or_tier": true, "pixels_or_ratio": true,
+}
+
+var validUIControls = map[string]bool{
+	"textarea": true, "image_upload": true, "size_picker": true, "ratio_picker": true,
+	"segmented": true, "select": true, "number": true, "switch": true, "json": true, "text": true,
+}
+
+var validSemantics = map[string]bool{
+	"prompt": true, "ref_images": true, "size": true, "aspect_ratio": true, "resolution": true,
+	"duration_sec": true, "quality": true, "n": true, "voice": true, "response_format": true, "query": true,
+}
+
+func narrowValueFormat(base, patch string) bool {
+	if base == "" || base == patch {
+		return true
+	}
+	switch base {
+	case "pixels_or_tier":
+		return patch == "pixels" || patch == "tier"
+	case "ratio_or_tier":
+		return patch == "ratio" || patch == "tier"
+	case "pixels_or_ratio":
+		return patch == "pixels" || patch == "ratio"
+	}
+	return false
 }
 
 // Preserve explicit false and empty notes when storing a delta. Emitting
@@ -122,9 +162,9 @@ func (d *Delta) UnmarshalJSON(data []byte) error {
 		}
 		for _, k := range slices.Sorted(maps.Keys(fields)) {
 			switch k {
-			case "type", "enum", "min", "max", "max_chars", "max_items", "default", "required", "note":
-			case "example", "item_type":
-				return Issue{"DELTA_UNKNOWN_FIELD", path + "." + k, "Unknown delta field.", "Use only parameter overrides."}
+			case "type", "enum", "min", "max", "min_chars", "max_chars", "min_items", "max_items", "default", "required", "note", "enum_labels", "value_format":
+			case "example", "item_type", "pattern", "ui_control", "semantic", "properties", "min_pixels", "max_pixels", "enum_open":
+				return Issue{"DELTA_UNKNOWN_FIELD", path + "." + k, "Template-only parameter field.", "Remove this field or override one of type, enum, bounds, default, required, note, enum_labels or value_format."}
 			default:
 				return Issue{"DELTA_UNKNOWN_FIELD", path + "." + k, "Unknown delta field.", "Remove this field."}
 			}

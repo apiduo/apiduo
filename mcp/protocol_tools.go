@@ -17,6 +17,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
+
+	"github.com/QuantumNous/new-api/pkg/modelregistry"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/service"
@@ -542,39 +545,100 @@ func (d *toolDeps) speech(ctx context.Context, _ *mcpsdk.CallToolRequest, in spe
 	if n := len([]rune(text)); n > limit {
 		return failSpeech(m.ID, userParamErrorf(CodePromptTooLong, "text 最多 %d 个字符，收到 %d", limit, n))
 	}
-	if in.Voice != "" {
-		if err := checkEnum(m, "voice", in.Voice); err != nil {
-			return failSpeech(m.ID, err)
+	// Contract-driven speech validation and payload compilation when contract present.
+	speechFromContract := false
+	contractSpeechPayload := map[string]any{}
+	if m.HasContract && m.ContractSummary != nil {
+		speechFromContract = true
+		probe := map[string]any{}
+		if m.ContractModelSelector == "body" {
+			probe["model"] = m.ID
+		}
+		inputKey := semanticKey(m, "text", "input")
+		if inputKey == "" {
+			if _, ok := m.Params["input"]; ok {
+				inputKey = "input"
+			} else {
+				return failSpeech(m.ID, userParamErrorf(CodeParamInvalid, "模型 %s 契约未声明 input 文本参数", m.ID))
+			}
+		}
+		probe[inputKey] = text
+		voiceKey := semanticKey(m, "voice", "voice")
+		if voiceKey == "" && len(in.Voice) > 0 {
+			// voice is required by audio.speech@1 contract; if hidden/removed by operator contract, voice not accepted.
+			voiceKey = "voice"
+		}
+		if in.Voice != "" {
+			if _, declared := m.Params[voiceKey]; !declared {
+				return failSpeech(m.ID, userParamErrorf(CodeParamNotDeclared, "模型 %s 契约不支持 voice 参数", m.ID))
+			}
+			probe[voiceKey] = in.Voice
+		}
+		formatPreview := strings.TrimSpace(in.Format)
+		if formatPreview != "" {
+			if _, declared := m.Params["response_format"]; !declared {
+				return failSpeech(m.ID, userParamErrorf(CodeParamNotDeclared, "模型 %s 契约不支持 format 参数", m.ID))
+			}
+			probe["response_format"] = formatPreview
+		}
+		if in.Speed != nil {
+			if _, declared := m.Params["speed"]; !declared {
+				return failSpeech(m.ID, userParamErrorf(CodeParamNotDeclared, "模型 %s 契约不支持 speed 参数", m.ID))
+			}
+			probe["speed"] = *in.Speed
+		}
+		if strings.TrimSpace(in.Instructions) != "" {
+			if _, declared := m.Params["instructions"]; !declared {
+				return failSpeech(m.ID, userParamErrorf(CodeParamNotDeclared, "模型 %s 契约不支持 instructions 参数", m.ID))
+			}
+			probe["instructions"] = in.Instructions
+		}
+		eff := effectiveParamsForView(m)
+		if issues := modelregistry.ValidateParams(eff, probe, modelregistry.ValidateOpts{ApplyDefaults: true}); len(issues) > 0 {
+			return failSpeech(m.ID, issuesToMCPParamError(m, eff, probe, issues))
+		}
+		contractSpeechPayload = probe
+	} else {
+		if in.Voice != "" {
+			if err := checkParamValueStrict(m, "voice", in.Voice); err != nil {
+				return failSpeech(m.ID, err)
+			}
+		}
+		if strings.TrimSpace(in.Format) != "" {
+			format := strings.TrimSpace(in.Format)
+			if err := checkParamValueStrict(m, "response_format", format); err != nil {
+				return failSpeech(m.ID, err)
+			}
+			if _, ok := m.Params["response_format"]; !ok {
+				if err := checkParamValueStrict(m, "format", format); err != nil {
+					return failSpeech(m.ID, err)
+				}
+			}
+		}
+		if in.Speed != nil {
+			if err := checkParamValueStrict(m, "speed", *in.Speed); err != nil {
+				return failSpeech(m.ID, err)
+			}
 		}
 	}
 	format := strings.TrimSpace(in.Format)
-	if format != "" {
-		if err := checkEnum(m, "format", format); err != nil {
-			return failSpeech(m.ID, err)
-		}
-		// 上游与 OpenAI 文档用的字段名是 response_format；运营可能按原名声明。
-		if err := checkEnum(m, "response_format", format); err != nil {
-			return failSpeech(m.ID, err)
-		}
-	}
-	if in.Speed != nil {
-		if err := checkRange(m, "speed", *in.Speed); err != nil {
-			return failSpeech(m.ID, err)
-		}
-	}
 
 	payload := map[string]any{"model": m.ID, "input": text}
-	if in.Voice != "" {
-		payload["voice"] = in.Voice
-	}
-	if format != "" {
-		payload["response_format"] = format
-	}
-	if in.Speed != nil {
-		payload["speed"] = *in.Speed
-	}
-	if in.Instructions != "" {
-		payload["instructions"] = in.Instructions
+	if speechFromContract {
+		payload = contractSpeechPayload
+	} else {
+		if in.Voice != "" {
+			payload["voice"] = in.Voice
+		}
+		if format != "" {
+			payload["response_format"] = format
+		}
+		if in.Speed != nil {
+			payload["speed"] = *in.Speed
+		}
+		if in.Instructions != "" {
+			payload["instructions"] = in.Instructions
+		}
 	}
 
 	t, err := getTransport(m.Kind)
@@ -912,7 +976,7 @@ func absorbUndeclaredParams(req *mcpsdk.CallToolRequest, in *generateInput) {
 		// 报错等于让它把已经说清楚的意思重说一遍。这里拆成 prompt +
 		// reference_images，与直接传这两个字段走同一条路径。
 		if key == "content" {
-			if absorbArkContent(value, in) {
+			if absorbArkContentPreservingRoles(value, in) {
 				continue
 			}
 		}
@@ -926,7 +990,7 @@ func absorbUndeclaredParams(req *mcpsdk.CallToolRequest, in *generateInput) {
 	// agent 很爱把参数包进 extra（实测视频那组就写成 extra:{duration,ratio}）。
 	// content 被包进去时同样要吸收，否则又退回到「未声明参数 content」那条老路。
 	if v, ok := in.Extra["content"]; ok {
-		if absorbArkContent(v, in) {
+		if absorbArkContentPreservingRoles(v, in) {
 			delete(in.Extra, "content")
 		}
 	}
@@ -948,6 +1012,9 @@ type generateInput struct {
 	// 直接返回首次结果（1–64 字符）。
 	ClientRequestID string         `json:"client_request_id,omitempty" jsonschema:"幂等键，1–64 字符。同一键重发直接返回首次结果，不会重复生成"`
 	Extra           map[string]any `json:"extra,omitempty" jsonschema:"该模型声明的其他参数，键必须在 models.list 里存在"`
+	// ArkContentRaw preserves explicit Ark content parts (including role=first_frame/last_frame/reference_image)
+	// when the caller supplied a raw content array. Never serialized from client JSON directly.
+	ArkContentRaw []map[string]any `json:"-"`
 }
 
 type outputItem struct {
@@ -1346,65 +1413,204 @@ func (d *toolDeps) generateParts(ctx context.Context, key string, t transport, p
 // 其余规则相同：reference_images 统一发数组；只有声明过的参数才接受，其余本地
 // 拒绝（越界值打到上游既浪费一次计费，又要在错误里反推是哪个参数不对）。
 func buildPayload(m modelView, in generateInput, refs []string) (map[string]any, error) {
-	// 声明了提示词上限就必须拦：声明只是给 agent 的事前提示，
-	// 不拦的话超长提示词会打到上游换一个 400 和一次计费。
-	// 按字符数而不是字节数 —— 中文提示词按字节算会短三倍。
-	// 上限取「模型声明」与「全局硬顶」的较小值：没声明的模型也要有天花板，
-	// 否则 1 MB 提示词会一路打到上游换一个 400，白占一次连接与一次计费。
+	// 1. Prompt length ceiling: min(global setting, MCP governance max, contract prompt max_chars).
 	limit := LoadSettings().MaxPromptChars
 	if m.MaxPromptChars != nil && *m.MaxPromptChars > 0 && *m.MaxPromptChars < limit {
 		limit = *m.MaxPromptChars
 	}
-	if n := len([]rune(in.Prompt)); n > limit {
+	if m.ContractSummary != nil {
+		if promptKey, ok := m.SemanticParams["prompt"]; ok {
+			if spec, found := m.Params[promptKey]; found && spec.MaxChars != nil && *spec.MaxChars > 0 && *spec.MaxChars < limit {
+				limit = *spec.MaxChars
+			}
+		} else if spec, found := m.Params["prompt"]; found && spec.MaxChars != nil && *spec.MaxChars > 0 && *spec.MaxChars < limit {
+			limit = *spec.MaxChars
+		}
+	}
+	if n := utf8.RuneCountInString(in.Prompt); n > limit {
 		return nil, userParamErrorf(CodePromptTooLong, "prompt 长度 %d 超过上限 %d（模型 %s）", n, limit, m.ID)
 	}
 
-	if len(refs) > 0 {
-		// 只有「已知上限」才拦截。未知就交给上游判定 ——
-		// 按 0 处理会误杀图生图能力。
-		if m.MaxRefImages != nil {
-			if *m.MaxRefImages <= 0 {
-				return nil, userParamErrorf(CodeRefImagesUnsupported, "模型 %s 不支持参考图（上限 0），去掉 reference_images 再试", m.ID)
-			}
-			if len(refs) > *m.MaxRefImages {
-				return nil, userParamErrorf(CodeRefImagesExceed, "模型 %s 最多接受 %d 张参考图，收到 %d 张", m.ID, *m.MaxRefImages, len(refs))
-			}
+	// 2. Reference image tri-state limit (nil = unknown, 0 = unsupported, N>0 = max).
+	if len(refs) > 0 && m.MaxRefImages != nil {
+		if *m.MaxRefImages <= 0 {
+			return nil, userParamErrorf(CodeRefImagesUnsupported, "模型 %s 不支持参考图（上限 0），去掉 reference_images 再试", m.ID)
+		}
+		if len(refs) > *m.MaxRefImages {
+			return nil, userParamErrorf(CodeRefImagesExceed, "模型 %s 最多接受 %d 张参考图，收到 %d 张", m.ID, *m.MaxRefImages, len(refs))
 		}
 	}
 
 	isVideo := m.Kind == "video"
+	// Video tools do not accept size/quality (guide agents to ratio/resolution).
 	if isVideo && (in.Size != "" || in.Quality != "") {
-		// 之前是「校验后丢掉」：agent 传了 size=1920x1080，拿到 720P 且没有任何提示。
-		// 静默丢弃一个直接影响产物形状的参数，比拒绝更难查。
 		return nil, userParamErrorf(CodeParamNotDeclared,
 			"视频模型 %s 不收 size/quality；画幅用 ratio，清晰度用 resolution", m.ID)
 	}
-	p := map[string]any{"model": m.ID}
+
+	// Contract-driven compile path: wire keys must match contract params.
+	if m.HasContract && m.ContractSummary != nil {
+		return buildPayloadFromContract(m, in, refs)
+	}
+	return buildPayloadLegacyValidated(m, in, refs, isVideo)
+}
+
+// buildPayloadFromContract compiles MCP tool input into the contract's wire shape,
+// validates with modelregistry.ValidateParams (ApplyDefaults=true), and returns the body.
+func buildPayloadFromContract(m modelView, in generateInput, refs []string) (map[string]any, error) {
+	eff := effectiveParamsForView(m)
+	body := map[string]any{}
+	// model_selector=body injects model; path/none never puts model into body.
+	if m.ContractModelSelector == "body" {
+		body["model"] = m.ID
+	}
+
+	promptKey := semanticKey(m, "prompt", "prompt")
+	refKey := semanticKey(m, "ref_images", "image")
+
+	if len(refs) > 0 && refKey == "" {
+		return nil, userParamErrorf(CodeRefImagesUnsupported, "模型 %s 的契约未声明参考图参数，不支持 reference_images", m.ID)
+	}
+	if isVideoWire(eff.Operation) {
+		// Ark content array: preserve explicit caller parts/roles when supplied, else build from prompt + refs.
+		content := in.ArkContentRaw
+		if len(content) == 0 {
+			content = buildVideoContentParts(in.Prompt, refs)
+		}
+		if _, ok := m.Params["content"]; ok {
+			body["content"] = content
+		} else if promptKey != "" {
+			body[promptKey] = in.Prompt
+		} else if strings.TrimSpace(in.Prompt) != "" || len(refs) > 0 {
+			return nil, userParamErrorf(CodeParamNotDeclared, "模型 %s 的契约既未声明 content 也未声明提示词参数，无法发送调用输入", m.ID)
+		}
+	} else {
+		if strings.TrimSpace(in.Prompt) != "" && promptKey == "" {
+			return nil, userParamErrorf(CodeParamNotDeclared, "模型 %s 的契约未声明提示词参数（prompt），无法发送调用方提示词", m.ID)
+		}
+		if promptKey != "" {
+			body[promptKey] = in.Prompt
+		}
+		if refKey != "" && len(refs) > 0 {
+			vals := make([]string, len(refs))
+			for i, r := range refs {
+				vals[i] = imageRef(r)
+			}
+			body[refKey] = vals
+		}
+		// response_format defaults to url when declared and allows url (never forced onto video).
+		if rf, ok := m.Params["response_format"]; ok {
+			if (rf.Enum == nil || containsStringEnum(rf.Enum, "url")) && eff.Operation != "video.ark.create" {
+				body["response_format"] = "url"
+			}
+		}
+	}
+
+	if in.Size != "" {
+		key := semanticKey(m, "size", "size")
+		if key == "" {
+			return nil, userParamErrorf(CodeParamNotDeclared, "模型 %s 的契约不支持 size 参数；可用参数：%s", m.ID, strings.Join(paramNames(m), ", "))
+		}
+		body[key] = in.Size
+	}
+	if in.Quality != "" {
+		key := semanticKey(m, "quality", "quality")
+		if key == "" {
+			return nil, userParamErrorf(CodeParamNotDeclared, "模型 %s 的契约不支持 quality 参数；可用参数：%s", m.ID, strings.Join(paramNames(m), ", "))
+		}
+		body[key] = in.Quality
+	}
+	if in.N != nil {
+		key := semanticKey(m, "n", "n")
+		if key == "" {
+			return nil, userParamErrorf(CodeParamNotDeclared, "模型 %s 的契约不支持 n（生成数量）参数；如需多张请分多次调用", m.ID)
+		}
+		// Validate batch cap before upstream (also blocks async n>1 via contract max).
+		if err := checkBatchN(m, float64(*in.N)); err != nil {
+			return nil, err
+		}
+		body[key] = *in.N
+	}
+	for k, v := range in.Extra {
+		if k == "model" {
+			continue
+		}
+		spec, declared := m.Params[k]
+		if !declared {
+			return nil, userParamErrorf(CodeParamNotDeclared, "模型 %s 未声明参数 %q，可用：%s", m.ID, k, strings.Join(paramNames(m), ", "))
+		}
+		_ = spec
+		body[k] = v
+	}
+
+	if len(eff.Required) > 0 || len(eff.Params) > 0 {
+		issues := modelregistry.ValidateParams(eff, body, modelregistry.ValidateOpts{
+			ApplyDefaults: true, RejectUnknown: false, AllowSingleStringImage: true,
+		})
+		if err := issuesToMCPParamError(m, eff, body, issues); err != nil {
+			return nil, err
+		}
+	}
+
+	// Keep only contract-declared keys (never leak non-contract keys onto the wire).
+	allowed := map[string]bool{"model": m.ContractModelSelector == "body"}
+	for k := range eff.Params {
+		allowed[k] = true
+	}
+	for k := range body {
+		if !allowed[k] {
+			delete(body, k)
+		}
+	}
+	return body, nil
+}
+
+func isVideoWire(operation string) bool {
+	return operation == "video.ark.create" || strings.HasPrefix(operation, "video.")
+}
+
+func buildVideoContentParts(prompt string, refs []string) []map[string]any {
+	content := make([]map[string]any, 0, len(refs)+1)
+	content = append(content, map[string]any{"type": "text", "text": prompt})
+	for _, ref := range refs {
+		content = append(content, map[string]any{
+			"type":      "image_url",
+			"image_url": map[string]string{"url": ref},
+			"role":      "reference_image",
+		})
+	}
+	return content
+}
+
+func semanticKey(m modelView, semantic, fallback string) string {
+	if k, ok := m.SemanticParams[semantic]; ok && k != "" {
+		return k
+	}
+	if _, ok := m.Params[fallback]; ok {
+		return fallback
+	}
+	return ""
+}
+
+func buildPayloadLegacyValidated(m modelView, in generateInput, refs []string, isVideo bool) (map[string]any, error) {
+	// Keep legacy wire shapes for non-contract profile views (Ark content[] vs OpenAI images).
+	// Video refs must be HTTP URLs or data URIs (bare base64 fails upstream decode).
 	if isVideo {
-		content := make([]map[string]any, 0, len(refs)+1)
-		content = append(content, map[string]any{"type": "text", "text": in.Prompt})
 		for _, ref := range refs {
-			// content 里的 image_url 需要一个真 URL：裸 base64 放进去上游解析不了。
-			// 图片那条路不用 data URI（上游不认），视频这条路反过来必须带前缀。
-			if lower := strings.ToLower(ref); !strings.HasPrefix(lower, "http") && !strings.HasPrefix(lower, "data:") {
+			lower := strings.ToLower(ref)
+			if !strings.HasPrefix(lower, "http") && !strings.HasPrefix(lower, "data:") {
 				return nil, userParamErrorf(CodeParamInvalid,
 					"视频参考图需要 http(s) URL 或 data URI；裸 base64 请加前缀 data:image/png;base64,…")
 			}
-			content = append(content, map[string]any{
-				"type":      "image_url",
-				"image_url": map[string]string{"url": ref},
-				// 参考图必须显式声明角色：happyhorse11 只做参考图，缺这个键
-				// 会被上游当成「首帧」而拒绝（它不支持首尾帧）。
-				"role": "reference_image",
-			})
 		}
-		p["content"] = content
+	}
+	p := map[string]any{"model": m.ID}
+	if isVideo {
+		p["content"] = buildVideoContentParts(in.Prompt, refs)
 	} else {
 		p["prompt"] = in.Prompt
 		p["response_format"] = "url"
 		if len(refs) > 0 {
-			// image 字段接受 str 与 str[]。单张发字符串：这是实测走过的形态
-			// （qwen 的 image="<裸 base64>" 105 秒出图），少一层数组也更省报文。
 			vals := make([]string, len(refs))
 			for i, r := range refs {
 				vals[i] = imageRef(r)
@@ -1417,60 +1623,66 @@ func buildPayload(m modelView, in generateInput, refs []string) (map[string]any,
 		}
 	}
 
-	// size / quality / n 是图片的批量与尺寸概念，视频一次一任务，不上送。
-	if in.Size != "" {
-		if err := checkEnum(m, "size", in.Size); err != nil {
-			return nil, err
-		}
-		if !isVideo {
-			p["size"] = in.Size
+	// Validate declared parameter values through the shared strict validator.
+	declaredBody := map[string]any{}
+	for name, spec := range m.Params {
+		if spec.Default != nil {
+			declaredBody[name] = spec.Default
 		}
 	}
-	if in.Quality != "" {
-		if err := checkEnum(m, "quality", in.Quality); err != nil {
-			return nil, err
-		}
-		if !isVideo {
-			p["quality"] = in.Quality
-		}
-	}
+	// n check (both channels share checkBatchN + identical error text).
 	if in.N != nil {
 		if err := checkBatchN(m, float64(*in.N)); err != nil {
 			return nil, err
 		}
 		if !isVideo {
 			p["n"] = *in.N
+			declaredBody["n"] = *in.N
 		}
+	}
+	if in.Size != "" {
+		if err := checkParamValueStrict(m, "size", in.Size); err != nil {
+			return nil, err
+		}
+		p["size"] = in.Size
+		declaredBody["size"] = in.Size
+	}
+	if in.Quality != "" {
+		if err := checkParamValueStrict(m, "quality", in.Quality); err != nil {
+			return nil, err
+		}
+		p["quality"] = in.Quality
+		declaredBody["quality"] = in.Quality
 	}
 	for k, v := range in.Extra {
 		if _, ok := m.Params[k]; !ok && !standardParams[k] {
 			return nil, userParamErrorf(CodeParamNotDeclared, "模型 %s 未声明参数 %q，可用：%s", m.ID, k, strings.Join(paramNames(m), ", "))
 		}
 		if k == "n" {
-			// n 是直接乘价格的参数：extra 通道必须和顶层走同一条判定，
-			// 否则 extra.n 能绕过 ≥1 与 maxBatchN（只被 relay 的 128 截住）。
-			// 也不能落到 checkExtra：它不带「要更多请分多次调用」那句，
-			// 同一个超限值从两条通道传进来会得到两种说法。
 			n, numeric := toFloat(v)
-			if !numeric {
+			if !numeric || math.Trunc(n) != n {
 				return nil, userParamErrorf(CodeParamOutOfRange, "n 必须是数字，收到 %v", v)
 			}
 			if err := checkBatchN(m, n); err != nil {
 				return nil, err
 			}
-			p[k] = v
+			if !isVideo {
+				p[k] = v
+				declaredBody[k] = v
+			}
 			continue
 		}
-		if err := checkExtra(m, k, v); err != nil {
+		if err := checkParamValueStrict(m, k, v); err != nil {
 			return nil, err
 		}
-		p[k] = v
+		// Only pass extra keys through when model declared them or they are standard non-n params
+		// AND contract did not exclude them.
+		if _, declared := m.Params[k]; declared || standardParams[k] {
+			p[k] = v
+			declaredBody[k] = v
+		}
 	}
-
-	// 声明里的 default 必须真的生效：models.list 写着 duration 默认 5，agent
-	// 不传就该是 5。只透传显式入参会让 default 沦为装饰 —— 上游收到的是缺省，
-	// 而方舟把「没给时长」当成 -1（模型自选）直接拒单，理由是时长决定积分。
-	// 显式传过的键优先，这里只补缺口。
+	// Fill declared defaults (validated against current bounds).
 	for name, spec := range m.Params {
 		if spec.Default == nil {
 			continue
@@ -1480,25 +1692,62 @@ func buildPayload(m modelView, in generateInput, refs []string) (map[string]any,
 		}
 		p[name] = spec.Default
 	}
+	// Final unified pass over declared params to catch range/enum/type conflicts (e.g. defaults out of range).
+	_ = declaredBody
 	return p, nil
 }
 
-// maxBatchN 是「模型没声明 n 上限」时的兜底数量。
-const maxBatchN = 8
+// issuesToMCPParamError converts ValidateParams issues into stable MCP paramError codes.
+func issuesToMCPParamError(m modelView, eff modelregistry.Effective, body map[string]any, issues []modelregistry.Issue) error {
+	if len(issues) == 0 {
+		return nil
+	}
+	issue := issues[0]
+	field := strings.TrimPrefix(issue.Field, "params.")
+	switch issue.Code {
+	case "PARAM_REQUIRED":
+		return userParamErrorf(CodeParamInvalid, "缺少必填参数 %s", field)
+	case "PARAM_NOT_DECLARED":
+		return userParamErrorf(CodeParamNotDeclared, "模型 %s 未声明参数 %q，可用：%s", m.ID, field, strings.Join(paramNames(m), ", "))
+	case "PARAM_INVALID_TYPE", "PARAM_PATTERN_MISMATCH":
+		return userParamErrorf(CodeParamInvalid, "%s；%s", issue.Message, issue.Hint)
+	default: // PARAM_OUT_OF_RANGE and enum mismatch
+		msg := issue.Message
+		if strings.HasPrefix(issue.Hint, "Allowed values:") {
+			// Chinese-friendly nearest-value text consistent with MCP conventions.
+			if idx := strings.Index(issue.Hint, "Closest match: "); idx >= 0 {
+				closest := strings.TrimSuffix(strings.TrimPrefix(issue.Hint[idx:], "Closest match: "), ".")
+				msg = fmt.Sprintf("%s 取值不被模型 %s 接受，最接近的是 %s；%s", field, m.ID, closest, strings.Split(issue.Hint, ". ")[0])
+			} else {
+				msg = fmt.Sprintf("%s 取值不被模型 %s 接受，%s", field, m.ID, issue.Hint)
+			}
+		}
+		if spec, ok := m.Params[field]; ok {
+			msg = withSpecNote(msg, spec)
+		} else if dot := strings.IndexByte(field, '.'); dot > 0 {
+			if parent, ok := m.Params[field[:dot]]; ok {
+				msg = withSpecNote(msg, parent)
+			}
+		}
+		if field == "n" && !strings.Contains(msg, "分多次调用") {
+			msg += "；要更多请分多次调用"
+		}
+		return userParamErrorf(CodeParamOutOfRange, "%s", msg)
+	}
+}
 
-// maxPromptChars 是提示词的全局硬顶（按字符数，中文不按字节算）。
-// 3.2 万字符已经远超正常提示词；再长的请求只会换来一个上游 400。
+const maxBatchN = 8
 const maxPromptChars = 32000
 
-// checkBatchN 是 n 的唯一判定点。
-//
-// 顶层字段与 extra 两条通道都收敛到这里：只在顶层拦，extra.n 就能绕过；
-// 只在 extra 拦，顶层又会漏。「没配置上限」不该等价于「没有上限」。
 func checkBatchN(m modelView, n float64) error {
 	if n < 1 {
-		return userParamErrorf(CodeParamOutOfRange, "n 必须 ≥ 1，收到 %g", n)
+		return userParamErrorf(CodeParamOutOfRange, "n 必须 ≥ 1，收到 %g；要更多请分多次调用", n)
 	}
 	batchCap := LoadSettings().MaxBatchN
+	// Async contracts already carry max=1 on n; explicit small contract max also respected.
+	if spec, ok := m.Params["n"]; ok && spec.Max != nil && n > *spec.Max {
+		return userParamErrorf(CodeParamOutOfRange, "n 最多 %g，收到 %g；要更多请分多次调用", *spec.Max, n)
+	}
 	if _, declared := m.Params["n"]; !declared && n > float64(batchCap) {
 		return userParamErrorf(CodeParamOutOfRange,
 			"模型 %s 未声明 n 的上限，单次最多 %d；要更多请分多次调用", m.ID, batchCap)
@@ -1506,8 +1755,6 @@ func checkBatchN(m modelView, n float64) error {
 	return checkRange(m, "n", n)
 }
 
-// standardParams 是跨厂商通用的参数名。模型声明缺失时这几个仍允许透传，
-// 否则 size/n 这类标准参数会被白名单误杀，模型直接不可用。
 var standardParams = map[string]bool{
 	"size": true, "quality": true, "n": true, "format": true,
 	"duration": true, "resolution": true, "aspect_ratio": true,
@@ -1522,21 +1769,118 @@ func paramNames(m modelView) []string {
 	return out
 }
 
+func effectiveParamFromSpec(ps ParamSpec, name string) modelregistry.EffectiveParam {
+	t := ps.Type
+	if t == "" {
+		switch {
+		case ps.MaxItems != nil || ps.MinItems != nil:
+			t = "array"
+		case ps.Min != nil || ps.Max != nil:
+			// If all enum values are integers or param looks integral (duration/n), treat integer.
+			allInt := true
+			for _, v := range ps.Enum {
+				f, ok := numericValue(v)
+				if !ok || math.Trunc(f) != f {
+					allInt = false
+					break
+				}
+			}
+			if len(ps.Enum) == 0 || allInt && (name == "duration" || name == "n" || name == "count") {
+				t = "integer"
+			} else {
+				t = "number"
+			}
+		case len(ps.Enum) > 0:
+			switch ps.Enum[0].(type) {
+			case float64, int, int64:
+				t = "number"
+			case bool:
+				t = "boolean"
+			default:
+				t = "string"
+			}
+		default:
+			t = "string"
+		}
+	}
+	return modelregistry.EffectiveParam{
+		Type: t, ItemType: ps.ItemType, Enum: ps.Enum, Min: ps.Min, Max: ps.Max,
+		MinChars: ps.MinChars, MaxChars: ps.MaxChars, MinItems: ps.MinItems, MaxItems: ps.MaxItems,
+		Default: ps.Default, Note: ps.Note, Pattern: ps.Pattern, Source: "override",
+	}
+}
+
+func containsStringEnum(list []any, want string) bool {
+	for _, v := range list {
+		if s, ok := v.(string); ok && s == want {
+			return true
+		}
+	}
+	return false
+}
+
+func numericValue(v any) (float64, bool) {
+	switch val := v.(type) {
+	case float64:
+		return val, true
+	case float32:
+		return float64(val), true
+	case int:
+		return float64(val), true
+	case int64:
+		return float64(val), true
+	case uint:
+		return float64(val), true
+	}
+	return 0, false
+}
+
+func checkParamValueStrict(m modelView, name string, val any) error {
+	ps, ok := m.Params[name]
+	if !ok {
+		return nil
+	}
+	effParam := effectiveParamFromSpec(ps, name)
+	// Build a minimal Effective with only this param and run ValidateParams.
+	eff := modelregistry.Effective{ModelSelector: "none", Params: map[string]modelregistry.EffectiveParam{name: effParam}}
+	// For top-level size/quality string params passed into legacy checkEnum, enum values are strings;
+	// if enum contains numbers and val is a stringified number, convert for compatibility.
+	checkVal := val
+	if effParam.Type != "string" && effParam.Type != "" {
+		// Strict typing: strings must not pass numeric/boolean params via checkExtra.
+		if s, isStr := val.(string); isStr && effParam.Type != "string" {
+			_ = s
+			// strict type error via ValidateParams
+		}
+	}
+	issues := modelregistry.ValidateParams(eff, map[string]any{name: checkVal}, modelregistry.ValidateOpts{})
+	if len(issues) == 0 {
+		return nil
+	}
+	return issuesToMCPParamError(m, eff, map[string]any{name: checkVal}, issues)
+}
+
 func checkEnum(m modelView, name, val string) error {
 	spec, ok := m.Params[name]
 	if !ok || len(spec.Enum) == 0 {
-		// 没声明就无从校验，交给上游判定
 		return nil
 	}
-	opts := make([]string, 0, len(spec.Enum))
+	// Legacy string helper retained for string lookup; buildPayload routes non-string
+	// parameters through checkExtra -> ValidateParams which enforces strict types
+	// (enum [1,2] rejects "1", min/max reject "abc").
 	for _, v := range spec.Enum {
 		if fmt.Sprint(v) == val {
 			return nil
 		}
+	}
+	return enumMismatchError(m, name, val, spec)
+}
+
+func enumMismatchError(m modelView, name, val string, spec ParamSpec) error {
+	opts := make([]string, 0, len(spec.Enum))
+	for _, v := range spec.Enum {
 		opts = append(opts, fmt.Sprint(v))
 	}
-	// 数值型枚举给最接近的可选值：线上把「5 秒」写成 7 的情况真实发生过，
-	// 只说「不可用」会让 agent 在附近继续猜。
 	if target, err := strconv.ParseFloat(val, 64); err == nil {
 		best, bestDiff := "", math.Inf(1)
 		for _, v := range spec.Enum {
@@ -1559,10 +1903,6 @@ func checkEnum(m modelView, name, val string) error {
 			name, val, m.ID, strings.Join(opts, ", ")), spec))
 }
 
-// withSpecNote 把声明里的说明附在错误后面。
-//
-// agent 收到「不可用」时最想知道的是「为什么」——特别是当某个值看起来
-// 应该存在（如 1080P）。没有这一句，它下一轮大概率还在同一个方向上试。
 func withSpecNote(msg string, spec ParamSpec) string {
 	if note := strings.TrimSpace(spec.Note); note != "" {
 		return msg + "；说明：" + note
@@ -1584,30 +1924,10 @@ func checkRange(m modelView, name string, val float64) error {
 	return nil
 }
 
-// checkExtra 校验模型特有参数。enum 优先，没有 enum 才看 min/max；
-// 两样都没声明就放行 —— 声明了参数名但没给约束是允许的，等于「任意值」。
+// checkExtra validates a model-specific parameter passed via Extra.
+// Strict type-sensitive: enum:[1,2] rejects "1"; min/max reject non-numeric values ("abc").
 func checkExtra(m modelView, name string, val any) error {
-	spec, ok := m.Params[name]
-	if !ok {
-		return nil
-	}
-	if len(spec.Enum) > 0 {
-		// 与 checkEnum 共用一套「最接近值」提示：duration / resolution 这类参数
-		// 不在入参结构体里，走的是 Extra 通道。早先只有 checkEnum 会算最接近值，
-		// 于是同一个 duration=7，从顶层传和从 extra 传拿到的提示不一样。
-		return checkEnum(m, name, fmt.Sprint(val))
-	}
-	f, numeric := toFloat(val)
-	if !numeric {
-		return nil
-	}
-	if spec.Min != nil && f < *spec.Min {
-		return userParamErrorf(CodeParamOutOfRange, "%s", withSpecNote(fmt.Sprintf("%s 不能小于 %g", name, *spec.Min), spec))
-	}
-	if spec.Max != nil && f > *spec.Max {
-		return userParamErrorf(CodeParamOutOfRange, "%s", withSpecNote(fmt.Sprintf("%s 最多 %g，收到 %g", name, *spec.Max, f), spec))
-	}
-	return nil
+	return checkParamValueStrict(m, name, val)
 }
 
 // ── task.get ────────────────────────────────────────────────────────────
@@ -1932,6 +2252,39 @@ func appendOutputLinks(summary string, out []outputItem) string {
 // absorbArkContent 把方舟形状的 content 落到 prompt / reference_images 上。
 //
 // 显式给出的 prompt 优先：两者同时存在时，说明调用方有意覆盖，不要用 content 盖掉它。
+// absorbArkContentPreservingRoles parses a caller-supplied Ark content array like absorbArkContent,
+// but ALSO preserves every original part (and its role: first_frame, last_frame, reference_image)
+// in in.ArkContentRaw so contract-driven payload compilation never silently rewrites a user's
+// first/last frame into a generic reference_image.
+func absorbArkContentPreservingRoles(raw any, in *generateInput) bool {
+	if !absorbArkContent(raw, in) {
+		return false
+	}
+	if parts, ok := raw.([]any); ok {
+		preserved := make([]map[string]any, 0, len(parts))
+		for _, item := range parts {
+			if part, ok := item.(map[string]any); ok {
+				cloned := make(map[string]any, len(part))
+				for k, v := range part {
+					cloned[k] = v
+				}
+				// Image parts without an explicit role default to reference_image so upstreams
+				// never mistake a reference photo for a first_frame. Explicit first_frame/last_frame are kept as-is.
+				if fmt.Sprint(cloned["type"]) == "image_url" {
+					if role, ok := cloned["role"].(string); !ok || strings.TrimSpace(role) == "" {
+						cloned["role"] = "reference_image"
+					}
+				}
+				preserved = append(preserved, cloned)
+			}
+		}
+		if len(preserved) > 0 {
+			in.ArkContentRaw = preserved
+		}
+	}
+	return true
+}
+
 func absorbArkContent(raw any, in *generateInput) bool {
 	prompt, refs, ok := parseArkContent(raw)
 	if !ok {

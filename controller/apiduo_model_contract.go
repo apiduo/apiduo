@@ -160,6 +160,12 @@ func GetModelAuthoringGaps(c *gin.Context) {
 		contractBadRequest(c)
 		return
 	}
+	if c.Query("view") == "metadata-health" {
+		viewLimit, viewOffset := limit, offset
+		report := model.MetadataHealthScan(c.Query("bucket"), viewLimit, viewOffset)
+		common.ApiSuccess(c, report)
+		return
+	}
 	filter := c.Query("template")
 	operations := c.Query("view") == "operations"
 	var models []model.Model
@@ -320,13 +326,17 @@ func GetModelAuthoringGuide(c *gin.Context) {
 			"save_contract":    "PUT /api/apiduo/model-contracts/<id>",
 			"delete_contract":  "DELETE /api/apiduo/model-contracts/<id>?expected_revision=<rev>",
 			"gaps":             "GET /api/apiduo/model-authoring/gaps",
+			"metadata_health":  "GET /api/apiduo/model-authoring/gaps?view=metadata-health",
+			"migrate_preview":  "POST /api/apiduo/model-contracts/migrate-preview",
+			"migrate_apply":    "POST /api/apiduo/model-contracts/migrate-apply",
+			"model_catalog":    "GET /api/apiduo/model-catalog",
 			"operation_gaps":   "GET /api/apiduo/model-authoring/gaps?view=operations",
 			"batch_metadata":   "POST /api/models/batch",
 			"upsert_metadata":  "POST /api/models/upsert",
 			"guide":            "GET /api/apiduo/model-authoring/guide",
 		},
 		"rules": []string{
-			"A delta only narrows the template: enum subset, tighter min/max/max_items/max_chars, optional to required, default and note.",
+			"A delta only narrows the template: enum subset, tighter min/max/min_items/max_items/min_chars/max_chars, optional to required, default, note, enum_labels and value_format.",
 			"Include type for every extension parameter. The name model is reserved and read-only on every template, including templates without a model selector.",
 			"Contracts bind concrete models (name_rule=0); aliases inherit the primary model's contract unless they store their own.",
 			"Never put pricing into a contract; pricing stays in the existing model pricing endpoints.",

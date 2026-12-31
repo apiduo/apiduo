@@ -76,6 +76,9 @@ function parseModel(raw: Record<string, unknown>): PricingModel | null {
       typeof raw.billing_mode === 'string' ? raw.billing_mode.trim() : '',
     billingExpr:
       typeof raw.billing_expr === 'string' ? raw.billing_expr.trim() : '',
+    operationContracts: Array.isArray(raw.operation_contracts)
+      ? (raw.operation_contracts as PricingModel['operationContracts'])
+      : undefined,
   }
 }
 

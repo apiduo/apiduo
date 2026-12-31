@@ -177,85 +177,99 @@ func (row ModelContract) activeRevision() int64 {
 }
 
 func SaveModelContract(modelId int, expectedRevision int64, templateID, deltaJSON string) (*ModelContract, error) {
-	var saved ModelContract
+	var saved *ModelContract
 	err := metadataTransaction(func(tx *gorm.DB) error {
-		m, err := contractModel(lockForUpdate(tx), modelId)
-		if err != nil {
-			return err
-		}
-		if m.NameRule != NameRuleExact {
-			return ErrModelContractModelNotConcrete
-		}
-		current, err := lockedContract(tx, modelId)
-		if err != nil {
-			return err
-		}
-		if revision := current.activeRevision(); expectedRevision != revision {
-			return &ModelContractConflictError{revision}
-		}
-		if current.Revision == math.MaxInt64 {
-			return errors.New("model contract revision exhausted")
-		}
-		saved = ModelContract{ModelId: modelId, ModelName: m.ModelName, Template: templateID, Delta: deltaJSON}
-		resolved := saved.resolveForModel(m, ContractEvidenceFor(m.ModelName))
-		if len(resolved.issues) > 0 {
-			return &ModelContractInvalidError{resolved.issues}
-		}
-		raw, err := resolved.delta.CanonicalJSON()
-		if err != nil {
-			return err
-		}
-		saved.Delta = string(raw)
-		saved.UpdatedAt = time.Now().Unix()
-		saved.Revision = current.Revision + 1
-		saved.Id, saved.CreatedAt = current.Id, current.CreatedAt
-		if expectedRevision == 0 {
-			saved.CreatedAt = saved.UpdatedAt
-		}
-		if current.Id == 0 {
-			return tx.Create(&saved).Error
-		}
-		res := tx.Model(&ModelContract{}).Where("id = ? AND revision = ? AND deleted_at = ?", current.Id, current.Revision, current.DeletedAt).
-			Select("model_name", "template", "delta", "revision", "created_at", "updated_at", "deleted_at").Updates(&saved)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected != 1 {
-			latest, err := lockedContract(tx, modelId)
-			if err != nil {
-				return err
-			}
-			return &ModelContractConflictError{latest.activeRevision()}
-		}
-		return nil
+		var err error
+		saved, err = saveModelContractTx(tx, modelId, expectedRevision, templateID, deltaJSON)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	RefreshPricing()
+	return saved, nil
+}
+
+// saveModelContractTx runs the contract optimistic-lock write inside an existing
+// transaction so batch callers (ApplyMetadataMigration) get atomic all-or-nothing
+// semantics without copying lock order or validation rules. Caller calls RefreshPricing once after commit.
+func saveModelContractTx(tx *gorm.DB, modelId int, expectedRevision int64, templateID, deltaJSON string) (*ModelContract, error) {
+	var saved ModelContract
+	m, err := contractModel(lockForUpdate(tx), modelId)
+	if err != nil {
+		return nil, err
+	}
+	if m.NameRule != NameRuleExact {
+		return nil, ErrModelContractModelNotConcrete
+	}
+	current, err := lockedContract(tx, modelId)
+	if err != nil {
+		return nil, err
+	}
+	if revision := current.activeRevision(); expectedRevision != revision {
+		return nil, &ModelContractConflictError{revision}
+	}
+	if current.Revision == math.MaxInt64 {
+		return nil, errors.New("model contract revision exhausted")
+	}
+	saved = ModelContract{ModelId: modelId, ModelName: m.ModelName, Template: templateID, Delta: deltaJSON}
+	resolved := saved.resolveForModel(m, ContractEvidenceFor(m.ModelName))
+	if len(resolved.issues) > 0 {
+		return nil, &ModelContractInvalidError{resolved.issues}
+	}
+	raw, err := resolved.delta.CanonicalJSON()
+	if err != nil {
+		return nil, err
+	}
+	saved.Delta = string(raw)
+	saved.UpdatedAt = time.Now().Unix()
+	saved.Revision = current.Revision + 1
+	saved.Id, saved.CreatedAt = current.Id, current.CreatedAt
+	if expectedRevision == 0 {
+		saved.CreatedAt = saved.UpdatedAt
+	}
+	if current.Id == 0 {
+		return &saved, tx.Create(&saved).Error
+	}
+	res := tx.Model(&ModelContract{}).Where("id = ? AND revision = ? AND deleted_at = ?", current.Id, current.Revision, current.DeletedAt).
+		Select("model_name", "template", "delta", "revision", "created_at", "updated_at", "deleted_at").Updates(&saved)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected != 1 {
+		latest, err := lockedContract(tx, modelId)
+		if err != nil {
+			return nil, err
+		}
+		return nil, &ModelContractConflictError{latest.activeRevision()}
+	}
 	return &saved, nil
 }
 
 func DeleteModelContract(modelId int, expectedRevision int64) error {
 	err := metadataTransaction(func(tx *gorm.DB) error {
-		if _, err := contractModel(lockForUpdate(tx), modelId); err != nil {
-			return err
-		}
-		row, err := lockedContract(tx, modelId)
-		if err != nil || row.Id == 0 || row.DeletedAt != 0 {
-			return err
-		}
-		if expectedRevision != 0 && expectedRevision != row.Revision {
-			return &ModelContractConflictError{row.Revision}
-		}
-		now := time.Now().Unix()
-		return tx.Model(&row).Updates(map[string]any{"deleted_at": now, "updated_at": now}).Error
+		return deleteModelContractTx(tx, modelId, expectedRevision)
 	})
 	if err != nil {
 		return err
 	}
 	RefreshPricing()
 	return nil
+}
+
+func deleteModelContractTx(tx *gorm.DB, modelId int, expectedRevision int64) error {
+	if _, err := contractModel(lockForUpdate(tx), modelId); err != nil {
+		return err
+	}
+	row, err := lockedContract(tx, modelId)
+	if err != nil || row.Id == 0 || row.DeletedAt != 0 {
+		return err
+	}
+	if expectedRevision != 0 && expectedRevision != row.Revision {
+		return &ModelContractConflictError{row.Revision}
+	}
+	now := time.Now().Unix()
+	return tx.Model(&row).Updates(map[string]any{"deleted_at": now, "updated_at": now}).Error
 }
 
 type ContractView struct {
@@ -462,6 +476,10 @@ func (m *Model) contractView(evidence ContractEndpointEvidence, row *ModelContra
 		}
 		if c.Publishable {
 			r.summary.Source, r.summary.Evidence, r.summary.EndpointType, r.summary.ProtocolMode = origin, proof, c.EndpointType, "native"
+			if origin == "contract" {
+				r.summary.Verified = true
+				r.summary.Provenance = appendProvenanceUnique(r.summary.Provenance, "operator_delta")
+			}
 			v.Operations = append(v.Operations, r.summary)
 		}
 	}
@@ -522,4 +540,13 @@ func attachModelContracts(entries []Pricing, metaMap map[string]*Model, evidence
 
 func AttachModelContracts(entries []Pricing, metaMap map[string]*Model) {
 	attachModelContracts(entries, metaMap, nil)
+}
+
+func appendProvenanceUnique(list []string, item string) []string {
+	for _, v := range list {
+		if v == item {
+			return list
+		}
+	}
+	return append(list, item)
 }

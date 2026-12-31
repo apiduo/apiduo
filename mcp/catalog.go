@@ -1,10 +1,14 @@
 package mcp
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"hash/fnv"
 	"sync"
 	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 )
 
 // catalogTTL 是快照的兜底寿命。
@@ -24,14 +28,16 @@ type catalog struct {
 }
 
 var (
-	catalogMu    sync.RWMutex
-	catalogAt    time.Time
-	catalogCache catalog
+	catalogMu         sync.RWMutex
+	catalogAt         time.Time
+	catalogCache      catalog
+	catalogCacheEpoch int64
 )
 
 func loadCatalog() (catalog, error) {
+	epoch := model.MetadataSnapshotEpoch()
 	catalogMu.RLock()
-	if !catalogAt.IsZero() && time.Since(catalogAt) < catalogTTL {
+	if !catalogAt.IsZero() && time.Since(catalogAt) < catalogTTL && catalogCacheEpoch == epoch {
 		c := catalogCache
 		catalogMu.RUnlock()
 		return c, nil
@@ -45,7 +51,7 @@ func loadCatalog() (catalog, error) {
 	c := catalog{views: views, version: catalogVersionOf(views)}
 
 	catalogMu.Lock()
-	catalogAt, catalogCache = time.Now(), c
+	catalogAt, catalogCache, catalogCacheEpoch = time.Now(), c, epoch
 	catalogMu.Unlock()
 	return c, nil
 }
@@ -73,9 +79,12 @@ func resetCatalogCache() {
 // views 的顺序由 listEnabledViews 固定（kind → priority desc → id），
 // 所以同样的库内容在不同副本上算出同一个版本号。
 func catalogVersionOf(views []modelView) string {
-	h := fnv.New64a()
+	h := sha256.New()
 	for _, v := range views {
-		fmt.Fprintf(h, "%s:%d;", v.ID, v.Version)
+		card := v.card()
+		raw, _ := common.Marshal(card)
+		fmt.Fprintf(h, "%s:%d:%x;", v.ID, v.Version, raw)
 	}
-	return fmt.Sprintf("%016x", h.Sum64())
+	sum := h.Sum(nil)
+	return hex.EncodeToString(sum[:8])
 }
