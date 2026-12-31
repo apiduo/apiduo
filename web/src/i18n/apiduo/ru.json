@@ -2247,6 +2247,12 @@
     "Import into WorkBuddy": "Import into WorkBuddy",
     "models ready with credits labels": "models ready with credits labels",
     "Prompt copied": "Промпт скопирован",
-    "Open WorkBuddy again": "Open WorkBuddy again"
+    "Open WorkBuddy again": "Open WorkBuddy again",
+    "Choose credits plan": "Выбрать пакет кредитов",
+    "Clear CNY pricing, transparent credit spending": "Понятные цены в юанях и прозрачный расход кредитов",
+    "Unit prices per 1M tokens in site credits": "Цена за 1 млн токенов в кредитах сайта",
+    "Credit simulator": "Симулятор кредитов",
+    "5-hour credit limit": "Лимит кредитов за 5 часов",
+    "Weekly credit limit": "Недельный лимит кредитов"
   }
 }

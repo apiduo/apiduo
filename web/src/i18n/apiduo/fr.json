@@ -2247,6 +2247,12 @@
     "Import into WorkBuddy": "Import into WorkBuddy",
     "models ready with credits labels": "models ready with credits labels",
     "Prompt copied": "Prompt copié",
-    "Open WorkBuddy again": "Open WorkBuddy again"
+    "Open WorkBuddy again": "Open WorkBuddy again",
+    "Choose credits plan": "Choisir un forfait de crédits",
+    "Clear CNY pricing, transparent credit spending": "Prix clairs en CNY, dépense de crédits transparente",
+    "Unit prices per 1M tokens in site credits": "Prix unitaires pour 1M de tokens en crédits du site",
+    "Credit simulator": "Simulateur de crédits",
+    "5-hour credit limit": "Limite de crédits sur 5 h",
+    "Weekly credit limit": "Limite de crédits hebdomadaire"
   }
 }

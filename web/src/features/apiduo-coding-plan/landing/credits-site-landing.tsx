@@ -82,13 +82,24 @@ export function CreditsSiteLanding() {
   const catalogPlans = catalogQuery.data?.plans
   const planIds = site?.plan_ids
   const plans = useMemo(() => {
-    const all = catalogPlans ?? []
-    if (planIds && planIds.length > 0) {
-      const allowed = new Set(planIds)
-      return all.filter((p) => allowed.has(p.id))
-    }
-    return all
+    const all = [...(catalogPlans ?? [])]
+    const filtered =
+      planIds && planIds.length > 0
+        ? all.filter((p) => new Set(planIds).has(p.id))
+        : all
+    return filtered.sort(
+      (a, b) =>
+        (a.sort_order ?? 0) - (b.sort_order ?? 0) ||
+        a.price_amount - b.price_amount
+    )
   }, [catalogPlans, planIds])
+  const minTrialPrice = useMemo(
+    () =>
+      plans.length > 0
+        ? Math.min(...plans.map((p) => Number(p.price_amount) || 0))
+        : null,
+    [plans]
+  )
 
   const unitLabel = site?.unit.unit_label || t('Credits')
   const q = site?.unit.quota_per_unit || 500000
@@ -231,8 +242,8 @@ export function CreditsSiteLanding() {
                       <div>✓ {effectiveModels.length} {t('selected models included')}</div>
                     </div>
                     <ul className='wb-cs-feats'>
-                      <li><Check size={13} /> <span>{t('Short window')} <b>{Math.round(p.coding_window_5h_quota / q).toLocaleString()}</b> {unitLabel}</span></li>
-                      <li><Check size={13} /> <span>{t('Long window')} <b>{Math.round(p.coding_window_week_quota / q).toLocaleString()}</b> {unitLabel}</span></li>
+                      <li><Check size={13} /> <span>{t('5-hour credit limit')}: <b>{Math.round(p.coding_window_5h_quota / q).toLocaleString()}</b></span></li>
+                      <li><Check size={13} /> <span>{t('Weekly credit limit')}: <b>{Math.round(p.coding_window_week_quota / q).toLocaleString()}</b></span></li>
                       <li><Check size={13} /> <span><b>{p.coding_concurrency_limit}</b> {t('concurrent requests')}</span></li>
                     </ul>
                   </div>
@@ -290,13 +301,13 @@ export function CreditsSiteLanding() {
             </p>
             <div className='wb-cs-ctas'>
               <div className='wb-cs-sticker-wrap'>
-                <span className='wb-cs-sticker'>
-                  {plans[0]
-                    ? `${t('Trial from')} ¥${plans[0].price_amount} ✦`
-                    : t('Limited offer ✦')}
-                </span>
+                {minTrialPrice !== null && minTrialPrice > 0 && (
+                  <span className='wb-cs-sticker'>
+                    {t('Trial from')} ¥{minTrialPrice} ✦
+                  </span>
+                )}
                 <a href='#pricing' className='wb-cs-btn wb-cs-btn-lg wb-cs-btn-black'>
-                  {t('Choose')} {unitLabel} {t('plan')}
+                  {t('Choose credits plan')}
                 </a>
               </div>
               <a href='#quick-start' className='wb-cs-btn wb-cs-btn-lg'>
@@ -330,7 +341,7 @@ export function CreditsSiteLanding() {
                 <div className='wb-cs-main'>
                   <div className='wb-cs-chat-h'>
                     <span>WorkBuddy，{t('at your service')}</span>
-                    <span className='wb-cs-pill'>{unitLabel} {t('simulator')}</span>
+                    <span className='wb-cs-pill'>{t('Credit simulator')}</span>
                   </div>
                   <div className='wb-cs-user'>{scenarios[scenario].prompt}</div>
                   <div className='wb-cs-ai'>
@@ -447,7 +458,7 @@ export function CreditsSiteLanding() {
         <div className='wb-cs-wrap'>
           <div className='wb-cs-sec-head'>
             <span className='wb-cs-eyebrow'>{t('Pricing')}</span>
-            <h2>{t('Pay clearly in CNY, spend')} {unitLabel} {t('transparently')}</h2>
+            <h2>{t('Clear CNY pricing, transparent credit spending')}</h2>
             <p className='wb-cs-sub-p'>
               {t('Plan prices are fixed in RMB. Credits are valid for the subscription period and never fall back to your wallet balance.')}
             </p>
@@ -466,7 +477,7 @@ export function CreditsSiteLanding() {
             <span className='wb-cs-eyebrow'>{t('Model credit rates')}</span>
             <h2>{t('Transparent per-model credit pricing')}</h2>
             <p className='wb-cs-sub-p'>
-              {t('Prices per 1M tokens in')} {unitLabel}. {t('Multiplier labels derive directly from these rates.')}
+              {t('Unit prices per 1M tokens in site credits')} · {t('Multiplier labels derive directly from these rates.')}
             </p>
           </div>
           <div className='wb-cs-filter'>
@@ -488,10 +499,10 @@ export function CreditsSiteLanding() {
             {modelsFiltered.map((m) => (
               <div key={m.public_id} className='wb-cs-model'>
                 <div className='wb-cs-mcard-h'>
-                  <span>{m.target_id.split('-')[0]?.toUpperCase()}</span>
+                  <span>{m.public_id}</span>
                   <span className='wb-cs-mult'>{modelBadgeLabel(isWorkBuddy, m.credits_label, m.multiple, unitLabel)}</span>
                 </div>
-                <div className='wb-cs-mid'>{m.public_id}</div>
+                <div className='wb-cs-mid'>{m.target_id === m.public_id ? 'WorkBuddy Custom' : `Target · ${m.target_id}`}</div>
                 <div className='wb-cs-prices'>
                   <div><span>{t('Input')}/M</span><b>{m.pin_credits}</b></div>
                   <div><span>{t('Output')}/M</span><b>{m.pout_credits}</b></div>

@@ -36,15 +36,23 @@ func rejectUsedFirstPurchasePlan(c *gin.Context, userId int, plan *model.Subscri
 // enforceSitePlanPaymentPolicy blocks non-CNY / unallowed payment methods on plans owned by an independent site
 // and rejects cross-site purchase attempts where Host belongs to a different published site.
 func enforceSitePlanPaymentPolicy(c *gin.Context, plan *model.SubscriptionPlan) bool {
-	if plan == nil || plan.SiteKey == "" {
+	if plan == nil {
 		return false
 	}
-	// If request Host is itself a published independent site, it may only sell its own plans
+	planSite := strings.TrimSpace(plan.SiteKey)
+	// Strict two-way plan/site ownership on purchase:
+	// - On an independent site host: only its own plans (site_key == plan.SiteKey) may be purchased
+	//   (main-site plans with site_key="" are also rejected here, never silently sold on a credits site).
+	// - On a non-site host (main / static coding host): only unassigned main plans (site_key=="") may be
+	//   purchased; site-dedicated plans must be purchased from their owning site domain.
 	if reqSite := model.FindPublishedSiteByHost(c.Request.Host); reqSite != nil {
-		if reqSite.SiteKey != plan.SiteKey {
+		if reqSite.SiteKey != planSite {
 			common.ApiErrorT(c, "This plan belongs to another site and cannot be purchased from this domain")
 			return true
 		}
+	} else if planSite != "" {
+		common.ApiErrorT(c, "This plan belongs to an independent site and must be purchased on that site's domain")
+		return true
 	}
 	// Wallet balance purchase is forbidden for plans with AllowBalancePay=false
 	// (SubscriptionRequestBalancePay also enforces this at its entry point).

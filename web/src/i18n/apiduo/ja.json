@@ -2247,6 +2247,12 @@
     "Import into WorkBuddy": "Import into WorkBuddy",
     "models ready with credits labels": "models ready with credits labels",
     "Prompt copied": "プロンプトをコピーしました",
-    "Open WorkBuddy again": "Open WorkBuddy again"
+    "Open WorkBuddy again": "Open WorkBuddy again",
+    "Choose credits plan": "クレジットプランを選ぶ",
+    "Clear CNY pricing, transparent credit spending": "明確な人民元価格と透明なクレジット消費",
+    "Unit prices per 1M tokens in site credits": "100万トークンあたりのサイトクレジット単価",
+    "Credit simulator": "クレジットシミュレーター",
+    "5-hour credit limit": "5時間あたりのクレジット上限",
+    "Weekly credit limit": "週間クレジット上限"
   }
 }

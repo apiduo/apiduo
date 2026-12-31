@@ -2247,6 +2247,12 @@
     "Import into WorkBuddy": "Import into WorkBuddy",
     "models ready with credits labels": "models ready with credits labels",
     "Prompt copied": "Đã sao chép prompt",
-    "Open WorkBuddy again": "Open WorkBuddy again"
+    "Open WorkBuddy again": "Open WorkBuddy again",
+    "Choose credits plan": "Chọn gói điểm",
+    "Clear CNY pricing, transparent credit spending": "Giá CNY rõ ràng, tiêu điểm minh bạch",
+    "Unit prices per 1M tokens in site credits": "Đơn giá mỗi 1 triệu token theo điểm trang",
+    "Credit simulator": "Trình mô phỏng điểm",
+    "5-hour credit limit": "Giới hạn điểm mỗi 5 giờ",
+    "Weekly credit limit": "Giới hạn điểm mỗi tuần"
   }
 }

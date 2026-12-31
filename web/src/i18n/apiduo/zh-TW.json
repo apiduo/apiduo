@@ -2247,6 +2247,12 @@
     "Import into WorkBuddy": "匯入 WorkBuddy",
     "models ready with credits labels": "個模型已就緒（含積分倍率標籤）",
     "Prompt copied": "已複製提示詞",
-    "Open WorkBuddy again": "再次開啟 WorkBuddy"
+    "Open WorkBuddy again": "再次開啟 WorkBuddy",
+    "Choose credits plan": "選擇積分套餐",
+    "Clear CNY pricing, transparent credit spending": "人民幣明明白白儲值，積分清清楚楚消耗",
+    "Unit prices per 1M tokens in site credits": "每 100 萬 Token 消耗本站積分",
+    "Credit simulator": "積分模擬器",
+    "5-hour credit limit": "5 小時積分上限",
+    "Weekly credit limit": "每週積分上限"
   }
 }

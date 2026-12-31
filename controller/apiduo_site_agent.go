@@ -126,7 +126,12 @@ func AdminSiteMatrixHealth(c *gin.Context) {
 		}
 		siteKey, _ := item["site_key"].(string)
 		liveVersion, _ := item["live_version"].(int)
-		liveDoc, _ := item["published_doc"].(*model.SiteProfileDoc)
+		var liveDoc *model.SiteProfileDoc
+		if v, ok := item["published_doc"].(model.SiteProfileDoc); ok && v.SiteKey != "" {
+			liveDoc = &v
+		} else if v, ok := item["published_doc"].(*model.SiteProfileDoc); ok && v != nil {
+			liveDoc = v
+		}
 		var reasons []gin.H
 		bucket := "ready"
 
@@ -178,7 +183,9 @@ func AdminSiteMatrixHealth(c *gin.Context) {
 		if len(reasons) == 0 {
 			reasons = append(reasons, gin.H{"level": "pass", "code": "all_checks_pass", "text": "published configuration healthy"})
 		}
-		_ = siteKey
+		if siteKey == "" {
+			continue
+		}
 		out = append(out, gin.H{
 			"site_key":      item["site_key"],
 			"bucket":        bucket, // ready | needs_facts | needs_review
