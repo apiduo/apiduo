@@ -1837,11 +1837,10 @@ blocks	2452
 added	28480
 deleted	8961
 
-# 2026-12-31 Passport 短信防作弊三开关解耦与过期票据小批清理预算：496/2453/28510/8963。
-# 唯一上游文件改动 model/auth_flow.go +1 块（1 块 <= 3）、+30/-2：DeleteExpiredAuthFlows 原本每小时以无 LIMIT
-# 带 OR 的单事务 DELETE 全表扫（50 万行实测 15.3s 大事务），必须在原入口改为按主键 keyset 2000 行/批（含 25s 上限 + 20ms 批间休眠），
-# 若另起清理函数不替换原函数则上游 service/auth_cleanup.go 仍每小时执行大 DELETE；函数签名与清理语义完全不变。其余全部改动位于 OWN 文件。
+# 2026-12-31 合并 0.0.442 与 metadata-health 四桶面板后的合并预算：496/2452/28519/8963。
+# 合并 origin/main 0.0.442 登录三开关后实测 markercheck -cost：上游文件 496（0.0.442 +1）、块 2452（0.0.442 +1，本分支合并块 -1 抵消）、
+# 新增 28519、删除上游 8963；本分支新增标记行全部在 models/index.tsx 的 APIDUO 块内（该文件块数 4->3），无 legacy-unmarked。
 files	496
-blocks	2453
-added	28510
+blocks	2452
+added	28519
 deleted	8963
