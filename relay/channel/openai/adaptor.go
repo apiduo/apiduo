@@ -647,6 +647,11 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 		return &requestBody, nil
 
 	default:
+		// APIDUO:image-contract-params:BEGIN
+		if resolved := relaycommon.ApplyImageContractPassthrough(c, info, request); resolved != nil {
+			return resolved, nil
+		}
+		// APIDUO:image-contract-params:END
 		return request, nil
 	}
 }

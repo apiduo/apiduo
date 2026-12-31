@@ -48,6 +48,9 @@ const FALLBACK: Record<string, string> = {
   'Higher wins when the caller omits model. Competes inside the same output kind; ties fall back to id.':
     '调用方不指定 model 时，优先级高的先被选中。只在同一产物类型内竞争；同值按 model_id 字典序。',
   'Cost note (optional)': '价格说明（可选）',
+  'Effective parameter rule: explicit model contracts override these fields completely; template-inferred contracts keep profile extensions but take the stricter limit for shared fields.':
+    '生效规则：模型显式契约存在时完全以契约参数为准（此处手填不参与运行）；无显式契约仅有路由推导契约时，这里只补充契约未声明的扩展参数，同名字段取更严上限。',
+  'Edit model contract': '前往编辑模型契约',
   '$0.01/run — shown to agents verbatim': '$0.01/次 —— 原样展示给 agent',
   'Free text: fixed price, ratio, or an expression. Never parsed into a number.':
     '自由文本：固定价、倍率或计费表达式。不会被解析成数字。',

@@ -3,6 +3,7 @@ package mcp
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -77,19 +78,148 @@ func humanPriceSummary(row *model.Pricing) string {
 	if row == nil {
 		return ""
 	}
+	// Tiered expressions are evaluated by the gateway ahead of ModelPrice:
+	// reporting a stale fixed per-call price here makes MCP disagree with the
+	// actual deduction (and with the plaza dynamic-price card).
+	if row.BillingMode == "tiered_expr" && strings.TrimSpace(row.BillingExpr) != "" {
+		for _, pv := range row.TaskPricePreview {
+			if pv.Cost > 0 {
+				return fmt.Sprintf("按量阶梯计费（参考样例约 $%.4f）", pv.Cost)
+			}
+		}
+		return "按 token/用量阶梯计费（非固定单价）"
+	}
 	if row.QuotaType == 1 {
 		return fmt.Sprintf("$%.4f/次", row.ModelPrice)
 	}
 	if row.PriceMissing {
 		return "按量计费（价格待配置）"
 	}
-	if row.BillingMode == "tiered_expr" {
-		return "按任务用量阶梯计费"
-	}
 	if row.ModelRatio > 0 {
 		return fmt.Sprintf("输入 $%.2f/1M tokens", row.ModelRatio*2)
 	}
 	return ""
+}
+
+// mergeTemplateContractWithProfileParams handles a contract that was inferred
+// from routes (Source == "template") rather than explicitly saved by an operator.
+// Inferred contracts only describe standard template parameters, so replacing
+// the governance profile wholesale silently drops model-specific extensions
+// (watermark, resolution, aspect_ratio, ...) and can loosen the profile's tighter
+// caps (e.g. n.max 4 -> template 128).
+//
+// Rules (iron laws #1/#2: single schema, monotonic narrowing only):
+//   - Explicit operator contracts (Source == "contract") remain exclusive:
+//     the operator's saved contract is the sole parameter source.
+//   - For template contracts: keep all template contract params, AND keep any
+//     extra profile params the template contract does not mention.
+//   - For params present in both: narrow numeric max / max_items / max_chars
+//     with min() (never loosen the template or profile), intersect enums, and
+//     never widen n above what the profile declared when the profile is tighter.
+func mergeTemplateContractWithProfileParams(eff *modelregistry.Effective, profileParams map[string]ParamSpec, profileRefCap *int) {
+	if eff == nil {
+		return
+	}
+	for name, ps := range profileParams {
+		if name == "model" || name == "prompt" || name == "response_format" {
+			continue
+		}
+		cur, exists := eff.Params[name]
+		if !exists {
+			ep := effectiveParamFromProfileSpec(name, ps)
+			if ep.Type == "" {
+				ep.Type = inferLegacyParamType(name, ps)
+			}
+			if ep.Semantic == "" && name == "watermark" {
+				ep.Semantic = ""
+			}
+			// Never import profile n defaults above async single-image limit.
+			if name == "n" && eff.Async {
+				one := 1.0
+				ep.Max = &one
+			}
+			if ep.Source == "" {
+				ep.Source = "mcp_profile"
+			}
+			eff.Params[name] = ep
+			if ep.Required {
+				eff.Required = appendUnique(eff.Required, name)
+			}
+			continue
+		}
+		// Tighten shared numeric caps with profile values when tighter.
+		if ps.Max != nil {
+			cur.Max = minFloatPtr(cur.Max, *ps.Max)
+		}
+		if ps.Min != nil {
+			cur.Min = maxFloatPtr(cur.Min, *ps.Min)
+		}
+		if ps.MaxItems != nil {
+			cur.MaxItems = minIntPtr(cur.MaxItems, *ps.MaxItems)
+		}
+		if ps.MaxChars != nil {
+			cur.MaxChars = minIntPtr(cur.MaxChars, *ps.MaxChars)
+		}
+		if name == "n" && eff.Async {
+			one := 1.0
+			cur.Max = &one
+		}
+		eff.Params[name] = cur
+	}
+	if profileRefCap != nil && *profileRefCap > 0 {
+		if img, ok := eff.Params["image"]; ok {
+			img.MaxItems = minIntPtr(img.MaxItems, *profileRefCap)
+			eff.Params["image"] = img
+		}
+	}
+}
+
+func effectiveParamFromProfileSpec(name string, ps ParamSpec) modelregistry.EffectiveParam {
+	typ := ps.Type
+	if typ == "" {
+		typ = inferLegacyParamType(name, ps)
+	}
+	// ValidateParams requires concrete scalar types for extension params.
+	if typ == "" {
+		typ = "string"
+	}
+	return modelregistry.EffectiveParam{
+		Type: typ, ItemType: ps.ItemType, Enum: ps.Enum, Min: ps.Min, Max: ps.Max,
+		MinChars: ps.MinChars, MaxChars: ps.MaxChars, MinItems: ps.MinItems, MaxItems: ps.MaxItems,
+		Default: ps.Default, Note: ps.Note, Semantic: ps.Semantic, Required: false,
+		Source: "mcp_profile",
+	}
+}
+
+func minIntPtr(cur *int, limit int) *int {
+	if cur == nil || limit < *cur {
+		v := limit
+		return &v
+	}
+	return cur
+}
+
+func minFloatPtr(cur *float64, limit float64) *float64 {
+	if cur == nil || limit < *cur {
+		v := limit
+		return &v
+	}
+	return cur
+}
+
+func maxFloatPtr(cur *float64, limit float64) *float64 {
+	if cur == nil || limit > *cur {
+		v := limit
+		return &v
+	}
+	return cur
+}
+
+func appendUnique(list []string, item string) []string {
+	if slices.Contains(list, item) {
+		return list
+	}
+	return append(list, item)
 }
 
 func specsFromMCPMap(raw map[string]any) map[string]ParamSpec {
@@ -115,6 +245,11 @@ func commonMarshal(v any) ([]byte, error) { return common.Marshal(v) }
 //  2. Governance caps (MaxPromptChars / MaxRefImages) NEVER loosen contract caps — effective cap is min(contract, governance);
 //  3. Every contract EffectiveParam field (EnumOpen, Pattern, MinPixels, MaxPixels, UIControl, Source, Example...) is preserved.
 func applyContractToView(v *modelView, summary modelregistry.ContractSummary, cost, modelDesc string) {
+	// Snapshot original governance profile params/caps before overlay so template
+	// contracts do not erase model-specific profile extensions.
+	origProfileParams := v.Params
+	origProfileRefCap := v.MaxRefImages
+
 	v.HasContract = true
 	v.ContractOp = summary.Operation
 	v.ContractPath = summary.Path
@@ -132,6 +267,11 @@ func applyContractToView(v *modelView, summary modelregistry.ContractSummary, co
 	effParams := make(map[string]modelregistry.EffectiveParam, len(summary.Params))
 	for name, ep := range summary.Params {
 		effParams[name] = ep
+	}
+	if summary.Source != "contract" {
+		tmp := modelregistry.Effective{Operation: summary.Operation, Async: summary.Async, Params: effParams}
+		mergeTemplateContractWithProfileParams(&tmp, origProfileParams, origProfileRefCap)
+		effParams = tmp.Params
 	}
 	v.SemanticParams = map[string]string{}
 	for name, ep := range effParams {
@@ -200,7 +340,10 @@ func applyContractToView(v *modelView, summary modelregistry.ContractSummary, co
 	} else {
 		v.Summary = v.SummaryOverride
 	}
-	if v.CostOverride == "" {
+	// Explicit tiered-expression pricing always wins over stale hand-filled
+	// per-call Cost strings (e.g. a leftover "$0.02/次" on a token-tiered model).
+	isTieredExpr := cost != "" && strings.Contains(cost, "计费（") || strings.Contains(cost, "按量阶梯计费") || strings.Contains(cost, "按 token/用量阶梯计费")
+	if v.CostOverride == "" || isTieredExpr {
 		if cost != "" {
 			v.Cost = cost
 		}

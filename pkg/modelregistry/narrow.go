@@ -273,13 +273,19 @@ func ResolveForModel(tpl Template, delta Delta, facts ModelFacts) (*Effective, [
 	if tpl.Operation == "images.generate" && eff.Async {
 		eff.Provenance = appendUniqueString(eff.Provenance, "gateway_facts")
 		clampAsyncImageParams(eff)
-		eff.Verified = true
 	}
 	if len(issues) > 0 {
 		return nil, issues, diagnostics
 	}
 	eff.Provenance = slices.Compact(append(slices.Clone(eff.Provenance), facts.Provenance...))
-	eff.Verified = len(eff.Provenance) > 0
+	// Verified must come from real capability evidence (plugin facts or operator
+	// delta), never from the generic async single-image clamp alone — otherwise
+	// every async template candidate (including mis-inferred video models)
+	// claims verified=true.
+	hasHardFactProvenance := slices.Contains(eff.Provenance, "plugin_facts") ||
+		slices.Contains(eff.Provenance, "override") ||
+		slices.Contains(eff.Provenance, "operator_delta")
+	eff.Verified = hasHardFactProvenance
 	return eff, nil, diagnostics
 }
 

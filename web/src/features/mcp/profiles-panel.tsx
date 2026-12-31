@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { Loader2, Sparkles } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
@@ -955,6 +956,18 @@ export function ProfilesPanel(props: ProfilesPanelProps) {
                     'Enum or range, per parameter. Both views write the same JSON.'
                   )}
                 </p>
+                <div className='bg-muted/50 text-muted-foreground rounded-md px-3 py-2 text-xs leading-relaxed'>
+                  {t(
+                    'Effective parameter rule: explicit model contracts override these fields completely; template-inferred contracts keep profile extensions but take the stricter limit for shared fields.'
+                  )}
+                  <Link
+                    to='/models/$section'
+                    params={{ section: 'metadata' }}
+                    className='text-primary ml-1 underline underline-offset-2'
+                  >
+                    {t('Edit model contract')}
+                  </Link>
+                </div>
               </CardHeader>
               <CardContent>
                 <ParametersEditor

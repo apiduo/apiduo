@@ -1819,3 +1819,13 @@ deleted	8960
 # 2026-12-31 0.0.428 修复预算：基于线上 0.0.427（df51af6e5，495/2451 含 0.0.427 的 Passport 块基线）
 # 叠加本修复后实测为 495/2451/28474/8960：单文件超限块数全部零增长，仅 controller/topup.go +2 块（pid 与回调金额），
 # 替换上游函数调用产生少量 deleted 行，其余核心逻辑全部位于自有 apiduo_*.go 文件。
+
+# 2026-12-31 一源四投影 P0 契约参数出站与契约事实修正预算：495/2452/28479/8960。
+# 上游文件 495→495（不变）、deleted 8960→8960（0 删除上游行）；仅 relay/channel/openai/adaptor.go 在 ConvertImageRequest
+# default 分支新增 1 个 APIDUO:image-contract-params 块（5 行，该文件 APIDUO 块数 1→2，满足 ≤3 上限），调用 OWN relay/common 钩子
+# 透传契约显式声明的 Extra 扩展参数；P0-1（Ark 视频渠道误判图片、narrow Verified 真实性）、P0-2（模板契约合并画像扩展参数）、
+# P0-4（MCP 价格 tiered_expr 优先）全部落在 OWN 文件（model/apiduo_*、mcp/*、service/apiduo_*、pkg/modelregistry/narrow.go），0 上游改动。
+files	495
+blocks	2452
+added	28479
+deleted	8960
