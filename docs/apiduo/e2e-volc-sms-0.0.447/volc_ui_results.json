@@ -1,0 +1,27 @@
+[
+  {
+    "name": "V-UI-1 临时超管登录公网成功",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "V-UI-2 后台展示「默认短信渠道（供应商选择）」与「火山引擎短信（凭据配置）」卡片",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "V-UI-3 下拉选择火山引擎保存并刷新后，当前默认渠道显示为「火山引擎短信验码」且就绪徽章提示未配齐",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "V-UI-4 切回阿里云 PNVS 后界面恢复为默认阿里云 PNVS 短信认证",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "V-UI-5 全程无未捕获 JS pageerror",
+    "pass": true,
+    "detail": ""
+  }
+]
