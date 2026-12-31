@@ -269,7 +269,7 @@ func TestContractProjections(t *testing.T) {
 	schema := JSONSchema(*eff)
 	assert.Equal(t, "https://json-schema.org/draft/2020-12/schema", schema["$schema"])
 	props := schema["properties"].(map[string]any)
-	assert.Equal(t, map[string]any{"minimum": 1.0, "maximum": 1.0, "description": "Count", "type": "integer", "default": float64(1)}, props["n"])
+	assert.Equal(t, map[string]any{"minimum": 1.0, "maximum": 1.0, "description": "Count", "type": "integer", "default": float64(1), "semantic": "n"}, props["n"])
 	assert.Equal(t, 2000, props["prompt"].(map[string]any)["maxLength"])
 	assert.Equal(t, 2, props["image"].(map[string]any)["maxItems"])
 	assert.Equal(t, map[string]any{"type": "string"}, props["image"].(map[string]any)["items"])
