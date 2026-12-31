@@ -186,7 +186,11 @@ func effectiveParamFromProfileSpec(name string, ps ParamSpec) modelregistry.Effe
 	return modelregistry.EffectiveParam{
 		Type: typ, ItemType: ps.ItemType, Enum: ps.Enum, Min: ps.Min, Max: ps.Max,
 		MinChars: ps.MinChars, MaxChars: ps.MaxChars, MinItems: ps.MinItems, MaxItems: ps.MaxItems,
-		Default: ps.Default, Note: ps.Note, Semantic: ps.Semantic, Required: false,
+		// Never auto-apply legacy profile defaults to undeclared extension params:
+		// e.g. profile resolution.default="1.5k" would inject an unexpected
+		// parameter into requests that omitted it. Explicit operator contracts
+		// declare defaults in contract delta and are not affected here.
+		Default: nil, Note: ps.Note, Semantic: ps.Semantic, Required: false,
 		Source: "mcp_profile",
 	}
 }

@@ -29,7 +29,7 @@ func TestTemplateContractPreservesProfileExtensionsAndTightensNMax(t *testing.T)
 	profile := ModelProfile{
 		ModelId: "flux-like", Kind: "image", Enabled: true,
 		MaxRefImages: ptrInt(4),
-		Parameters:   `{"aspect_ratio":{"enum":["1:1","16:9"]},"resolution":{"enum":["1k","2k"]},"n":{"min":1,"max":2},"watermark":{"type":"boolean"}}`,
+		Parameters:   `{"aspect_ratio":{"enum":["1:1","16:9"]},"resolution":{"enum":["1k","2k"],"default":"1k"},"n":{"min":1,"max":2},"watermark":{"type":"boolean"}}`,
 		Cost:         "$0.20/次",
 	}
 	v := viewFromProfile(profile)
@@ -54,6 +54,12 @@ func TestTemplateContractPreservesProfileExtensionsAndTightensNMax(t *testing.T)
 	assert.Equal(t, "16:9", body["aspect_ratio"])
 	assert.Equal(t, "1k", body["resolution"])
 	assert.Equal(t, true, body["watermark"])
+
+	// Omitting resolution must NOT inject profile default "1k" into wire body.
+	bodyOmitted, err := buildPayload(v, generateInput{Prompt: "cat"}, nil)
+	require.NoError(t, err)
+	_, hasRes := bodyOmitted["resolution"]
+	assert.False(t, hasRes, "profile extension default must never be auto-injected when caller omitted it")
 
 	_, err = buildPayload(v, generateInput{Prompt: "cat", Extra: map[string]any{"aspect_ratio": "99:1"}}, nil)
 	require.Error(t, err)
