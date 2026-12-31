@@ -283,3 +283,96 @@ func TestLimitedTokenHoldLifecycleAndScopes(t *testing.T) {
 		assert.Equal(t, 10_000-800, rt.RemainQuota)
 	})
 }
+
+func TestLimitedTokenZeroInputPreConsumeStillReservesOutputHold(t *testing.T) {
+	db := setupLimitedTokenReserveFixture(t)
+
+	t.Run("direct preConsumedQuota=0 reserves hold and blocks concurrent burst", func(t *testing.T) {
+		user := model.User{Username: "tiny-u", AffCode: "aff-tiny-u", Status: common.UserStatusEnabled, Quota: 10_000_000, Group: "default"}
+		require.NoError(t, db.Create(&user).Error)
+		// Hold = 5000*0.05*4 = 1000 quota; token has 1200 -> first hold passes, concurrent second must fail.
+		tok := model.Token{UserId: user.Id, Key: "tinytok0001abcd", Status: common.TokenStatusEnabled, RemainQuota: 1200, UnlimitedQuota: false, ExpiredTime: -1}
+		require.NoError(t, db.Create(&tok).Error)
+
+		mt := uint(5000)
+		ctx := newLimitedTokenContext(t, 1200)
+		info := &relaycommon.RelayInfo{
+			UserId: user.Id, TokenId: tok.Id, TokenKey: tok.Key, TokenUnlimited: false,
+			OriginModelName: "limited-token-test", BillingModelName: "limited-token-test",
+			RelayMode: relayconstant.RelayModeChatCompletions, UserGroup: "default", UsingGroup: "default",
+			Request:   &dto.GeneralOpenAIRequest{Model: "limited-token-test", MaxTokens: &mt},
+			PriceData: hostPriceDataForTest(0.05, 4),
+		}
+		info.SetEstimatePromptTokens(8)
+		info.UserSetting.BillingPreference = "wallet_only"
+		operation_setting.GetQuotaSetting().TrustQuotaUSD = 10
+
+		require.Nil(t, PreConsumeBilling(ctx, 0, info), "input preConsumedQuota=0 must still admit when hold fits")
+		s := info.Billing.(*BillingSession)
+		assert.False(t, s.trusted, "token with remain=1200 must not be trusted at $10 threshold")
+		assert.Equal(t, 0, s.preConsumedQuota, "funding pre-consume stays 0")
+		assert.Equal(t, 1000, s.tokenConsumed, "token leg reserves full output hold even though effectiveQuota==0")
+
+		info2 := &relaycommon.RelayInfo{
+			UserId: user.Id, TokenId: tok.Id, TokenKey: tok.Key, TokenUnlimited: false,
+			OriginModelName: "limited-token-test", BillingModelName: "limited-token-test",
+			RelayMode: relayconstant.RelayModeChatCompletions, UserGroup: "default", UsingGroup: "default",
+			Request:   &dto.GeneralOpenAIRequest{Model: "limited-token-test", MaxTokens: &mt},
+			PriceData: hostPriceDataForTest(0.05, 4),
+		}
+		info2.SetEstimatePromptTokens(8)
+		info2.UserSetting.BillingPreference = "wallet_only"
+		require.NotNil(t, PreConsumeBilling(newLimitedTokenContext(t, 1200), 0, info2), "concurrent burst on remaining 200 must be rejected by hold")
+
+		require.NoError(t, info.Billing.Settle(800))
+		var rt model.Token
+		require.NoError(t, db.First(&rt, tok.Id).Error)
+		assert.Equal(t, 1200-800, rt.RemainQuota)
+		assert.Equal(t, 800, rt.UsedQuota)
+	})
+
+	t.Run("insufficient token rejected at input=0 and wallet unchanged", func(t *testing.T) {
+		user := model.User{Username: "tiny-u2", AffCode: "aff-tiny-u2", Status: common.UserStatusEnabled, Quota: 10_000_000, Group: "default"}
+		require.NoError(t, db.Create(&user).Error)
+		tok := model.Token{UserId: user.Id, Key: "tinytok0002abcd", Status: common.TokenStatusEnabled, RemainQuota: 100, UnlimitedQuota: false, ExpiredTime: -1}
+		require.NoError(t, db.Create(&tok).Error)
+
+		mt := uint(5000)
+		info := &relaycommon.RelayInfo{
+			UserId: user.Id, TokenId: tok.Id, TokenKey: tok.Key, TokenUnlimited: false,
+			OriginModelName: "limited-token-test", BillingModelName: "limited-token-test",
+			RelayMode: relayconstant.RelayModeChatCompletions, UserGroup: "default", UsingGroup: "default",
+			Request:   &dto.GeneralOpenAIRequest{Model: "limited-token-test", MaxTokens: &mt},
+			PriceData: hostPriceDataForTest(0.05, 4),
+		}
+		info.SetEstimatePromptTokens(8)
+		info.UserSetting.BillingPreference = "wallet_only"
+		apiErr := PreConsumeBilling(newLimitedTokenContext(t, 100), 0, info)
+		require.NotNil(t, apiErr, "token with 100 remain must be rejected before upstream when hold is 1000")
+		assert.Equal(t, 403, apiErr.StatusCode)
+
+		var rt model.Token
+		var ru model.User
+		require.NoError(t, db.First(&rt, tok.Id).Error)
+		require.NoError(t, db.First(&ru, user.Id).Error)
+		assert.Equal(t, 100, rt.RemainQuota, "rejected token hold must not leak deduction")
+		assert.Equal(t, 10_000_000, ru.Quota, "wallet untouched when token hold rejects")
+	})
+}
+
+func TestLimitedTokenOutputTokensCoversClaudeSampleAndCompaction(t *testing.T) {
+	mtSample := uint(4000)
+	claude := &relaycommon.RelayInfo{
+		TokenId: 1, Request: &dto.ClaudeRequest{MaxTokensToSample: &mtSample},
+		PriceData: hostPriceDataForTest(2, 3),
+	}
+	assert.True(t, isTokenOutputReserveRequest(claude))
+	assert.Equal(t, uint64(4000), limitedTokenOutputTokens(nil, claude))
+
+	comp := &relaycommon.RelayInfo{
+		TokenId: 1, RelayMode: relayconstant.RelayModeResponsesCompact,
+		Request:   &dto.OpenAIResponsesCompactionRequest{},
+		PriceData: hostPriceDataForTest(2, 3),
+	}
+	assert.True(t, isTokenOutputReserveRequest(comp))
+}
