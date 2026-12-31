@@ -408,20 +408,74 @@ func (s *sandboxSMSSender) Check(_ context.Context, phoneE164, code, schemeName 
 }
 
 var (
-	defaultSMSSender SMSSender = dynamicPNVSSender{}
+	defaultSMSSender SMSSender = dynamicSMSSender{}
 	localSandboxSMS            = newSandboxSMSSender()
 )
 
-// dynamicPNVSSender builds a lightweight sender from the latest resolved credentials
-// (DB admin settings > env) on each call so page-configured credentials apply immediately.
-type dynamicPNVSSender struct{}
+// dynamicSMSSender routes to the configured SMS provider (DB admin settings > env).
+type dynamicSMSSender struct{}
 
-func (dynamicPNVSSender) Send(ctx context.Context, in SMSVerifySendInput) error {
-	return newPNVSSenderFromResolved(ResolveAuthCredentials()).Send(ctx, in)
+var testProviderSenders map[string]SMSSender // only set via SetProviderSenderForTest in unit tests
+
+// SetProviderSenderForTest overrides a specific provider's sender for tests (nil clears).
+func SetProviderSenderForTest(provider string, s SMSSender) {
+	if testProviderSenders == nil {
+		testProviderSenders = map[string]SMSSender{}
+	}
+	if s == nil {
+		delete(testProviderSenders, provider)
+	} else {
+		testProviderSenders[provider] = s
+	}
 }
 
-func (dynamicPNVSSender) Check(ctx context.Context, phoneE164, code, schemeName string) SMSVerifyCheckResult {
-	return newPNVSSenderFromResolved(ResolveAuthCredentials()).Check(ctx, phoneE164, code, schemeName)
+func smsSenderForProvider(provider string) SMSSender {
+	if s, ok := testProviderSenders[provider]; ok && s != nil {
+		return s
+	}
+	if provider == SMSProviderVolc {
+		return newVolcSMSSenderFromResolved(ResolveAuthCredentials())
+	}
+	return newPNVSSenderFromResolved(ResolveAuthCredentials())
+}
+
+func (dynamicSMSSender) Send(ctx context.Context, in SMSVerifySendInput) error {
+	r := ResolveAuthCredentials()
+	return smsSenderForProvider(r.SMSProvider).Send(ctx, in)
+}
+
+func (dynamicSMSSender) Check(ctx context.Context, phoneE164, code, schemeName string) SMSVerifyCheckResult {
+	r := ResolveAuthCredentials()
+	return smsSenderForProvider(r.SMSProvider).Check(ctx, phoneE164, code, schemeName)
+}
+
+// CheckSMSCodeForProvider verifies a code using the EXACT provider recorded when the
+// SMS flow was sent (prevents cross-provider check mismatch after an admin switch change).
+// Empty provider (legacy flows) resolves to the currently configured default provider.
+func CheckSMSCodeForProvider(ctx context.Context, phoneE164, code, schemeName, provider string) SMSVerifyCheckResult {
+	if IsAuthSandboxContext(ctx) {
+		return localSandboxSMS.Check(ctx, phoneE164, code, schemeName)
+	}
+	// Test hooks override defaultSMSSender with a mock; honor mock overrides.
+	if _, isDynamic := defaultSMSSender.(dynamicSMSSender); !isDynamic {
+		return defaultSMSSender.Check(ctx, phoneE164, code, schemeName)
+	}
+	p, err := NormalizeSMSProvider(provider)
+	if provider == "" || err != nil {
+		// Legacy flows (pre-multi-provider) were only ever sent via Aliyun PNVS:
+		// pin to PNVS so admin switching provider mid-flow never breaks outstanding codes.
+		return smsSenderForProvider(SMSProviderAliyunPNVS).Check(ctx, phoneE164, code, schemeName)
+	}
+	return smsSenderForProvider(p).Check(ctx, phoneE164, code, schemeName)
+}
+
+// ActiveSMSProviderForNewSend returns the normalized configured provider for new sends.
+func ActiveSMSProviderForNewSend() string {
+	p, err := NormalizeSMSProvider(ResolveAuthCredentials().SMSProvider)
+	if err != nil {
+		return SMSProviderAliyunPNVS
+	}
+	return p
 }
 
 func SandboxSMSDebugCode(phoneE164, schemeName string) string {
@@ -431,7 +485,7 @@ func SandboxSMSDebugCode(phoneE164, schemeName string) string {
 // SetSMSSenderForTest overrides the SMS provider for tests; pass nil to restore dynamic runtime provider.
 func SetSMSSenderForTest(s SMSSender) {
 	if s == nil {
-		defaultSMSSender = dynamicPNVSSender{}
+		defaultSMSSender = dynamicSMSSender{}
 		return
 	}
 	defaultSMSSender = s
@@ -525,12 +579,15 @@ func commonSafeLog(format string, args ...any) {
 	common.SysError(fmt.Sprintf(format, args...))
 }
 
+var adminTestFactoryOverride func() SMSSender = nil
+
 var adminTestPNVSFactory = func() SMSSender {
 	return newPNVSSenderFromResolved(ResolveAuthCredentials())
 }
 
 // SetAdminTestPNVSFactoryForTest overrides only the admin test-SMS sender factory.
 func SetAdminTestPNVSFactoryForTest(f func() SMSSender) {
+	adminTestFactoryOverride = f
 	if f == nil {
 		adminTestPNVSFactory = func() SMSSender { return newPNVSSenderFromResolved(ResolveAuthCredentials()) }
 		return
@@ -542,4 +599,50 @@ func SetAdminTestPNVSFactoryForTest(f func() SMSSender) {
 // admin credential connectivity checks (never uses sandbox sender).
 func NewPNVSSenderForAdminTest() SMSSender {
 	return adminTestPNVSFactory()
+}
+
+// SendSMSViaProvider sends an SMS verification code using a specific provider
+// (sandbox context always uses local sandbox sender and never calls real providers).
+func SendSMSViaProvider(ctx context.Context, provider, phoneE164, schemeName string) error {
+	if IsAuthSandboxContext(ctx) {
+		return localSandboxSMS.Send(ctx, SMSVerifySendInput{PhoneE164: phoneE164, SchemeName: schemeName})
+	}
+	if _, isDynamic := defaultSMSSender.(dynamicSMSSender); !isDynamic {
+		return defaultSMSSender.Send(ctx, SMSVerifySendInput{PhoneE164: phoneE164, SchemeName: schemeName})
+	}
+	p, err := NormalizeSMSProvider(provider)
+	if err != nil {
+		p = SMSProviderAliyunPNVS
+	}
+	return smsSenderForProvider(p).Send(ctx, SMSVerifySendInput{PhoneE164: phoneE164, SchemeName: schemeName})
+}
+
+// ActiveSMSProviderLabelForAdmin returns a human label for the current provider.
+func SMSProviderLabel(provider string) string {
+	p, err := NormalizeSMSProvider(provider)
+	if err != nil {
+		p = SMSProviderAliyunPNVS
+	}
+	if p == SMSProviderVolc {
+		return "Volcengine SMS"
+	}
+	return "Aliyun PNVS"
+}
+
+// NewSenderForAdminTestByProvider builds a real (non-sandbox) sender for the requested
+// provider. When provider == "", uses the configured default SMS provider.
+// Preserves SetAdminTestPNVSFactoryForTest hook when non-nil for existing unit tests.
+func NewSenderForAdminTestByProvider(provider string) SMSSender {
+	if adminTestFactoryOverride != nil {
+		return adminTestFactoryOverride()
+	}
+	p := provider
+	if strings.TrimSpace(p) == "" {
+		p = ActiveSMSProviderForNewSend()
+	}
+	pn, err := NormalizeSMSProvider(p)
+	if err != nil {
+		pn = SMSProviderAliyunPNVS
+	}
+	return smsSenderForProvider(pn)
 }

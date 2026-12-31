@@ -515,7 +515,7 @@ func handlePhoneBindOrRebind(c *gin.Context, allowReplace bool) {
 	}
 
 	// Cloud verify SMS code outside DB transaction; allow up to 5 attempts before consuming the flow.
-	res := service.CheckSMSVerificationCode(c.Request.Context(), p.PhoneE164, req.Code, p.SchemeName)
+	res := service.CheckSMSCodeForProvider(c.Request.Context(), p.PhoneE164, req.Code, p.SchemeName, p.SMSProvider)
 	if res.Err != nil {
 		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("SMS verification temporarily unavailable"))
 		return

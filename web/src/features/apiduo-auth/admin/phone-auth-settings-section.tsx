@@ -112,8 +112,20 @@ export function PhoneAuthSettingsSection() {
         <AlertTitle>{t('Runtime credential status')}</AlertTitle>
         <AlertDescription>
           <div className='flex flex-wrap gap-2 pt-2'>
-            <Badge variant={data.pnvs_configured ? 'default' : 'secondary'}>
-              PNVS: {data.pnvs_configured ? t('Configured') : t('Not configured')}
+            <Badge
+              variant={
+                data.credentials?.sms_ready || data.pnvs_configured
+                  ? 'default'
+                  : 'secondary'
+              }
+            >
+              {data.credentials?.sms_provider === 'volc'
+                ? t('Volcengine SMS')
+                : 'PNVS'}
+              :{' '}
+              {data.credentials?.sms_ready || data.pnvs_configured
+                ? t('Configured')
+                : t('Not configured')}
             </Badge>
             <Badge variant={data.wechat_app_id && data.wechat_secret_set ? 'default' : 'secondary'}>
               WeChat: {data.wechat_app_id && data.wechat_secret_set ? t('Configured') : t('Not configured')}

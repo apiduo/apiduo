@@ -25,6 +25,13 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { TitledCard } from '@/components/ui/titled-card'
 import {
@@ -67,6 +74,20 @@ export function CredentialsConfigCards({
   const [capPrefix, setCapPrefix] = useState('')
   const [capRegion, setCapRegion] = useState('')
 
+  const [smsProvider, setSmsProvider] = useState<'aliyun_pnvs' | 'volc'>(
+    'aliyun_pnvs'
+  )
+  const [volcAKID, setVolcAKID] = useState('')
+  const [volcAKSecret, setVolcAKSecret] = useState('')
+  const [clearVolcSecret, setClearVolcSecret] = useState(false)
+  const [volcAccount, setVolcAccount] = useState('')
+  const [volcSign, setVolcSign] = useState('')
+  const [volcTpl, setVolcTpl] = useState('')
+  const [volcScene, setVolcScene] = useState('')
+  const [testProvider, setTestProvider] = useState<'aliyun_pnvs' | 'volc'>(
+    'aliyun_pnvs'
+  )
+
   const [wxAppID, setWxAppID] = useState('')
   const [wxSecret, setWxSecret] = useState('')
   const [clearWxSecret, setClearWxSecret] = useState(false)
@@ -84,6 +105,16 @@ export function CredentialsConfigCards({
     setPnvsAKID('')
     setPnvsAKSecret('')
     setClearPnvsSecret(false)
+
+    setSmsProvider(s.db_sms_provider || 'aliyun_pnvs')
+    setTestProvider(s.db_sms_provider || 'aliyun_pnvs')
+    setVolcAKID('')
+    setVolcAKSecret('')
+    setClearVolcSecret(false)
+    setVolcAccount(s.db_volc_sms_account || '')
+    setVolcSign(s.db_volc_sign_name || '')
+    setVolcTpl(s.db_volc_template_id || '')
+    setVolcScene(s.db_volc_scene || '')
 
     setCaptchaReuse(s.captcha_db_reuse_sms_key)
     setCapAKID('')
@@ -180,6 +211,45 @@ export function CredentialsConfigCards({
     }
   }
 
+  const saveSMSProvider = async (next?: 'aliyun_pnvs' | 'volc') => {
+    setBusy(true)
+    try {
+      const saved = await updateAuthCredentials({
+        sms_provider: next ?? smsProvider,
+      })
+      applySnapshot(saved)
+      onCredentialsChanged?.()
+      toast.success(t('SMS provider saved'))
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : t('Operation failed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const saveVolc = async () => {
+    setBusy(true)
+    try {
+      const payload: Parameters<typeof updateAuthCredentials>[0] = {
+        volc_sms_account: volcAccount,
+        volc_sign_name: volcSign,
+        volc_template_id: volcTpl,
+        volc_scene: volcScene,
+      }
+      if (volcAKID.trim()) payload.volc_access_key_id = volcAKID.trim()
+      if (clearVolcSecret) payload.volc_access_key_secret = ''
+      else if (volcAKSecret.trim()) payload.volc_access_key_secret = volcAKSecret.trim()
+      const saved = await updateAuthCredentials(payload)
+      applySnapshot(saved)
+      onCredentialsChanged?.()
+      toast.success(t('Volcengine SMS credentials saved'))
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : t('Operation failed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const runTestSMS = async () => {
     const phone = testPhone.trim()
     if (!phone) return
@@ -201,10 +271,18 @@ export function CredentialsConfigCards({
         },
       })
       if (!proof) return
-      const res = await adminSendTestSMS(prep.phone_e164, proof.proof_token)
+      const res = await adminSendTestSMS(
+        prep.phone_e164,
+        proof.proof_token,
+        testProvider
+      )
       setTestResult(
-        t('Test SMS sent to {{phone}} via Aliyun PNVS. Please check your phone.', {
+        t('Test SMS sent to {{phone}} via {{provider}}. Please check your phone.', {
           phone: res.phone_masked,
+          provider:
+            (res.provider || testProvider) === 'volc'
+              ? 'Volcengine SMS'
+              : 'Aliyun PNVS',
         })
       )
       toast.success(t('Test SMS sent'))
@@ -241,6 +319,198 @@ export function CredentialsConfigCards({
           </AlertDescription>
         </Alert>
       )}
+
+
+      <TitledCard title={t('Default SMS channel (SMS provider)')}>
+        <div className='space-y-3'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <Badge variant={snap?.sms_ready ? 'default' : 'secondary'}>
+              {snap?.sms_ready
+                ? t('Selected SMS channel ready')
+                : t('Selected SMS credentials not configured')}
+            </Badge>
+            <span className='text-muted-foreground text-xs'>
+              {t('Current provider')}:{' '}
+              {(snap?.sms_provider || smsProvider) === 'volc'
+                ? t('Volcengine SMS verification')
+                : t('Aliyun PNVS SMS verification')}
+            </span>
+          </div>
+          <div className='flex flex-wrap items-end gap-3'>
+            <div className='space-y-1.5'>
+              <Label>{t('Default SMS provider')}</Label>
+              <Select
+                value={smsProvider}
+                onValueChange={(v) =>
+                  setSmsProvider(v === 'volc' ? 'volc' : 'aliyun_pnvs')
+                }
+              >
+                <SelectTrigger className='w-72'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value='aliyun_pnvs'>
+                    {t('Aliyun PNVS SMS verification')}
+                  </SelectItem>
+                  <SelectItem value='volc'>
+                    {t('Volcengine SMS verification')}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <Button
+              type='button'
+              disabled={busy}
+              onClick={() => void saveSMSProvider()}
+            >
+              {t('Save default SMS provider')}
+            </Button>
+          </div>
+          <p className='text-muted-foreground text-xs leading-relaxed'>
+            {t(
+              'Switching the default provider applies to new SMS sends only. Verification codes already sent continue to be checked against the original provider, so users in the middle of logging in are not affected. Cooldowns, per-phone daily limits and global budget are shared across all providers.'
+            )}
+          </p>
+          <div className='flex flex-wrap items-center gap-2 border-t pt-4'>
+            <Input
+              className='w-48'
+              placeholder={t('Test phone (11 digits)')}
+              value={testPhone}
+              onChange={(e) => setTestPhone(e.target.value)}
+            />
+            <Select
+              value={testProvider}
+              onValueChange={(v) =>
+                setTestProvider(v === 'volc' ? 'volc' : 'aliyun_pnvs')
+              }
+            >
+              <SelectTrigger className='w-44'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='aliyun_pnvs'>{t('Aliyun PNVS')}</SelectItem>
+                <SelectItem value='volc'>{t('Volcengine SMS')}</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button
+              type='button'
+              variant='outline'
+              disabled={testBusy || !testPhone.trim()}
+              onClick={() => void runTestSMS()}
+            >
+              {testBusy ? t('Sending...') : t('Send test SMS')}
+            </Button>
+          </div>
+          {testResult && (
+            <p className='text-muted-foreground text-xs'>{testResult}</p>
+          )}
+        </div>
+      </TitledCard>
+
+      <TitledCard title={t('Volcengine SMS (credentials)')}>
+        <div className='space-y-4'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <Badge variant={snap?.volc_ready ? 'default' : 'secondary'}>
+              {snap?.volc_ready ? t('Ready') : t('Not configured')}
+            </Badge>
+            <span className='text-muted-foreground text-xs'>
+              {t('Effective source')}: {sourceLabel(snap?.volc_source || 'none')}
+              {snap?.volc_effective_ak_id_masked
+                ? ` (AK: ${snap.volc_effective_ak_id_masked})`
+                : ''}
+            </span>
+          </div>
+          <div className='grid gap-4 md:grid-cols-2'>
+            <div className='space-y-1.5'>
+              <Label>{t('Volc AccessKey ID')}</Label>
+              <Input
+                value={volcAKID}
+                onChange={(e) => setVolcAKID(e.target.value)}
+                placeholder={
+                  snap?.db_volc_ak_id_masked
+                    ? t('Current saved: {{v}} (leave blank to keep)', {
+                        v: snap.db_volc_ak_id_masked,
+                      })
+                    : 'AKLT...'
+                }
+                autoComplete='off'
+              />
+            </div>
+            <div className='space-y-1.5'>
+              <Label>{t('Volc Secret AccessKey')}</Label>
+              <Input
+                type='password'
+                value={volcAKSecret}
+                onChange={(e) => setVolcAKSecret(e.target.value)}
+                disabled={clearVolcSecret}
+                placeholder={
+                  snap?.db_volc_secret_set
+                    ? t('Saved (encrypted). Leave blank to keep unchanged')
+                    : t('Enter Volc Secret AccessKey')
+                }
+                autoComplete='new-password'
+              />
+              {snap?.db_volc_secret_set && (
+                <label className='text-muted-foreground flex items-center gap-1.5 text-xs'>
+                  <input
+                    type='checkbox'
+                    checked={clearVolcSecret}
+                    onChange={(e) => setClearVolcSecret(e.target.checked)}
+                  />
+                  {t('Clear saved secret')}
+                </label>
+              )}
+            </div>
+            <div className='space-y-1.5'>
+              <Label>{t('SMS account (message group ID / SmsAccount)')}</Label>
+              <Input
+                value={volcAccount}
+                onChange={(e) => setVolcAccount(e.target.value)}
+                placeholder={t('Volc SMS console sub-account / message group ID')}
+              />
+            </div>
+            <div className='space-y-1.5'>
+              <Label>{t('Volc SMS Sign Name')}</Label>
+              <Input
+                value={volcSign}
+                onChange={(e) => setVolcSign(e.target.value)}
+                placeholder={t('Approved sign name in Volc SMS console')}
+              />
+            </div>
+            <div className='space-y-1.5'>
+              <Label>{t('Volc OTP Template ID (ST_...)')}</Label>
+              <Input
+                value={volcTpl}
+                onChange={(e) => setVolcTpl(e.target.value)}
+                placeholder='ST_xxxxxxxx'
+              />
+            </div>
+            <div className='space-y-1.5'>
+              <Label>{t('Verification scene (Scene, optional)')}</Label>
+              <Input
+                value={volcScene}
+                onChange={(e) => setVolcScene(e.target.value)}
+                placeholder='APIDUO'
+              />
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Used as the Volc verification key on both SendSmsVerifyCode and CheckSmsVerifyCode. Leave blank for APIDUO. Max 64 chars.'
+                )}
+              </p>
+            </div>
+          </div>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Volc template must be type CN_OTP with placeholder code only; Volc generates the 6-digit code and verifies it for free. Secrets are stored AES-256-GCM encrypted.'
+            )}
+          </p>
+          <div className='flex justify-end'>
+            <Button type='button' disabled={busy} onClick={() => void saveVolc()}>
+              {t('Save Volc SMS credentials')}
+            </Button>
+          </div>
+        </div>
+      </TitledCard>
 
       <TitledCard title={t('Aliyun SMS (PNVS) credentials')}>
         <div className='space-y-4'>
@@ -334,30 +604,11 @@ export function CredentialsConfigCards({
             )}
           </p>
 
-          <div className='flex flex-wrap items-center justify-between gap-3'>
-            <div className='flex flex-wrap items-center gap-2'>
-              <Input
-                className='w-48'
-                placeholder={t('Test phone (11 digits)')}
-                value={testPhone}
-                onChange={(e) => setTestPhone(e.target.value)}
-              />
-              <Button
-                type='button'
-                variant='outline'
-                disabled={testBusy || !testPhone.trim()}
-                onClick={() => void runTestSMS()}
-              >
-                {testBusy ? t('Sending...') : t('Send test SMS')}
-              </Button>
-            </div>
+          <div className='flex flex-wrap justify-end'>
             <Button type='button' disabled={busy} onClick={() => void savePNVS()}>
               {t('Save SMS credentials')}
             </Button>
           </div>
-          {testResult && (
-            <p className='text-muted-foreground text-xs'>{testResult}</p>
-          )}
         </div>
       </TitledCard>
 
