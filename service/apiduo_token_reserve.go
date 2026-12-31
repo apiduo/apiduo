@@ -3,7 +3,6 @@ package service
 import (
 	"errors"
 	"math"
-	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -12,7 +11,6 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
-	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/gin-gonic/gin"
@@ -143,23 +141,18 @@ func limitedTokenPreConsumeTarget(c *gin.Context, info *relaycommon.RelayInfo, f
 		if info.BillingRequestInput != nil {
 			input = *info.BillingRequestInput
 		}
-		_, trace, err := billingexpr.RunExprByHashWithRequest(snap.ExprString, snap.ExprHash, billingexpr.TokenParams{
-			P: float64(prompt), C: outTokens, Len: float64(prompt),
-		}, input)
-		if err != nil {
-			return fundingQuota, nil
-		}
-		// Fixed per-request branch selected by this input has no output token charge.
-		if trace.BillingUnit != billingexpr.BillingUnitToken {
-			return fundingQuota, nil
-		}
 		res, cErr := billingexpr.ComputeTieredQuotaWithRequest(snap, billingexpr.TokenParams{
 			P: float64(prompt), C: outTokens, Len: float64(prompt),
 		}, input)
-		if cErr != nil || res.BillingUnit != billingexpr.BillingUnitToken {
+		if cErr != nil {
 			return fundingQuota, nil
 		}
-		// Reserve the larger of the funding hold and the full cost estimated at outTokens.
+		// If the expression still resolves to a per-request fixed price at C=outTokens,
+		// output length adds no charge. Otherwise reserve the full cost at outTokens
+		// (covers both higher output price and tier switches driven by c).
+		if res.BillingUnit != billingexpr.BillingUnitToken {
+			return fundingQuota, nil
+		}
 		fullEst := res.ActualQuotaAfterGroup
 		if fullEst <= fundingQuota {
 			return fundingQuota, nil
@@ -195,56 +188,28 @@ func limitedTokenPreConsumeTarget(c *gin.Context, info *relaycommon.RelayInfo, f
 	if err != nil {
 		return common.MaxQuota, nil
 	}
-	maxExtra := max(common.MaxQuota/16, fundingQuota*256)
-	if extraQuota > maxExtra {
-		extraQuota = maxExtra
-	}
-	if fundingQuota > common.MaxQuota-extraQuota {
+	if extraQuota > common.MaxQuota || fundingQuota > common.MaxQuota-extraQuota {
 		return common.MaxQuota, nil
 	}
 	return fundingQuota + extraQuota, nil
 }
 
-// reserveLimitedTokenOutputHold runs after funding pre-consume succeeds. It tops up
-// the token leg with worst-case output cost for limited API tokens. If the extra
-// hold cannot be reserved (insufficient token balance), the funding pre-consume is
-// refunded synchronously before returning 403. If the extra hold's commit state is
-// unknown (ErrQuotaCommitUnknown), the session enters reconciliation state instead
-// of refunding funding blindly while an unknown token debit may already exist.
-func (s *BillingSession) reserveLimitedTokenOutputHold(c *gin.Context) *types.NewAPIError {
-	if s.trusted || s.settled || s.refunded || s.relayInfo == nil {
-		return nil
-	}
-	target, err := limitedTokenPreConsumeTarget(c, s.relayInfo, s.preConsumedQuota)
+// preConsumeTokenLegWithHold reserves the token leg inside preConsume BEFORE
+// funding.PreConsume runs. Keeping token reservation first preserves the original
+// rollback invariant: if funding pre-consume fails (or is rejected), the existing
+// compensation path refunds s.tokenConsumed (which equals target here) in full.
+// This session's preConsumeTarget caches target for the caller's tokenConsumed assignment.
+func (s *BillingSession) preConsumeTokenLegWithHold(c *gin.Context, effectiveQuota int) error {
+	target, err := limitedTokenPreConsumeTarget(c, s.relayInfo, effectiveQuota)
 	if err != nil {
-		s.refund(c, true, nil)
-		return types.NewErrorWithStatusCode(err, types.ErrorCodeModelPriceError, http.StatusBadRequest, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+		return err
 	}
-	extra := target - s.tokenConsumed
-	if extra <= 0 {
-		return nil
-	}
-	if err := PreConsumeTokenQuota(s.relayInfo, extra); err != nil {
-		if errors.Is(err, model.ErrQuotaCommitUnknown) {
-			// Extra token hold may have landed: never refund funding here or treat
-			// this as a clean rejection. Leave to reconciliation.
-			s.reserveUnresolved = true
-			s.relayInfo.Billing = s
-			evidence := s.billingEvidence("reservation", target, extra)
-			evidence.Prepaid = s.tokenConsumed
-			evidence.Token = "unknown"
-			evidence.Funding = "confirmed"
-			evidence.TokenAttempt = extra
-			model.RecordBillingGap(evidence)
-			return types.NewError(model.ErrQuotaCommitUnknown, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+	s.preConsumeTarget = target
+	if target > 0 {
+		if err := PreConsumeTokenQuota(s.relayInfo, target); err != nil {
+			return err
 		}
-		refundErr := s.refund(c, true, nil)
-		if refundErr != nil {
-			common.SysError(common.LogText("failed to roll back funding pre-consume after limited token hold rejection (userId=%d, tokenId=%d): %s", s.relayInfo.UserId, s.relayInfo.TokenId, refundErr.Error()))
-		}
-		return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 	}
-	s.tokenConsumed += extra
 	return nil
 }
 
@@ -290,18 +255,17 @@ func (s *BillingSession) settleWithTokenHold(actualQuota int) error {
 	// 2) Token leg (release surplus hold or charge excess)
 	if tokenDelta != 0 && !s.relayInfo.IsPlayground {
 		if tokenErr := model.SettleTokenDelta(s.relayInfo.UserId, s.relayInfo.TokenId, s.relayInfo.TokenKey, tokenDelta); tokenErr != nil {
-			common.SysLog(common.LogText("error adjusting token hold settlement (userId=%d, tokenId=%d, tokenDelta=%d): %s",
-				s.relayInfo.UserId, s.relayInfo.TokenId, tokenDelta, tokenErr.Error()))
-			// Keep s.fundingSettled=true and s.settled=false so a caller retry of Settle
-			// replays ONLY the token leg (funding is never charged/refunded twice).
-			if s.socket == nil {
-				evidence := s.billingEvidence("settlement", actualQuota, -tokenDelta)
-				evidence.Prepaid = s.tokenConsumed
-				out, _ := confirmCharge(s.relayInfo, true, false, tokenErr)
-				evidence.SetOutcome(out)
-				model.RecordBillingGap(evidence)
+			// Mirror upstream BillingSession.Settle failure contract: failedSettlement
+			// sets reserveUnresolved (blocking any later Refund from double-refunding
+			// committed funds), and s.settled=true prevents re-applying tokenDelta on retry.
+			s.failedSettlement(actualQuota, true, tokenErr)
+			if s.reserveUnresolved {
+				tokenErr = errors.Join(ErrSettlementPending, tokenErr)
 			}
-			return errors.Join(ErrSettlementPending, tokenErr)
+			common.SysLog(common.LogText("error settling limited-token hold adjustment (userId=%d, tokenId=%d, tokenDelta=%d): %s",
+				s.relayInfo.UserId, s.relayInfo.TokenId, tokenDelta, tokenErr.Error()))
+			s.settled = true
+			return tokenErr
 		}
 	}
 

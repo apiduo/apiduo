@@ -1416,7 +1416,7 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 				return nil, errCodingGateRebuilding
 			}
 			// Backoff poll with jitter so waiters do not hammer subscription row lock every 15ms.
-			poll := min(time.Duration(syncAttempts)*10*time.Millisecond, 80*time.Millisecond) + time.Duration(randJitterMs(10))
+			poll := min(time.Duration(syncAttempts)*10*time.Millisecond, 80*time.Millisecond) + time.Duration(randJitterMs(10))*time.Millisecond
 			time.Sleep(min(poll, time.Duration(max(0, int64(time.Until(syncWindowDeadline))))))
 		case codingPlanWindowRecoveryRequired(err):
 			if rebuild || RebuildCodingPlanGateState(req.SubscriptionId) != nil {

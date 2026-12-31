@@ -36,6 +36,7 @@ type BillingSession struct {
 	socket            *wsmanager.Session
 	socketRequest     string
 	reserveUnresolved bool
+	preConsumeTarget  int
 	// APIDUO:ws-supplement:END
 	relayInfo        *relaycommon.RelayInfo
 	funding          FundingSource
@@ -461,10 +462,10 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		ws.Reserved(id, s.relayInfo.UserId, s.relayInfo.TokenId, s.relayInfo.SubscriptionId, 0, s.funding.Source())
 		ws.ReservationStep(id, "not_attempted", "pending", effectiveQuota, false)
 	}
-	// APIDUO:ws-reserve:END
 	// ---- 1) 预扣令牌额度 ----
 	if effectiveQuota > 0 {
-		if err := PreConsumeTokenQuota(s.relayInfo, effectiveQuota); err != nil {
+		if err := s.preConsumeTokenLegWithHold(c, effectiveQuota); err != nil {
+			// APIDUO:ws-reserve:END
 			// APIDUO:ws-reserve:BEGIN
 			if model.RecordPriorQuotaGap(err, s.relayInfo.UserId, s.socketRequest) {
 				if tracked {
@@ -493,8 +494,8 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 			// APIDUO:ws-reserve:END
 			return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
-		s.tokenConsumed = effectiveQuota
 		// APIDUO:ws-reserve:BEGIN
+		s.tokenConsumed = s.preConsumeTarget
 		if tracked {
 			if !s.relayInfo.IsPlayground && s.relayInfo.TokenId > 0 {
 				tokenState = "reserved"
@@ -829,9 +830,6 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		if apiErr := session.preConsume(c, preConsumedQuota); apiErr != nil {
 			return nil, apiErr
 		}
-		if apiErr := session.reserveLimitedTokenOutputHold(c); apiErr != nil {
-			return nil, apiErr
-		}
 		return session, nil
 	}
 
@@ -875,9 +873,6 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		// 必须传 subConsume 而非 preConsumedQuota，保证 SubscriptionFunding.amount、
 		// preConsume 参数和 FinalPreConsumedQuota 三者一致，避免订阅多扣费。
 		if apiErr := session.preConsume(c, int(subConsume)); apiErr != nil {
-			return nil, apiErr
-		}
-		if apiErr := session.reserveLimitedTokenOutputHold(c); apiErr != nil {
 			return nil, apiErr
 		}
 		return session, nil
