@@ -371,6 +371,7 @@ type smsFlowPayload struct {
 	CookieID         string `json:"cookie_id"`
 	PurposeKey       string `json:"purpose_key"`
 	SchemeName       string `json:"scheme_name"`
+	SMSProvider      string `json:"sms_provider,omitempty"`
 	ParentPendingID  string `json:"parent_pending_id,omitempty"`
 	ParentDeviceID   string `json:"parent_device_id,omitempty"`
 	RequesterUserID  int    `json:"requester_user_id,omitempty"`
@@ -440,7 +441,8 @@ func sendSMSFlowForScene(c *gin.Context, phoneE164, intent, cookiePrefix string,
 		release()
 		releaseAll()
 	}
-	if err = service.SendSMSVerificationCode(ctx, phoneE164, scheme); err != nil {
+	smsProvider := service.ActiveSMSProviderForNewSend()
+	if err = service.SendSMSViaProvider(ctx, smsProvider, phoneE164, scheme); err != nil {
 		releaseFailed()
 		return "", "", service.ErrSMSAuthUnavailable
 	}
@@ -466,6 +468,7 @@ func sendSMSFlowForScene(c *gin.Context, phoneE164, intent, cookiePrefix string,
 	meta.CookieID = cookieID
 	meta.PurposeKey = genPurpose
 	meta.SchemeName = scheme
+	meta.SMSProvider = smsProvider
 	payloadBytes, err := common.Marshal(meta)
 	if err != nil {
 		release()
@@ -628,7 +631,7 @@ func verifySMSFlowShared(c *gin.Context, rawToken string, match model.AuthFlowMa
 	}
 	// Cloud verification first (3.5s timeout): transient cloud/network errors do NOT burn user attempts.
 	cctx, cancel := context.WithTimeout(c.Request.Context(), 3500*time.Millisecond)
-	res := service.CheckSMSVerificationCode(cctx, phoneE164, code, p.SchemeName)
+	res := service.CheckSMSCodeForProvider(cctx, phoneE164, code, p.SchemeName, p.SMSProvider)
 	cancel()
 	if res.Err != nil {
 		return nil, common.NewMessage("SMS verification service temporarily unavailable. Please retry.")

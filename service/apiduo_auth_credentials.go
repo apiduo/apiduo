@@ -47,6 +47,18 @@ type ResolvedAuthCredentials struct {
 	PNVSSource          string // db | env | db+env | none
 	CaptchaAKSource     string // db | db_sms_reuse | env | none
 	WechatSource        string // db | env | db+env | none
+	SMSProvider        string // effective sms provider: aliyun_pnvs | volc
+	SMSProviderSource  string
+	SMSReady           bool // whether the selected provider's credentials are complete
+	VolcAccessKeyID    string
+	VolcAccessKeySecret string
+	VolcSmsAccount     string
+	VolcSignName       string
+	VolcTemplateID     string
+	VolcScene          string
+	VolcEndpoint       string
+	VolcReady          bool
+	VolcSource         string
 	PNVSReady           bool
 	CaptchaReady        bool // sceneID + prefix + captcha AK all present
 	CaptchaSceneOnly    bool // sceneID + prefix present (server AK readiness separate)
@@ -82,6 +94,9 @@ func credentialEnvFingerprint() string {
 		os.Getenv("ALIYUN_CAPTCHA_ACCESS_KEY_ID"), os.Getenv("ALIYUN_CAPTCHA_ACCESS_KEY_SECRET"),
 		os.Getenv("ALIYUN_CAPTCHA_SCENE_ID"), os.Getenv("ALIYUN_CAPTCHA_PREFIX"),
 		os.Getenv("WECHAT_OPEN_APP_ID"), os.Getenv("WECHAT_OPEN_APP_SECRET"),
+		os.Getenv("VOLC_ACCESS_KEY_ID"), os.Getenv("VOLC_ACCESS_KEY_SECRET"),
+		os.Getenv("VOLC_SMS_ACCOUNT"), os.Getenv("VOLC_SMS_SIGN"), os.Getenv("VOLC_SMS_TEMPLATE_ID"),
+		os.Getenv("VOLC_SMS_SCENE"), os.Getenv("APIDUO_SMS_PROVIDER"),
 	}, "|")
 }
 
@@ -99,7 +114,7 @@ func init() {
 	// reading PNVS/WeChat env vars directly.
 	common.SetPhoneCredentialReadinessHook(func() (bool, bool) {
 		r := ResolveAuthCredentials()
-		return r.PNVSReady, r.WechatReady
+		return r.SMSReady, r.WechatReady
 	})
 }
 
@@ -165,6 +180,15 @@ func resolveAuthCredentialsUncached() *ResolvedAuthCredentials {
 	r.CaptchaRegion = strings.TrimSpace(os.Getenv("ALIYUN_CAPTCHA_REGION"))
 	r.CaptchaEndpoint = strings.TrimSpace(os.Getenv("ALIYUN_CAPTCHA_ENDPOINT"))
 
+	r.SMSProvider = strings.TrimSpace(os.Getenv("APIDUO_SMS_PROVIDER"))
+	r.VolcAccessKeyID = strings.TrimSpace(os.Getenv("VOLC_ACCESS_KEY_ID"))
+	r.VolcAccessKeySecret = strings.TrimSpace(os.Getenv("VOLC_ACCESS_KEY_SECRET"))
+	r.VolcSmsAccount = strings.TrimSpace(os.Getenv("VOLC_SMS_ACCOUNT"))
+	r.VolcSignName = strings.TrimSpace(os.Getenv("VOLC_SMS_SIGN"))
+	r.VolcTemplateID = strings.TrimSpace(os.Getenv("VOLC_SMS_TEMPLATE_ID"))
+	r.VolcScene = strings.TrimSpace(os.Getenv("VOLC_SMS_SCENE"))
+	r.VolcEndpoint = strings.TrimSpace(os.Getenv("VOLC_SMS_ENDPOINT"))
+
 	r.WechatAppID = strings.TrimSpace(os.Getenv("WECHAT_OPEN_APP_ID"))
 	r.WechatAppSecret = strings.TrimSpace(os.Getenv("WECHAT_OPEN_APP_SECRET"))
 	wechatHasDBID, wechatHasDBSecret := false, false
@@ -228,6 +252,30 @@ func resolveAuthCredentialsUncached() *ResolvedAuthCredentials {
 				r.CaptchaAccessKeyID = dbC.CaptchaAccessKeyID
 				r.CaptchaAccessKeySecret = dbC.CaptchaAccessKeySecret
 				captchaHasOwnAK = true
+			}
+
+			// SMS provider selector & Volc fields (DB > env per field; SMSProvider if explicitly stored wins, including empty default to aliyun_pnvs when DB row exists):
+			if dbC.SMSProvider != "" {
+				r.SMSProvider = dbC.SMSProvider
+			}
+			if dbC.VolcAccessKeyID != "" {
+				r.VolcAccessKeyID = dbC.VolcAccessKeyID
+			}
+			if dbC.VolcAccessKeySecret != "" {
+				r.VolcAccessKeySecret = dbC.VolcAccessKeySecret
+			}
+			if dbC.VolcSmsAccount != "" {
+				r.VolcSmsAccount = dbC.VolcSmsAccount
+			}
+			if dbC.VolcSignName != "" {
+				r.VolcSignName = dbC.VolcSignName
+			}
+			if dbC.VolcTemplateID != "" {
+				r.VolcTemplateID = dbC.VolcTemplateID
+			}
+			r.VolcScene = dbC.VolcScene
+			if dbC.VolcEndpoint != "" {
+				r.VolcEndpoint = dbC.VolcEndpoint
 			}
 
 			// WeChat fields
@@ -301,6 +349,32 @@ func resolveAuthCredentialsUncached() *ResolvedAuthCredentials {
 	r.CaptchaSceneOnly = r.CaptchaSceneID != "" && r.CaptchaPrefix != ""
 	r.CaptchaReady = r.CaptchaSceneOnly && r.CaptchaAccessKeyID != "" && r.CaptchaAccessKeySecret != ""
 
+	r.VolcReady = r.VolcAccessKeyID != "" && r.VolcAccessKeySecret != "" &&
+		r.VolcSmsAccount != "" && r.VolcSignName != "" && r.VolcTemplateID != ""
+	r.VolcSource = CredSourceDB
+	if !r.VolcReady {
+		r.VolcSource = CredSourceOff
+	} else if model.DB == nil {
+		r.VolcSource = CredSourceEnv
+	}
+
+	prov, provErr := NormalizeSMSProvider(r.SMSProvider)
+	if provErr != nil {
+		prov = SMSProviderAliyunPNVS
+	}
+	r.SMSProvider = prov
+	if prov == SMSProviderVolc {
+		r.SMSReady = r.VolcReady
+		if r.VolcSource == CredSourceDB {
+			r.SMSProviderSource = CredSourceDB
+		} else {
+			r.SMSProviderSource = CredSourceEnv
+		}
+	} else {
+		r.SMSReady = r.PNVSReady
+		r.SMSProviderSource = r.PNVSSource
+	}
+
 	r.WechatReady = r.WechatAppID != "" && r.WechatAppSecret != ""
 	switch {
 	case !r.WechatReady:
@@ -332,6 +406,9 @@ func AdminCredentialSnapshot() map[string]any {
 	var dbCaptchaAKSet, dbCaptchaSecretSet bool
 	var dbWechatAppID string
 	var dbWechatSecretSet bool
+	var dbSMSProvider = SMSProviderAliyunPNVS
+	var dbVolcAKMasked, dbVolcAccount, dbVolcSign, dbVolcTpl, dbVolcScene string
+	var dbVolcSecretSet bool
 
 	if model.DB != nil {
 		if snap, err := model.LoadAuthProviderCredentials(); err == nil && snap != nil && snap.ConfiguredInDB {
@@ -351,6 +428,17 @@ func AdminCredentialSnapshot() map[string]any {
 			dbCaptchaRegion = snap.CaptchaRegion
 			dbWechatAppID = snap.WechatAppID
 			dbWechatSecretSet = snap.WechatAppSecret != ""
+			if snap.SMSProvider != "" {
+				if p, err := NormalizeSMSProvider(snap.SMSProvider); err == nil {
+					dbSMSProvider = p
+				}
+			}
+			dbVolcAKMasked = maskCredTail(snap.VolcAccessKeyID)
+			dbVolcSecretSet = snap.VolcAccessKeySecret != ""
+			dbVolcAccount = snap.VolcSmsAccount
+			dbVolcSign = snap.VolcSignName
+			dbVolcTpl = snap.VolcTemplateID
+			dbVolcScene = snap.VolcScene
 		}
 	}
 
@@ -394,6 +482,22 @@ func AdminCredentialSnapshot() map[string]any {
 		"wechat_ready":            r.WechatReady,
 		"wechat_source":           r.WechatSource,
 		"wechat_effective_app_id": r.WechatAppID,
+
+		"sms_provider":              r.SMSProvider,
+		"sms_ready":                 r.SMSReady,
+		"sms_provider_source":       r.SMSProviderSource,
+		"db_sms_provider":           dbSMSProvider,
+		"db_volc_ak_id_masked":      dbVolcAKMasked,
+		"db_volc_secret_set":        dbVolcSecretSet,
+		"db_volc_sms_account":       dbVolcAccount,
+		"db_volc_sign_name":         dbVolcSign,
+		"db_volc_template_id":       dbVolcTpl,
+		"db_volc_scene":             dbVolcScene,
+		"volc_ready":                r.VolcReady,
+		"volc_source":               r.VolcSource,
+		"volc_effective_ak_id_masked": maskCredTail(r.VolcAccessKeyID),
+		"volc_effective_sign_name":  r.VolcSignName,
+		"volc_effective_template_id": r.VolcTemplateID,
 	}
 }
 
@@ -417,6 +521,14 @@ type UpdateAuthCredentialsInput struct {
 
 	WechatAppID     *string `json:"wechat_app_id"`
 	WechatAppSecret *string `json:"wechat_app_secret"`
+
+	SMSProvider         *string `json:"sms_provider"`
+	VolcAccessKeyID     *string `json:"volc_access_key_id"`
+	VolcAccessKeySecret *string `json:"volc_access_key_secret"`
+	VolcSmsAccount      *string `json:"volc_sms_account"`
+	VolcSignName        *string `json:"volc_sign_name"`
+	VolcTemplateID      *string `json:"volc_template_id"`
+	VolcScene           *string `json:"volc_scene"`
 }
 
 var (
@@ -430,6 +542,8 @@ func SaveAuthCredentials(in UpdateAuthCredentialsInput) (*ResolvedAuthCredential
 		in.PNVSAccessKeyID, in.PNVSAccessKeySecret, in.PNVSSignName, in.PNVSTemplateCode,
 		in.PNVSTemplateParam, in.PNVSSchemeName, in.CaptchaAccessKeyID, in.CaptchaAccessKeySecret,
 		in.CaptchaSceneID, in.CaptchaPrefix, in.CaptchaRegion, in.WechatAppID, in.WechatAppSecret,
+		in.SMSProvider, in.VolcAccessKeyID, in.VolcAccessKeySecret, in.VolcSmsAccount,
+		in.VolcSignName, in.VolcTemplateID, in.VolcScene,
 	}
 	for _, f := range fields {
 		if f != nil {
@@ -438,13 +552,22 @@ func SaveAuthCredentials(in UpdateAuthCredentialsInput) (*ResolvedAuthCredential
 			}
 		}
 	}
+	if in.SMSProvider != nil && strings.TrimSpace(*in.SMSProvider) != "" {
+		if _, err := NormalizeSMSProvider(*in.SMSProvider); err != nil {
+			return nil, err
+		}
+	}
+	if in.VolcScene != nil && len(strings.TrimSpace(*in.VolcScene)) > 64 {
+		return nil, errors.New("火山引擎验证码场景 Scene 长度不能超过 64 个字符")
+	}
 	if in.PNVSSchemeName != nil && len(strings.TrimSpace(*in.PNVSSchemeName)) > 20 {
 		return nil, errors.New("PNVS 方案名称不能超过 20 个字符（留空则使用默认方案）")
 	}
 	// Pre-check pepper presence if any secret is being written
 	if (in.PNVSAccessKeySecret != nil && strings.TrimSpace(*in.PNVSAccessKeySecret) != "") ||
 		(in.CaptchaAccessKeySecret != nil && strings.TrimSpace(*in.CaptchaAccessKeySecret) != "") ||
-		(in.WechatAppSecret != nil && strings.TrimSpace(*in.WechatAppSecret) != "") {
+		(in.WechatAppSecret != nil && strings.TrimSpace(*in.WechatAppSecret) != "") ||
+		(in.VolcAccessKeySecret != nil && strings.TrimSpace(*in.VolcAccessKeySecret) != "") {
 		if strings.TrimSpace(os.Getenv("APIDUO_PHONE_PEPPER")) == "" {
 			return nil, ErrCredentialPepperMissing
 		}
@@ -465,6 +588,13 @@ func SaveAuthCredentials(in UpdateAuthCredentialsInput) (*ResolvedAuthCredential
 		CaptchaRegion:          trimPtr(in.CaptchaRegion),
 		WechatAppID:            trimPtr(in.WechatAppID),
 		WechatAppSecret:        trimPtr(in.WechatAppSecret),
+		SMSProvider:            trimPtr(in.SMSProvider),
+		VolcAccessKeyID:        trimPtr(in.VolcAccessKeyID),
+		VolcAccessKeySecret:    trimPtr(in.VolcAccessKeySecret),
+		VolcSmsAccount:         trimPtr(in.VolcSmsAccount),
+		VolcSignName:           trimPtr(in.VolcSignName),
+		VolcTemplateID:         trimPtr(in.VolcTemplateID),
+		VolcScene:              trimPtr(in.VolcScene),
 	}
 	if _, err := model.SaveAuthProviderCredentials(patch); err != nil {
 		if errors.Is(err, model.ErrIdentityCryptoNotConfig) {
@@ -482,4 +612,41 @@ func trimPtr(p *string) *string {
 	}
 	s := strings.TrimSpace(*p)
 	return &s
+}
+
+// ValidateAuthCredentialsInputDryRun runs the same validation rules as SaveAuthCredentials
+// without writing anything to the database. Returns (message, errorCode) on failure.
+func ValidateAuthCredentialsInputDryRun(in UpdateAuthCredentialsInput) (string, string) {
+	fields := []*string{
+		in.PNVSAccessKeyID, in.PNVSAccessKeySecret, in.PNVSSignName, in.PNVSTemplateCode,
+		in.PNVSTemplateParam, in.PNVSSchemeName, in.CaptchaAccessKeyID, in.CaptchaAccessKeySecret,
+		in.CaptchaSceneID, in.CaptchaPrefix, in.CaptchaRegion, in.WechatAppID, in.WechatAppSecret,
+		in.SMSProvider, in.VolcAccessKeyID, in.VolcAccessKeySecret, in.VolcSmsAccount,
+		in.VolcSignName, in.VolcTemplateID, in.VolcScene,
+	}
+	for _, f := range fields {
+		if f != nil && len(strings.TrimSpace(*f)) > 256 {
+			return ErrCredentialFieldInvalid.Error(), "invalid_field"
+		}
+	}
+	if in.SMSProvider != nil && strings.TrimSpace(*in.SMSProvider) != "" {
+		if _, err := NormalizeSMSProvider(*in.SMSProvider); err != nil {
+			return err.Error(), "invalid_provider"
+		}
+	}
+	if in.VolcScene != nil && len(strings.TrimSpace(*in.VolcScene)) > 64 {
+		return "火山引擎验证码场景 Scene 长度不能超过 64 个字符", "invalid_field"
+	}
+	if in.PNVSSchemeName != nil && len(strings.TrimSpace(*in.PNVSSchemeName)) > 20 {
+		return "PNVS 方案名称不能超过 20 个字符（留空则使用默认方案）", "invalid_field"
+	}
+	if (in.PNVSAccessKeySecret != nil && strings.TrimSpace(*in.PNVSAccessKeySecret) != "") ||
+		(in.CaptchaAccessKeySecret != nil && strings.TrimSpace(*in.CaptchaAccessKeySecret) != "") ||
+		(in.WechatAppSecret != nil && strings.TrimSpace(*in.WechatAppSecret) != "") ||
+		(in.VolcAccessKeySecret != nil && strings.TrimSpace(*in.VolcAccessKeySecret) != "") {
+		if strings.TrimSpace(os.Getenv("APIDUO_PHONE_PEPPER")) == "" {
+			return ErrCredentialPepperMissing.Error(), "pepper_missing"
+		}
+	}
+	return "", ""
 }

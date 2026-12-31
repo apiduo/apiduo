@@ -70,4 +70,16 @@ func registerApiduoAuthRoutes(g *gin.RouterGroup) {
 	admin.PUT("/users/:id/phone", middleware.ApiduoAuthUserRateLimit(30, 600, "AUUR"), controller.ApiduoAdminUserMobileRebind)
 	admin.GET("/identities/:id/prepare-unbind", middleware.ApiduoAuthUserRateLimit(60, 600, "AUPI"), controller.ApiduoAdminPrepareIdentityUnbind)
 	admin.POST("/users/by-phone", middleware.ApiduoAuthUserRateLimit(30, 600, "AUPB"), controller.ApiduoAdminLookupUserByMobile)
+	registerApiduoAgentSMSConfigRoutes(g)
+}
+
+// registerApiduoAgentSMSConfigRoutes exposes scoped-PAT operable SMS channel management under /api/apiduo/*.
+// Called from existing APIDUO route registration path via init-free explicit hook below.
+func registerApiduoAgentSMSConfigRoutes(g *gin.RouterGroup) {
+	agentAdmin := g.Group("/apiduo/admin/auth/sms-config", middleware.AdminAuth(), middleware.DisableCache())
+	agentAdmin.GET("/guide", middleware.ApiduoAuthUserRateLimit(120, 60, "ASSG"), controller.ApiduoAgentGetSMSConfigGuide)
+	agentAdmin.GET("/schema", middleware.ApiduoAuthUserRateLimit(120, 60, "ASSC"), controller.ApiduoAgentGetSMSConfigSchema)
+	agentAdmin.GET("", middleware.ApiduoAuthUserRateLimit(120, 60, "ASSR"), controller.ApiduoAgentGetSMSConfig)
+	agentAdmin.POST("/preview", middleware.ApiduoAuthUserRateLimit(60, 60, "ASSP"), controller.ApiduoAgentPreviewSMSConfig)
+	agentAdmin.PUT("", middleware.ApiduoAuthUserRateLimit(30, 60, "ASSU"), controller.ApiduoAgentUpdateSMSConfig)
 }

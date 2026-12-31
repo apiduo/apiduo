@@ -649,6 +649,21 @@ export async function adminUnbindUserIdentity(
 // ── Page-configured provider credentials (Root only, secrets write-only in UI) ──
 
 export interface AuthCredentialsSnapshot {
+  sms_provider?: 'aliyun_pnvs' | 'volc'
+  sms_ready?: boolean
+  sms_provider_source?: string
+  db_sms_provider?: 'aliyun_pnvs' | 'volc'
+  db_volc_ak_id_masked?: string
+  db_volc_secret_set?: boolean
+  db_volc_sms_account?: string
+  db_volc_sign_name?: string
+  db_volc_template_id?: string
+  db_volc_scene?: string
+  volc_ready?: boolean
+  volc_source?: string
+  volc_effective_ak_id_masked?: string
+  volc_effective_sign_name?: string
+  volc_effective_template_id?: string
   db_configured: boolean
   revision: number
   pepper_configured: boolean
@@ -689,6 +704,13 @@ export interface AuthCredentialsSnapshot {
 }
 
 export interface UpdateAuthCredentialsPayload {
+  sms_provider?: 'aliyun_pnvs' | 'volc'
+  volc_access_key_id?: string
+  volc_access_key_secret?: string
+  volc_sms_account?: string
+  volc_sign_name?: string
+  volc_template_id?: string
+  volc_scene?: string
   pnvs_access_key_id?: string
   pnvs_access_key_secret?: string
   pnvs_sign_name?: string
@@ -746,13 +768,14 @@ export async function adminPrepareTestSMS(
 
 export async function adminSendTestSMS(
   phone: string,
-  proofToken: string
-): Promise<{ sent: boolean; phone_masked: string; message: string }> {
+  proofToken: string,
+  provider?: 'aliyun_pnvs' | 'volc'
+): Promise<{ sent: boolean; provider?: string; phone_masked: string; message: string }> {
   const { data } = await api.post<
-    ApiEnvelope<{ sent: boolean; phone_masked: string; message: string }>
+    ApiEnvelope<{ sent: boolean; provider?: string; phone_masked: string; message: string }>
   >(
     '/api/apiduo/auth/admin/sms/test',
-    { phone },
+    { phone, provider },
     { ...NO_REFRESH, headers: { 'X-Security-Proof': proofToken } }
   )
   if (!data?.success || !data.data)

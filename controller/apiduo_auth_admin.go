@@ -263,10 +263,18 @@ func ApiduoAdminUserMobileRebind(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Phone string `json:"phone"`
+		Phone    string `json:"phone"`
+		Provider string `json:"provider"`
 	}
 	if !strictAuthJSON(c, &req) {
 		return
+	}
+	provider := strings.TrimSpace(req.Provider)
+	if provider != "" {
+		if _, pErr := service.NormalizeSMSProvider(provider); pErr != nil {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid sms provider (aliyun_pnvs or volc)"))
+			return
+		}
 	}
 	phoneE164, err := model.NormalizePhoneE164(req.Phone)
 	if err != nil {
@@ -439,10 +447,18 @@ func ApiduoAdminPreparePhoneRebind(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Phone string `json:"phone"`
+		Phone    string `json:"phone"`
+		Provider string `json:"provider"`
 	}
 	if !strictAuthJSON(c, &req) {
 		return
+	}
+	provider := strings.TrimSpace(req.Provider)
+	if provider != "" {
+		if _, pErr := service.NormalizeSMSProvider(provider); pErr != nil {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid sms provider (aliyun_pnvs or volc)"))
+			return
+		}
 	}
 	phoneE164, err := model.NormalizePhoneE164(req.Phone)
 	if err != nil {
@@ -518,6 +534,8 @@ func ApiduoAdminUpdateCredentials(c *gin.Context) {
 	}
 	recordManageAuditFor(c, identity.UserID, "admin.auth_credentials_update", map[string]any{
 		"revision":      resolved.DBRevision,
+		"sms_provider":  resolved.SMSProvider,
+		"sms_ready":     resolved.SMSReady,
 		"pnvs_source":   resolved.PNVSSource,
 		"pnvs_ready":    resolved.PNVSReady,
 		"wechat_ready":  resolved.WechatReady,
@@ -540,10 +558,18 @@ func ApiduoAdminTestSMS(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Phone string `json:"phone"`
+		Phone    string `json:"phone"`
+		Provider string `json:"provider"`
 	}
 	if !strictAuthJSON(c, &req) {
 		return
+	}
+	provider := strings.TrimSpace(req.Provider)
+	if provider != "" {
+		if _, pErr := service.NormalizeSMSProvider(provider); pErr != nil {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid sms provider (aliyun_pnvs or volc)"))
+			return
+		}
 	}
 	phoneE164, err := model.NormalizePhoneE164(req.Phone)
 	if err != nil {
@@ -569,15 +595,21 @@ func ApiduoAdminTestSMS(c *gin.Context) {
 		}
 	}
 
-	// Force real PNVS client from resolved credentials (explicitly NOT sandbox sender).
-	sender := service.NewPNVSSenderForAdminTest()
+	// Force real provider client from resolved credentials (explicitly NOT sandbox sender).
+	sender := service.NewSenderForAdminTestByProvider(provider)
 	err = sender.Send(ctx, service.SMSVerifySendInput{
 		PhoneE164:  phoneE164,
 		SchemeName: "apiduo_admin_test",
 	})
+	usedProvider := provider
+	if usedProvider == "" {
+		usedProvider = service.ActiveSMSProviderForNewSend()
+	}
+	usedProviderLabel := service.SMSProviderLabel(usedProvider)
 	if err != nil {
 		recordManageAuditFor(c, identity.UserID, "admin.sms_test_send", map[string]any{
 			"phone_masked": model.MaskPhoneE164(phoneE164),
+			"provider":     usedProvider,
 			"ok":           false,
 			"error":        err.Error(),
 			"method":       authorization.Method,
@@ -587,13 +619,15 @@ func ApiduoAdminTestSMS(c *gin.Context) {
 	}
 	recordManageAuditFor(c, identity.UserID, "admin.sms_test_send", map[string]any{
 		"phone_masked": model.MaskPhoneE164(phoneE164),
+		"provider":     usedProvider,
 		"ok":           true,
 		"method":       authorization.Method,
 	})
 	writeAuthFlowSuccess(c, gin.H{
 		"sent":         true,
+		"provider":     usedProvider,
 		"phone_masked": model.MaskPhoneE164(phoneE164),
-		"message":      "Test SMS sent via Aliyun PNVS",
+		"message":      "Test SMS sent via " + usedProviderLabel,
 	})
 }
 
@@ -605,10 +639,18 @@ func ApiduoAdminPrepareTestSMS(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Phone string `json:"phone"`
+		Phone    string `json:"phone"`
+		Provider string `json:"provider"`
 	}
 	if !strictAuthJSON(c, &req) {
 		return
+	}
+	provider := strings.TrimSpace(req.Provider)
+	if provider != "" {
+		if _, pErr := service.NormalizeSMSProvider(provider); pErr != nil {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid sms provider (aliyun_pnvs or volc)"))
+			return
+		}
 	}
 	phoneE164, err := model.NormalizePhoneE164(req.Phone)
 	if err != nil {

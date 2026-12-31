@@ -1844,3 +1844,11 @@ files	496
 blocks	2452
 added	28519
 deleted	8963
+
+# 2026-12-31 火山短信验码接入合并预算同步：496/2452/28520/8963。
+# 本次火山 SMS 全部代码位于 OWN 文件（service/apiduo_sms_volc.go、controller/apiduo_auth_sms_agent.go 等），上游文件 0 新增改动；
+# added +1（28519->28520）来自此前并行提交 b4e4d703b 在 AGENTS.md 既有 APIDUO:docs 标记块内新增的 1 行 Agent 设计规范说明（当时漏更新预算），blocks 与 deleted 均未增加。
+files	496
+blocks	2452
+added	28520
+deleted	8963

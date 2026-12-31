@@ -304,7 +304,7 @@ func ApiduoAuthStepUpVerify(c *gin.Context) {
 			return
 		}
 		// Consume flow ONLY after cloud PASS in a transaction that also creates the grant.
-		res := service.CheckSMSVerificationCode(c.Request.Context(), p.PhoneE164, req.Code, p.SchemeName)
+		res := service.CheckSMSCodeForProvider(c.Request.Context(), p.PhoneE164, req.Code, p.SchemeName, p.SMSProvider)
 		if res.Err != nil {
 			common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("SMS service unavailable"))
 			return
@@ -639,7 +639,7 @@ func ApiduoAuthDeviceVerify(c *gin.Context) {
 			writeAuthFlowError(c, errAuthFlowBad)
 			return
 		}
-		res := service.CheckSMSVerificationCode(c.Request.Context(), p.PhoneE164, req.Code, p.SchemeName)
+		res := service.CheckSMSCodeForProvider(c.Request.Context(), p.PhoneE164, req.Code, p.SchemeName, p.SMSProvider)
 		if res.Err != nil {
 			common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("SMS service unavailable"))
 			return
