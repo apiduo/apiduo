@@ -253,6 +253,11 @@ type CodingPlanReservation struct {
 	ReservedAt         int64  `json:"reserved_at" gorm:"type:bigint;default:0;index:idx_cpr_sub_gen_status_reserved,priority:4;index:idx_cpr_sub_time,priority:2,where:reserved_at > 0"`
 	SettledAt          int64  `json:"settled_at" gorm:"type:bigint;default:0"`
 	UpdatedAt          int64  `json:"updated_at" gorm:"type:bigint;default:0"`
+	// IntentAt records when settlement_pending first transitioned false -> true.
+	// Unlike UpdatedAt it is never refreshed by retry backoff touches, so admission
+	// can distinguish a freshly published healthy intent from a stuck one without
+	// failing open when a broken intent is retried in the background.
+	IntentAt int64 `json:"-" gorm:"column:intent_at;type:bigint;not null;default:0"`
 }
 
 // IsCodingPlanEnabled 读取全局开关；从未写入过按关闭处理（关闭态与改造前等价）。

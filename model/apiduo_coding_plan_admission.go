@@ -1355,9 +1355,14 @@ func TakeCodingPlanGateCounters() (unavailable, rebuilt uint64) {
 }
 
 func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *SubscriptionPreConsumeResult, admissionErr error) {
+	stuckFailClosed := false
 	defer func() {
 		if e, ok := admissionErr.(*CodingPlanGateError); ok && e.Code == codingplan.CodeGateUnavailable {
-			codingGateUnavailable.Add(1)
+			if stuckFailClosed {
+				codingGateIntentFailClosed.Add(1)
+			} else {
+				codingGateUnavailable.Add(1)
+			}
 		}
 	}()
 	if req.UserId <= 0 || req.SubscriptionId <= 0 {
@@ -1391,8 +1396,22 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 		case errors.Is(err, errCodingIntentPending):
 			remaining := time.Until(intentDeadline)
 			if remaining <= 0 {
-				common.SysLog(common.LogText("Coding Plan positive intent confirmation timeout for subscription %d", req.SubscriptionId))
-				return nil, errCodingGateRebuilding
+				stuck, checkErr := hasStuckCodingPlanIntentNow(req.SubscriptionId)
+				if checkErr != nil {
+					// Cannot prove intents are merely young/healthy: fail closed with 503.
+					stuckFailClosed = true
+					common.SysLog(common.LogText("Coding Plan positive intent stuck check failed for subscription %d: %s", req.SubscriptionId, checkErr.Error()))
+					return nil, errCodingGateRebuilding
+				}
+				if stuck {
+					stuckFailClosed = true
+					common.SysLog(common.LogText("Coding Plan positive intent confirmation timeout (stuck intent) for subscription %d", req.SubscriptionId))
+					return nil, errCodingGateRebuilding
+				}
+				// Only young healthy in-flight settlement intents exist right now (no stuck intent
+				// and no unconfirmed positive task settlement). Admission still refuses to admit
+				// before intent confirmation, but returns 429 backpressure with Retry-After.
+				return nil, newCodingPlanGateBusyError("Coding Plan positive settlement is busy, retry shortly")
 			}
 			intentAttempts++
 			time.Sleep(min(codingAdmissionRetryDelay(intentAttempts), remaining))
@@ -1873,7 +1892,7 @@ func publishCodingSettlementIntent(requestId string, delta int64) (int, error) {
 		}
 		sid = locked.Id
 		return codingReservationAwaitingIntent(tx, requestId).Where("user_subscription_id = ?", sid).
-			Updates(map[string]any{"settlement_pending": true, "settlement_delta": delta}).Error
+			Updates(map[string]any{"settlement_pending": true, "settlement_delta": delta, "intent_at": codingIntentClockExpr()}).Error
 	}
 	if err := DB.Transaction(publish); err != nil {
 		if markErr := DB.Transaction(publish); markErr != nil {
@@ -1903,7 +1922,7 @@ func SettleCodingPlanReservation(requestId string, delta int64) error {
 		}
 		if r.Status == CodingReservationStatusSettled || r.SettledAt > 0 {
 			if r.SettlementPending || r.SettlementDelta != 0 {
-				return tx.Model(&r).Updates(map[string]any{"settlement_pending": false, "settlement_delta": 0}).Error
+				return tx.Model(&r).Updates(map[string]any{"settlement_pending": false, "settlement_delta": 0, "intent_at": 0}).Error
 			}
 			return nil
 		}
@@ -1922,6 +1941,7 @@ func SettleCodingPlanReservation(requestId string, delta int64) error {
 func settleLockedCodingReservation(tx *gorm.DB, sub *UserSubscription, r *CodingPlanReservation, delta int64, events *codingGateEvents) error {
 	requestId := r.RequestId
 	r.SettlementPending, r.SettlementDelta = false, 0
+	r.IntentAt = 0
 	r.ExecutionState = ""
 	if delta > 0 && r.ReservedQuota > math.MaxInt64-delta {
 		return errors.New("Coding Plan quota overflow")
