@@ -120,6 +120,46 @@ gofmt 把「空行分隔的连续行」当作一个对齐组。把一个新条�
 
 ---
 
+## 面向机器 / Agent 设计新功能（「给机器 / Agent 管」原则，2026-12-31 用户明确要求）
+
+**凡新增或改造管理类 / 配置类 / 元数据类功能，一律按「既能人用 UI 操作、也能让 Codex 等 Agent 直接通过 API 安全接管」的标准设计。**
+UI 只是 REST API 的一个客户端；不允许出现「UI 能改、Agent 改不了」或「只有人看得懂的隐式状态」的功能。
+
+### 必须满足的 7 项设计要求（新功能设计评审 / PR 自检项）
+
+1. **能力完整走公开 HTTP API**：核心读写、校验、生效都暴露为管理端 REST 接口，落在 `/api/apiduo/*`（或约定的管理前缀）下；
+   前端按钮只能调用这些接口，不允许 UI 私下写库或依赖手工改配置。数据结构与字段语义稳定、无 UI 耦合的魔法字段。
+2. **机器自描述（Self-describing）**：提供机器可读的 `GET .../guide`（或等价的自描述端点，参照
+   `controller.GetModelAuthoringGuide`）返回：推荐工作流步骤、接口清单、字段含义与约束规则、常见错误码与示例请求；
+   复杂 PATCH/表单提供 `GET .../schema`（参照 `GET /api/models/schema`）。让 Codex 先读文档/Schema 再调用，而不是靠猜 body。
+3. **细粒度 PAT 权限与最小授权**：每个管理接口必须登记在 `accessTokenRouteRules`（或经 `DeclareAccessTokenPermissionRoute`
+   声明对应 Casbin scope），读写权限拆开（如 `model:read` / `model:write`），并为该资源声明 `minRole`。
+   **禁止**把普通业务配置绑死在 `RootAuth`/`accessTokenSessionRule` 上让机器完全没法接管；确属高危会话专属的操作才允许
+   `accessTokenSessionRule` 并注明理由。支持 PAT 自身的 `allow_ips` 限制生效。
+4. **乐观锁与幂等 / 冲突可感知**：资源更新/删除携带版本号或条件（如 `expected_revision` / `expected_value`），并发冲突返回
+   **HTTP 409** 并回带当前版本/当前值（如 `current_revision`），便于 Agent 自动重读合并而不是静默覆盖别人的改动。
+5. **Dry-run / Preview 先行，变更结果可判定**：
+   - 有副作用或校验复杂的写操作提供 `POST .../preview`（或 `dry_run: true`）与批量迁移提供 `preview` + `apply` 两阶段；
+     Agent 可以先出 diff 给人工确认再执行。
+   - 业务错误绝不伪装成「HTTP 200 + 模糊 message」让机器误判成功；统一返回结构化错误码（`code`）与可读原因。
+     若历史兼容必须保留 HTTP 200 + `success:false`（如既有 `model` PATCH 接口），响应里必须带稳定 `code` 并在 `guide` 明确提醒检查 `success`。
+6. **可观测与治理反馈闭环**：新功能上线后在管理侧提供健康度/缺口视图（例如「四桶」就绪度分类：ready / needs_facts /
+   needs_review / misclassified，带结构化原因码 `reasons` 和筛选参数），让 Agent 能自己发现配置缺口、定位问题并验证修复结果，
+   形成「读状态 → 预览 → 写入 → 回读校验」闭环。
+7. **UI 与 API 同源、无隐藏暗坑**：
+   - 若存在「声明参数但实际运行被覆盖 / 被丢弃」的情况（例如契约覆盖画像参数、网关出站序列化丢字段），必须在机器可见的接口里显式表达
+     生效规则与有效值，并在 UI 文案说明，禁止给 Agent 留一个「写了但不生效」的假参数入口；
+   - 价格与计费逻辑不进元数据契约；写接口的全量覆盖语义（如 `PUT /api/channel/` 不可带 `status`）在 `guide` 里显式标注。
+
+### 参考实现样板
+
+统一元数据契约（`model-contracts`）是目前的参考样板：
+`GET /api/apiduo/model-authoring/guide`、`GET /api/apiduo/model-authoring/gaps?view=metadata-health`、
+`POST /api/apiduo/model-contracts/preview`、`PUT /api/apiduo/model-contracts/:modelId`（`expected_revision`）、
+`migrate-preview` / `migrate-apply`、`PATCH /api/models/:id`、`POST /api/models/upsert`，以及管理页的四桶治理面板。
+
+---
+
 ## 相关文档
 
 - `docs/apiduo/repo-blueprint.md` — **总纲**：第一性原理、分层归属、接口契约、成本指标、路线图
