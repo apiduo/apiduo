@@ -298,7 +298,7 @@ func VerifyActionCaptcha(ctx context.Context, captchaParam, powToken, powNonce, 
 	if os.Getenv("APIDUO_AUTH_TEST_CAPTCHA_BYPASS") == "1" {
 		return nil
 	}
-	sceneID := strings.TrimSpace(os.Getenv("ALIYUN_CAPTCHA_SCENE_ID"))
+	sceneID := ResolveAuthCredentials().CaptchaSceneID
 	if sceneID == "" {
 		// Captcha 2.0 SceneId not configured: require PoW proof-of-work fallback (never bare send).
 		return verifyPoWFallback(ctx, powToken, powNonce, clientIP, ipPowDifficultyBits())
@@ -599,25 +599,25 @@ func (f contextWechatFetcher) Fetch(ctx context.Context, code string) (*WechatOA
 	return f.real.Fetch(ctx, code)
 }
 
-func newWechatAPIFetcherFromEnv() *wechatAPIFetcher {
-	return &wechatAPIFetcher{
-		appID:     strings.TrimSpace(os.Getenv("WECHAT_OPEN_APP_ID")),
-		appSecret: strings.TrimSpace(os.Getenv("WECHAT_OPEN_APP_SECRET")),
-	}
+type dynamicWechatFetcher struct{}
+
+func (dynamicWechatFetcher) Fetch(ctx context.Context, code string) (*WechatOAuthIdentity, error) {
+	r := ResolveAuthCredentials()
+	return (&wechatAPIFetcher{appID: r.WechatAppID, appSecret: r.WechatAppSecret}).Fetch(ctx, code)
 }
 
-var defaultWechatFetcher WechatIdentityFetcher = contextWechatFetcher{real: newWechatAPIFetcherFromEnv()}
+var defaultWechatFetcher WechatIdentityFetcher = contextWechatFetcher{real: dynamicWechatFetcher{}}
 
 func SetWechatIdentityFetcherForTest(f WechatIdentityFetcher) {
 	if f == nil {
-		defaultWechatFetcher = contextWechatFetcher{real: newWechatAPIFetcherFromEnv()}
+		defaultWechatFetcher = contextWechatFetcher{real: dynamicWechatFetcher{}}
 		return
 	}
 	defaultWechatFetcher = f
 }
 
 func WechatAppIDFromEnv() string {
-	return strings.TrimSpace(os.Getenv("WECHAT_OPEN_APP_ID"))
+	return ResolveAuthCredentials().WechatAppID
 }
 
 // WechatRedirectURI returns the callback URI for real WeChat, or the caller-provided
@@ -679,7 +679,17 @@ func GetSMSGeneration(ctx context.Context, purposeKey, phoneE164 string) (int64,
 }
 
 func CAPTCHAConfigured() bool {
-	return strings.TrimSpace(os.Getenv("ALIYUN_CAPTCHA_SCENE_ID")) != ""
+	return ResolveAuthCredentials().CaptchaReady
+}
+
+// CaptchaPublicConfig returns the sceneID and prefix safe to expose to browsers.
+// Only emitted when both SceneId and Prefix are configured (prefix is required by the web SDK).
+func CaptchaPublicConfig() (sceneID, prefix, region string) {
+	r := ResolveAuthCredentials()
+	if !r.CaptchaSceneOnly {
+		return "", "", ""
+	}
+	return r.CaptchaSceneID, r.CaptchaPrefix, r.CaptchaRegion
 }
 
 // Step challenge (dormant password retry) failure backoff per user_id (not global SMS).

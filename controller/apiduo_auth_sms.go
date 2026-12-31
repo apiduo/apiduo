@@ -3,7 +3,6 @@ package controller
 import (
 	"errors"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -57,7 +56,7 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 	if len(authMethods) == 0 && !smsAvailable {
 		authMethods = []string{}
 	}
-	captchaSceneID := strings.TrimSpace(os.Getenv("ALIYUN_CAPTCHA_SCENE_ID"))
+	captchaSceneID, captchaPrefix, captchaRegion := service.CaptchaPublicConfig()
 	sandboxMode := service.IsAuthSandboxContext(c.Request.Context())
 	captchaEnabled := captchaSceneID != "" && !sandboxMode
 	writeAuthFlowSuccess(c, gin.H{
@@ -68,8 +67,8 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 		"mobile_register_enabled": mobileReg && smsAvailable,
 		"password_login_enabled":  passwordLogin,
 		"captcha_scene_id":        captchaSceneID,
-		"captcha_prefix":          strings.TrimSpace(os.Getenv("ALIYUN_CAPTCHA_PREFIX")),
-		"captcha_region":          strings.TrimSpace(common.GetEnvOrDefaultString("ALIYUN_CAPTCHA_REGION", "cn")),
+		"captcha_prefix":          captchaPrefix,
+		"captcha_region":          captchaRegion,
 		"captcha_enabled":         captchaEnabled,
 		"sandbox_mode":            sandboxMode,
 		"resend_cooldown":         smsResendCooldownSeconds(),

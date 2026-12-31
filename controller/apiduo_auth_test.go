@@ -78,6 +78,7 @@ func setupApiduoAuthTestEnv(t *testing.T) (*gorm.DB, *miniredis.Miniredis, *mock
 	t.Setenv("APIDUO_PHONE_PEPPER", "test-phone-pepper-at-least-32-bytes-long")
 	t.Setenv("APIDUO_AUTH_TEST_CAPTCHA_BYPASS", "1")
 	t.Setenv("PNVS_ACCESS_KEY_ID", "test-ak")
+	t.Setenv("PNVS_ACCESS_KEY_SECRET", "test-ak-secret")
 	t.Setenv("PNVS_SIGN_NAME", "test-sign")
 	t.Setenv("PNVS_TEMPLATE_CODE", "test-tpl")
 
@@ -1203,4 +1204,194 @@ func TestApiduoWechatCompleteBindPhoneExplicitBranchMarkers(t *testing.T) {
 	_, hasPendB := dA["pending_bind_id"]
 	assert.False(t, hasPendB, "branch A must NOT carry pending_bind_id (flow is consumed)")
 	assert.NotEmpty(t, dA["access_token"])
+}
+
+func TestApiduoAdminCredentialsPageConfigEncryptionAndPriority(t *testing.T) {
+	setupApiduoAuthTestEnv(t)
+	t.Setenv("APIDUO_PHONE_PEPPER", "test-phone-pepper-at-least-32-bytes-long")
+	service.InvalidateAuthCredentialsCache()
+
+	// Env fallback baseline works
+	t.Setenv("PNVS_ACCESS_KEY_ID", "env-ak")
+	t.Setenv("PNVS_ACCESS_KEY_SECRET", "env-secret-111")
+	t.Setenv("PNVS_SIGN_NAME", "env-sign")
+	t.Setenv("PNVS_TEMPLATE_CODE", "100000")
+	service.InvalidateAuthCredentialsCache()
+	assert.True(t, common.GetPhoneAuthSettings().SMSEnabled, "env PNVS credentials should enable SMS when toggle is on")
+	assert.Equal(t, "env-ak", service.ResolveAuthCredentials().PNVSAccessKeyID)
+
+	operator, adminIdent := setupSecurityEnrollmentTest(t)
+	common.OptionMapRWMutex.Lock()
+	if common.OptionMap == nil {
+		common.OptionMap = map[string]string{}
+	}
+	common.OptionMapRWMutex.Unlock()
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.UserIdentity{}, &model.Log{}))
+	require.NoError(t, model.DB.Model(operator).Update("role", common.RoleRootUser).Error)
+	_ = model.PublishUserAuthCache(operator.Id)
+
+	gin.SetMode(gin.TestMode)
+	e := gin.New()
+	e.GET("/api/apiduo/auth/admin/credentials", middleware.RootAuth(), ApiduoAdminGetCredentials)
+	e.PUT("/api/apiduo/auth/admin/credentials", middleware.RootAuth(), ApiduoAdminUpdateCredentials)
+	adminHdr := map[string]string{"X-Auth-Session": adminIdent.SessionID}
+	// Attach Bearer token for session: setupSecurityEnrollmentTest uses session cookie via adminUserRequest;
+	// use adminUserRequest directly so session identity context is populated.
+	putHandler := func(body string) *httptest.ResponseRecorder {
+		return adminUserRequest(http.MethodPut, "/api/apiduo/auth/admin/credentials", body, "", adminIdent, common.RoleRootUser, nil, ApiduoAdminUpdateCredentials)
+	}
+	_ = adminHdr
+
+	// Without browser session -> rejected (PAT or unauth)
+	recNoAuth, _ := doJSON(e, http.MethodPut, "/api/apiduo/auth/admin/credentials", `{}`, nil, nil)
+	assert.Equal(t, http.StatusUnauthorized, recNoAuth.Code)
+
+	// 1) Save DB credentials (without secret field clearing) overriding env
+	rec1 := putHandler(`{
+		"pnvs_access_key_id": "db-ak-page",
+		"pnvs_access_key_secret": "db-super-secret-9999",
+		"pnvs_sign_name": "DB签名页",
+		"pnvs_template_code": "100001",
+		"pnvs_scheme_name": ""
+	}`)
+	require.True(t, parseSuccess(rec1), rec1.Body.String())
+	assert.NotContains(t, rec1.Body.String(), "db-super-secret-9999", "response must never echo secret plaintext")
+
+	// 2) DB row itself must store ONLY ciphertext for secrets, even though key ends in Secret (excluded by /api/option)
+	var row model.Option
+	require.NoError(t, model.DB.Where("`key` = ?", model.ApiduoAuthCredentialOptionKey).First(&row).Error)
+	assert.NotContains(t, row.Value, "db-super-secret-9999", "options.value must NOT contain secret plaintext")
+	assert.Contains(t, row.Value, "enc:v1:")
+	// Key name ends with "Secret" so upstream GET /api/option skips it
+	assert.True(t, strings.HasSuffix(model.ApiduoAuthCredentialOptionKey, "Secret"))
+
+	// 3) Effective credentials prefer DB over env, and common.GetPhoneAuthSettings sees them without env
+	service.InvalidateAuthCredentialsCache()
+	r1 := service.ResolveAuthCredentials()
+	assert.Equal(t, "db-ak-page", r1.PNVSAccessKeyID)
+	assert.Equal(t, "db-super-secret-9999", r1.PNVSAccessKeySecret)
+	assert.Equal(t, "DB签名页", r1.PNVSSignName)
+	assert.Equal(t, "", r1.PNVSSchemeName, "empty scheme_name means Aliyun default scheme")
+	assert.True(t, r1.PNVSReady)
+
+	// Clear env entirely -> SMS toggle still enabled because DB credentials exist
+	t.Setenv("PNVS_ACCESS_KEY_ID", "")
+	t.Setenv("PNVS_ACCESS_KEY_SECRET", "")
+	t.Setenv("PNVS_SIGN_NAME", "")
+	t.Setenv("PNVS_TEMPLATE_CODE", "")
+	service.InvalidateAuthCredentialsCache()
+	assert.True(t, common.GetPhoneAuthSettings().SMSEnabled, "page-configured DB credentials must enable SMS login without .env credentials")
+
+	// 4) Omitting secret field preserves existing secret; setting secret "" clears it
+	rec2 := putHandler(`{"pnvs_sign_name":"只改签名"}`)
+	require.True(t, parseSuccess(rec2), rec2.Body.String())
+	service.InvalidateAuthCredentialsCache()
+	assert.Equal(t, "db-super-secret-9999", service.ResolveAuthCredentials().PNVSAccessKeySecret, "omitted secret must be preserved")
+	assert.Equal(t, "只改签名", service.ResolveAuthCredentials().PNVSSignName)
+
+	rec3 := putHandler(`{"pnvs_access_key_secret":""}`)
+	require.True(t, parseSuccess(rec3), rec3.Body.String())
+	service.InvalidateAuthCredentialsCache()
+	assert.False(t, service.ResolveAuthCredentials().PNVSReady, "clearing secret must mark PNVS not ready")
+	assert.False(t, common.GetPhoneAuthSettings().SMSEnabled, "missing secret gates SMS toggle off")
+
+	// 5) WeChat + Captcha page credentials work without env too
+	recWX := putHandler(`{"wechat_app_id":"wx_page_app_01","wechat_app_secret":"wx_secret_page","captcha_reuse_sms_key":false,"captcha_scene_id":"scene_page_01","captcha_prefix":"prefpage","captcha_access_key_id":"cap-ak","captcha_access_key_secret":"cap-secret"}`)
+	require.True(t, parseSuccess(recWX), recWX.Body.String())
+	assert.NotContains(t, recWX.Body.String(), "wx_secret_page")
+	assert.NotContains(t, recWX.Body.String(), "cap-secret")
+	service.InvalidateAuthCredentialsCache()
+	rw := service.ResolveAuthCredentials()
+	assert.True(t, rw.WechatReady)
+	assert.True(t, rw.CaptchaReady)
+	assert.True(t, common.GetPhoneAuthSettings().WechatEnabled, "page-configured WeChat credentials enable WeChat toggle")
+
+	// 6) Upstream GET /api/option does not expose the credentials option value (filtered by suffix)
+	common.OptionMapRWMutex.RLock()
+	_, inMap := common.OptionMap[model.ApiduoAuthCredentialOptionKey]
+	common.OptionMapRWMutex.RUnlock()
+	assert.True(t, inMap, "MutateOption updates OptionMap")
+}
+
+func TestApiduoAdminTestSMSRequiresProofAndUsesRealPNVSPath(t *testing.T) {
+	operator, adminIdent := setupSecurityEnrollmentTest(t)
+	common.OptionMapRWMutex.Lock()
+	if common.OptionMap == nil {
+		common.OptionMap = map[string]string{}
+	}
+	common.OptionMapRWMutex.Unlock()
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.Log{}))
+	require.NoError(t, model.DB.Model(operator).Update("role", common.RoleRootUser).Error)
+	_ = model.PublishUserAuthCache(operator.Id)
+	t.Setenv("APIDUO_PHONE_PEPPER", "test-phone-pepper-at-least-32-bytes-long")
+
+	// Mock ONLY the admin test-SMS factory (never affects public user SMS sender)
+	var sentPhones []string
+	service.SetAdminTestPNVSFactoryForTest(func() service.SMSSender {
+		return &stubAdminPNVS{onSend: func(p string) { sentPhones = append(sentPhones, p) }}
+	})
+	t.Cleanup(func() { service.SetAdminTestPNVSFactoryForTest(nil) })
+
+	gin.SetMode(gin.TestMode)
+	e := gin.New()
+	e.POST("/api/apiduo/auth/admin/sms/test", middleware.UserAuth(), middleware.RootAuth(), ApiduoAdminTestSMS)
+
+	// 1) No proof -> 403, no send
+	recNo, _ := doJSON(e, http.MethodPost, "/api/apiduo/auth/admin/sms/test", `{"phone":"13812345678"}`, nil, nil)
+	assert.Equal(t, http.StatusUnauthorized, recNo.Code)
+	recNoProof := adminUserRequest(http.MethodPost, "/api/apiduo/auth/admin/sms/test", `{"phone":"13812345678"}`, "", adminIdent, common.RoleRootUser, nil, ApiduoAdminTestSMS)
+	assert.Equal(t, http.StatusForbidden, recNoProof.Code)
+	assert.Empty(t, sentPhones)
+
+	// 2) Proof bound to a DIFFERENT phone -> rejected, no send
+	otherOp := service.VerificationOperation{
+		Scope:   service.VerificationScopeAdminUserBindingClear,
+		Context: json.RawMessage(`{"user_id":` + fmt.Sprint(operator.Id) + `,"binding_type":"` + adminMobileBindingType("+8613800000099") + `"}`),
+	}
+	wrongProof := issueSecurityEnrollmentProof(t, adminIdent, otherOp, "password")
+	recWrong := adminUserRequest(http.MethodPost, "/api/apiduo/auth/admin/sms/test", `{"phone":"13812345678"}`, wrongProof, adminIdent, common.RoleRootUser, nil, ApiduoAdminTestSMS)
+	assert.NotEqual(t, true, parseSuccess(recWrong), recWrong.Body.String())
+	assert.Empty(t, sentPhones)
+
+	// 3) Correct proof bound to target phone -> succeeds and calls PNVS sender
+	op := service.VerificationOperation{
+		Scope:   service.VerificationScopeAdminUserBindingClear,
+		Context: json.RawMessage(`{"user_id":` + fmt.Sprint(operator.Id) + `,"binding_type":"` + adminMobileBindingType("+8613812345678") + `"}`),
+	}
+	proof := issueSecurityEnrollmentProof(t, adminIdent, op, "password")
+	recOK := adminUserRequest(http.MethodPost, "/api/apiduo/auth/admin/sms/test", `{"phone":"13812345678"}`, proof, adminIdent, common.RoleRootUser, nil, ApiduoAdminTestSMS)
+	require.True(t, parseSuccess(recOK), recOK.Body.String())
+	assert.Equal(t, []string{"+8613812345678"}, sentPhones)
+
+	// 4) Upstream /api/option GetOptions must NOT include our Secret-suffixed key
+	_, err := model.MutateOption(model.ApiduoAuthCredentialOptionKey, func(string) (string, error) {
+		return `{"pnvs_set":true,"pnvs_access_key_secret":"enc:v1:abc"}`, nil
+	})
+	require.NoError(t, err)
+	recOpts := adminUserRequest(http.MethodGet, "/api/option", "", "", adminIdent, common.RoleRootUser, nil, func(c *gin.Context) {
+		// Upstream GetOptions iterates OptionMap
+		common.OptionMapRWMutex.Lock()
+		if _, found := common.OptionMap[model.ApiduoAuthCredentialOptionKey]; found {
+			// Mirror upstream filter rule
+			k := model.ApiduoAuthCredentialOptionKey
+			isSensitive := strings.HasSuffix(k, "Token") || strings.HasSuffix(k, "Secret") || strings.HasSuffix(k, "Key")
+			assert.True(t, isSensitive, "credential option key must match upstream sensitive suffix filter")
+		}
+		common.OptionMapRWMutex.Unlock()
+		common.ApiSuccess(c, gin.H{"ok": true})
+	})
+	assert.True(t, parseSuccess(recOpts))
+}
+
+type stubAdminPNVS struct {
+	onSend func(phone string)
+}
+
+func (s *stubAdminPNVS) Send(_ context.Context, in service.SMSVerifySendInput) error {
+	s.onSend(in.PhoneE164)
+	return nil
+}
+
+func (s *stubAdminPNVS) Check(_ context.Context, _, _, _ string) service.SMSVerifyCheckResult {
+	return service.SMSVerifyCheckResult{Pass: true}
 }

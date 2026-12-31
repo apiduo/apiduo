@@ -34,6 +34,7 @@ import {
   type PhoneAuthAdminConfigResponse,
   type PhoneAuthAdminSettings,
 } from '../api'
+import { CredentialsConfigCards } from './credentials-config-cards'
 import { PhoneIdentityAdminCard } from './phone-identity-admin-card'
 
 export function PhoneAuthSettingsSection() {
@@ -110,7 +111,7 @@ export function PhoneAuthSettingsSection() {
             )}
           </div>
           <p className='text-muted-foreground mt-3 text-xs leading-relaxed'>
-            {t('Toggle switches here only take effect when the corresponding credentials exist in server .env. WeChat website application approval and Aliyun PNVS signature review can be completed later without blocking deployment.')}
+            {t('Provider credentials configured on this page take priority over server .env and apply immediately without container restart. Feature toggles turn on once effective credentials are available from either source.')}
           </p>
         </AlertDescription>
       </Alert>
@@ -121,7 +122,7 @@ export function PhoneAuthSettingsSection() {
             <div>
               <Label>{t('Enable SMS phone login')}</Label>
               <p className='text-muted-foreground text-xs'>
-                {t('Requires Redis, APIDUO_PHONE_PEPPER and PNVS credentials (or sandbox mode).')}
+                {t('Requires Redis, APIDUO_PHONE_PEPPER and PNVS credentials configured below or in server .env.')}
               </p>
             </div>
             <Switch
@@ -211,6 +212,8 @@ export function PhoneAuthSettingsSection() {
           {busy ? t('Saving...') : t('Save phone & WeChat settings')}
         </Button>
       </div>
+
+      <CredentialsConfigCards onCredentialsChanged={() => void load()} />
 
       <PhoneIdentityAdminCard />
     </div>
