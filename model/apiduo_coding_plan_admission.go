@@ -1392,15 +1392,7 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 				return nil, errCodingGateRebuilding
 			}
 			intentAttempts++
-			// Under heavy traffic settlement_pending can remain non-empty continuously.
-			// Instead of passively spinning on FOR UPDATE behind other waiters, settle
-			// the durable pending intents ourselves under the subscription row lock
-			// (idempotent via settleLockedCodingReservation) and apply their window events.
-			if err := advancePendingCodingIntentsInline(req.SubscriptionId); err != nil {
-				time.Sleep(min(codingAdmissionRetryDelay(intentAttempts), remaining))
-			} else {
-				time.Sleep(min(time.Duration(intentAttempts)*5*time.Millisecond+time.Duration(rand.Int64N(5))*time.Millisecond, remaining))
-			}
+			time.Sleep(min(codingAdmissionRetryDelay(intentAttempts), remaining))
 		case errors.Is(err, errCodingResetPending):
 			if reset || common.RDB.Exists(context.Background(), codingPlanGateReadyKey()).Val() != 1 {
 				return nil, errCodingGateRebuilding
