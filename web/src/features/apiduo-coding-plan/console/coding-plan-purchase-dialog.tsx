@@ -406,7 +406,12 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     t
   )
   const shortWindowExemption = formatCodingShortWindowExemption(plan, t)
-  const facts: { label: string; value: string }[] = [
+  const facts: { label: string; value: string }[] = money.creditMode ? [
+    { label: t('Credits added'), value: money.formatQuota(plan.total_amount) },
+    { label: t('Credit validity'), value: t('1 year (extends on recharge)') },
+    { label: t('Window limits'), value: t('None — spend your balance freely') },
+    { label: t('Concurrency limit'), value: String(plan.coding_concurrency_limit) },
+  ] : [
     { label: t('Monthly quota'), value: money.formatQuota(plan.total_amount) },
     shortWindowExemption === null
       ? {
@@ -430,6 +435,7 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     })
   }
   const showCarryNotice =
+    !money.creditMode &&
     props.relation !== undefined &&
     props.relation !== 'new' &&
     !!props.currentPlanTitle &&
@@ -468,9 +474,11 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
               <div className='text-primary text-2xl leading-none font-bold'>
                 {money.formatPrice(plan.price_amount)}
               </div>
-              <div className='text-muted-foreground mt-1 text-xs'>
-                / {formatCodingPlanDuration(plan, t)}
-              </div>
+              {!money.creditMode && (
+                <div className='text-muted-foreground mt-1 text-xs'>
+                  / {formatCodingPlanDuration(plan, t)}
+                </div>
+              )}
             </div>
           </div>
           <dl className='grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs'>

@@ -458,6 +458,7 @@ function SubscriptionOverview(props: {
   total: number
   onReset: () => void
 }) {
+  const money = useCodingPlanMoney()
   const { t } = useTranslation()
   const { current, displayName, now } = props
   const shortWindow = formatCodingWindowDuration(
@@ -500,7 +501,7 @@ function SubscriptionOverview(props: {
           testId={`quota-monthly-${current.user_subscription_id}`}
           tone='violet'
           icon={CalendarRange}
-          label={t('Monthly quota')}
+          label={money.creditMode ? t('Credits balance (used / total)') : t('Monthly quota')}
           used={current.amount_used}
           total={current.amount_total}
           footLeft={<span>{t('Valid until {{date}}', { date: endDate })}</span>}
@@ -517,7 +518,7 @@ function SubscriptionOverview(props: {
             </span>
           }
         />
-        {shortWindowExemption === null || current.gate_available === false ? (
+        {!money.creditMode && (shortWindowExemption === null || current.gate_available === false ? (
           <QuotaCard
             testId={`quota-short-${current.user_subscription_id}`}
             tone='cyan'
@@ -560,7 +561,8 @@ function SubscriptionOverview(props: {
               </span>
             </div>
           </div>
-        )}
+        ))}
+        {!money.creditMode && (
         <QuotaCard
           testId={`quota-long-${current.user_subscription_id}`}
           tone='emerald'
@@ -585,6 +587,19 @@ function SubscriptionOverview(props: {
             </span>
           }
         />
+        )}
+        {money.creditMode && (
+          <div className='cs-metric cs-metric--emerald' data-testid={`credit-pool-info-${current.user_subscription_id}`}>
+            <div className='cs-metric-head'>
+              <span className='cs-metric-icon'><Sparkles className='size-4' aria-hidden /></span>
+              <span className='cs-metric-label'>{t('Pure credit pool')}</span>
+            </div>
+            <div className='cs-metric-unlimited'>{t('No window caps')}</div>
+            <div className='cs-metric-foot'>
+              <span>{t('Top up anytime — credits merge into this pool and extend its validity.')}</span>
+            </div>
+          </div>
+        )}
         <ConcurrencyCard current={current} />
       </div>
 
@@ -592,7 +607,7 @@ function SubscriptionOverview(props: {
         <RateLimitStrip current={current} />
       ) : null}
 
-      {current.reset_total > 0 ? (
+      {current.reset_total > 0 && !money.creditMode ? (
         <ResetStrip current={current} onReset={props.onReset} />
       ) : null}
 

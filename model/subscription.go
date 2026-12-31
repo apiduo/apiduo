@@ -712,7 +712,7 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		return nil, err
 	}
 	/* APIDUO:coding-plan-invite:BEGIN */
-	if _, err := inviteApplyHeldQuotaCreditsTx(tx, userId, sub); err != nil {
+	if _, err := applySiteCreditPackMergeAndInviteTx(tx, userId, sub); err != nil {
 		return nil, err
 	}
 	/* APIDUO:coding-plan-invite:END */

@@ -1573,8 +1573,6 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 		out.SalePriceFen = in.SalePriceFen
 		out.TotalAmount = in.TotalQuota
 		out.QuotaResetPeriod = SubscriptionResetNever
-		out.DurationUnit = in.DurationUnit
-		out.DurationValue = in.DurationValue
 		out.CustomSeconds = 0
 		out.Enabled = enabled
 		out.SortOrder = in.SortOrder
@@ -1582,10 +1580,11 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 		out.AllowWalletOverflow = &allowOverflow
 		out.CodingProtocols = EncodeCodingStringList(codingplan.AllProtocols)
 		out.CodingModelPrefixes = EncodeCodingStringList(prefixes)
-		out.CodingWindow5hQuota = in.WindowShortQuota
-		out.CodingWindowWeekQuota = in.WindowLongQuota
-		out.CodingWindowShortSeconds = 5 * 3600
-		out.CodingWindowLongSeconds = 7 * 86400
+		// Pure credit packs (site-owned credits plans) do not throttle by 5h/weekly windows:
+		// apply sentinel window limits and never-reset so the credit balance alone governs usage.
+		ApplyPureCreditPackWindowDefaults(&out)
+		out.DurationUnit = in.DurationUnit
+		out.DurationValue = in.DurationValue
 		out.CodingConcurrencyLimit = in.Concurrency
 		out.CodingTokenLimit = in.TokenLimit
 		out.CodingRPMLimit = in.RPMLimit
@@ -1598,9 +1597,7 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 		if err := ValidateCodingPlanConfig(&out); err != nil {
 			return err
 		}
-		if out.CodingWindowWeekQuota > out.TotalAmount {
-			return errors.New("long window quota cannot exceed monthly credits quota")
-		}
+
 		if out.Id == 0 {
 			if err := tx.Create(&out).Error; err != nil {
 				return err

@@ -24,13 +24,13 @@ import {
   CalendarRange,
   Flame,
   Gauge,
-  Layers,
   Lock,
   Network,
   RefreshCw,
   RotateCcw,
   Sparkles,
   Timer,
+  Layers,
   Wallet,
   Zap,
   type LucideIcon,
@@ -41,7 +41,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-import { useCodingPlanMoney, type CodingPlanMoney } from '../lib/currency'
+import { useCodingPlanMoney } from '../lib/currency'
 import {
   formatCodingPlanDuration,
   formatCodingWindowDuration,
@@ -78,9 +78,17 @@ type PlanQuotaRow = { icon: LucideIcon; label: string; value: string }
 
 function planQuotaRows(
   plan: CodingPlanPublicView,
-  money: CodingPlanMoney,
+  money: ReturnType<typeof useCodingPlanMoney>,
   t: TFunction
 ): PlanQuotaRow[] {
+  if (money.creditMode) {
+    return [
+      { icon: Wallet, label: t('Credits included'), value: money.formatQuota(plan.total_amount) },
+      { icon: Sparkles, label: t('Validity'), value: t('1 year (extends on recharge)') },
+      { icon: Timer, label: t('Window limits'), value: t('None') },
+      { icon: Layers, label: t('Concurrency limit'), value: String(plan.coding_concurrency_limit) },
+    ]
+  }
   const shortWindow = formatCodingWindowDuration(
     plan.coding_window_short_seconds,
     t
@@ -151,10 +159,12 @@ function planCtaLabel(
   plan: CodingPlanPublicView,
   offerPlan: CodingPlanPublicView,
   relation: CodingPlanRelation,
-  t: TFunction
+  t: TFunction,
+  creditMode = false
 ): string {
   const limitReached = isCodingPlanPurchaseLimitReached(offerPlan)
   if (limitReached) return t('Purchase limit reached')
+  if (creditMode) return t('Top up credits')
   if (relation === 'renew') return t('Renew')
   if (relation === 'upgrade') {
     return t('Upgrade to {{title}}', { title: plan.title })
@@ -180,7 +190,7 @@ function CodingPlanCard(props: {
   const offerPlan = promo ?? plan
   const limitReached = isCodingPlanPurchaseLimitReached(offerPlan)
   const isCurrent = relation === 'renew'
-  const ctaLabel = planCtaLabel(plan, offerPlan, relation, t)
+  const ctaLabel = planCtaLabel(plan, offerPlan, relation, t, money.creditMode)
   const value = resolveCodingPlanValue(offerPlan, money.quotaPerUnit)
   const showValue = value !== null && value.multiplier >= 1
   const subtitle = promo?.subtitle || plan.subtitle
@@ -219,7 +229,7 @@ function CodingPlanCard(props: {
                   {formatCodingPlanMultiplier(value.multiplier)}
                 </span>
               ) : null}
-              {isCurrent ? (
+              {isCurrent && !money.creditMode ? (
                 <span className='cs-pill cs-pill--live cs-plan-badge'>
                   <span className='cs-pill-dot' aria-hidden />
                   {t('Current plan')}
@@ -235,7 +245,7 @@ function CodingPlanCard(props: {
                 {money.formatPrice(plan.price_amount)}
               </s>
             ) : null}
-            <span>/ {formatCodingPlanDuration(plan, t)}</span>
+            {!money.creditMode && <span>/ {formatCodingPlanDuration(plan, t)}</span>}
             {showValue && value && value.savingsPercent > 0 ? (
               <span className='cs-plan-save'>
                 <BadgePercent size={12} aria-hidden='true' />
@@ -306,7 +316,7 @@ function TeamPackCard(props: {
   const offerPlan = promo ?? plan
   const isCurrent = relation === 'renew'
   const limitReached = isCodingPlanPurchaseLimitReached(offerPlan)
-  const ctaLabel = planCtaLabel(plan, offerPlan, relation, t)
+  const ctaLabel = planCtaLabel(plan, offerPlan, relation, t, money.creditMode)
   const value = resolveCodingPlanValue(offerPlan, money.quotaPerUnit)
   const showValue = value !== null && value.multiplier >= 1
   const subtitle = promo?.subtitle || plan.subtitle
@@ -372,7 +382,7 @@ function TeamPackCard(props: {
                 {money.formatPrice(plan.price_amount)}
               </s>
             ) : null}
-            <span>/ {formatCodingPlanDuration(plan, t)}</span>
+            {!money.creditMode && <span>/ {formatCodingPlanDuration(plan, t)}</span>}
           </div>
           <dl className='cs-team-rows'>
             {rows.map((row) => {
@@ -554,6 +564,7 @@ export function CodingPlanPlansSection(props: {
   onPurchase: (plan: CodingPlanPublicView) => void
 }) {
   const { t } = useTranslation()
+  const { creditMode: creditModeText } = useCodingPlanMoney()
   return (
     <section className='cs-plans-sec flex flex-col gap-3'>
       <div className='cs-plans-head'>
@@ -561,11 +572,11 @@ export function CodingPlanPlansSection(props: {
           <Sparkles size={16} />
         </span>
         <div>
-          <h3 className='text-sm font-semibold'>{t('Plans')}</h3>
+          <h3 className='text-sm font-semibold'>{creditModeText ? t('Credit packs') : t('Plans')}</h3>
           <p className='text-muted-foreground text-xs'>
-            {t(
-              'Each plan is limited by monthly quota, rolling windows, concurrency slots and token count.'
-            )}
+            {creditModeText
+              ? t('Pure credits recharge: top up any amount, credits merge into one pool with 1-year validity and no window caps.')
+              : t('Each plan is limited by monthly quota, rolling windows, concurrency slots and token count.')}
           </p>
         </div>
       </div>

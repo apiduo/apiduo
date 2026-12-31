@@ -300,6 +300,7 @@ type upsertSitePlanRequest struct {
 	RPMLimit            int     `json:"rpm_limit"`
 	DurationUnit        string  `json:"duration_unit"`
 	DurationValue       int     `json:"duration_value"`
+	ValidityDays        int     `json:"validity_days"`
 	Enabled             bool    `json:"enabled"`
 	SortOrder           int     `json:"sort_order"`
 	AllowBalancePay     *bool   `json:"allow_balance_pay"`
@@ -359,11 +360,13 @@ func AdminUpsertSitePlan(c *gin.Context) {
 	if req.TokenLimit <= 0 {
 		req.TokenLimit = 5
 	}
-	if req.DurationUnit == "" {
-		req.DurationUnit = model.SubscriptionDurationMonth
-	}
-	if req.DurationValue <= 0 {
-		req.DurationValue = 1
+	// Site credit packs default to 1-year validity (extendable on repeat top-ups); never monthly plan semantics.
+	if req.ValidityDays > 0 {
+		req.DurationUnit = model.SubscriptionDurationDay
+		req.DurationValue = req.ValidityDays
+	} else if req.DurationUnit == "" || req.DurationValue <= 0 {
+		req.DurationUnit = model.SubscriptionDurationDay
+		req.DurationValue = model.CreditPackDefaultValidityDays
 	}
 	salePrice := float64(int64(req.SalePriceCNY*100+0.5)) / 100.0
 	saleFen := int64(salePrice*100 + 0.5)

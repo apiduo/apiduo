@@ -209,7 +209,7 @@ export function CreditsSiteLanding() {
     )
   } else if (plans.length === 0) {
     pricingContent = (
-      <p style={{ textAlign: 'center', color: '#64736c' }}>{t('No plans available right now.')}</p>
+      <p style={{ textAlign: 'center', color: '#64736c' }}>{t('No credit packs available right now.')}</p>
     )
   } else {
     pricingContent = (
@@ -222,30 +222,30 @@ export function CreditsSiteLanding() {
                       <span className='wb-cs-plan-name'>{p.title}</span>
                       {reco ? <span className='wb-cs-reco'>{t('Most popular')}</span> : null}
                     </div>
-                    <p className='wb-cs-plan-desc'>{p.subtitle || `${p.coding_concurrency_limit} ${t('concurrency')}`}</p>
+                    <p className='wb-cs-plan-desc'>{p.subtitle || `${t('Pure credit pack')} · ${unitLabel}`}</p>
                     <div className='wb-cs-price'>
                       ¥{p.price_amount}
-                      <small> / {t('month')}</small>
+                      <small> · {t('One-time purchase')}</small>
                     </div>
                     <div className='wb-cs-cred'>
-                      {t('Includes')} <b>{planCreditsText(p, q, unitLabel)}</b>
+                      {t('Credits received')} <b>{planCreditsText(p, q, unitLabel)}</b>
                     </div>
                     <button
                       type='button'
                       className='wb-cs-btn wb-cs-btn-black'
                       onClick={() => handleSubscribe(p)}
                     >
-                      {t('Subscribe Now')}
+                      {t('Buy credits')}
                     </button>
                     <div className='wb-cs-bonus'>
                       <div className='wb-cs-bonus-h'><Sparkles size={12} /> {t('What you get')}</div>
-                      <div>✓ {t('Dedicated tokens only draw from this plan')}</div>
+                      <div>✓ {t('Credits go straight into your credit pool')}</div>
                       <div>✓ {effectiveModels.length} {t('selected models included')}</div>
                     </div>
                     <ul className='wb-cs-feats'>
-                      <li><Check size={13} /> <span>{t('5-hour credit limit')}: <b>{Math.round(p.coding_window_5h_quota / q).toLocaleString()}</b></span></li>
-                      <li><Check size={13} /> <span>{t('Weekly credit limit')}: <b>{Math.round(p.coding_window_week_quota / q).toLocaleString()}</b></span></li>
-                      <li><Check size={13} /> <span><b>{p.coding_concurrency_limit}</b> {t('concurrent requests')}</span></li>
+                      <li><Check size={13} /> <span>{t('No 5-hour or weekly window caps')}</span></li>
+                      <li><Check size={13} /> <span>{t('Valid for 1 year, extends on recharge')}</span></li>
+                      <li><Check size={13} /> <span>{t('Same API key, top up and keep using')}</span></li>
                     </ul>
                   </div>
                 )
@@ -309,7 +309,7 @@ export function CreditsSiteLanding() {
                   </span>
                 )}
                 <a href='#pricing' className='wb-cs-btn wb-cs-btn-lg wb-cs-btn-black'>
-                  {t('Choose credits plan')}
+                  {t('Buy credit packs')}
                 </a>
               </div>
               <a href='#quick-start' className='wb-cs-btn wb-cs-btn-lg'>

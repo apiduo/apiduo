@@ -27,11 +27,11 @@ import type { SiteContext } from '../lib/site-context'
 const OFFICIAL_FLOOR_PER_1K = 11.2
 
 const OFFICIAL_BENCHMARK_PLANS = [
-  { key: 'off-yr', nameZh: '官方旗舰版（连续包年 5.6 折，最便宜）', priceLabel: '¥560/月（年付 ¥6,720）', credits: 50000, per1k: 11.2, noteKey: 'Official lowest rate: requires ¥6,720/yr auto-renew and includes 30,000 time-limited bonus credits' },
-  { key: 'off-adv-yr', nameZh: '官方高级版（连续包年）', priceLabel: '¥112/月（年付 ¥1,344）', credits: 9000, per1k: 12.44, noteKey: 'Requires annual auto-renew; includes 5,000 time-limited bonus credits' },
-  { key: 'off-mon-auto', nameZh: '官方旗舰版（连续包月 7 折）', priceLabel: '¥700/月', credits: 50000, per1k: 14.0, noteKey: 'Requires monthly auto-renew; includes 30,000 time-limited bonus credits' },
-  { key: 'off-one', nameZh: '官方标准版（单月买断）', priceLabel: '¥99', credits: 4000, per1k: 24.75, noteKey: 'One-time purchase, no auto-renew; includes 2,000 time-limited bonus credits' },
-  { key: 'off-pack', nameZh: '官方个人加量包（纯积分充值）', priceLabel: '¥50', credits: 1000, per1k: 50.0, noteKey: 'Requires active official paid plan; 1-month validity, no bonus' },
+  { key: 'off-yr', nameZh: 'Official Flagship (annual auto-renew, cheapest)', priceLabel: 'Official flagship monthly equivalent (¥6,720 billed yearly)', credits: 50000, per1k: 11.2, noteKey: 'Official lowest rate: requires ¥6,720/yr auto-renew and includes 30,000 time-limited bonus credits' },
+  { key: 'off-adv-yr', nameZh: 'Official Advanced (annual auto-renew)', priceLabel: 'Official advanced monthly equivalent (¥1,344 billed yearly)', credits: 9000, per1k: 12.44, noteKey: 'Requires annual auto-renew; includes 5,000 time-limited bonus credits' },
+  { key: 'off-mon-auto', nameZh: 'Official Flagship (monthly auto-renew)', priceLabel: '¥700/月', credits: 50000, per1k: 14.0, noteKey: 'Requires monthly auto-renew; includes 30,000 time-limited bonus credits' },
+  { key: 'off-one', nameZh: 'Official Standard (one-time monthly)', priceLabel: '¥99', credits: 4000, per1k: 24.75, noteKey: 'One-time purchase, no auto-renew; includes 2,000 time-limited bonus credits' },
+  { key: 'off-pack', nameZh: 'Official credit top-up pack (pure credits)', priceLabel: '¥50', credits: 1000, per1k: 50.0, noteKey: 'Requires active official paid plan; 1-month validity, no bonus' },
 ]
 
 const OFFICIAL_MULTIPLIERS: Record<string, string> = {

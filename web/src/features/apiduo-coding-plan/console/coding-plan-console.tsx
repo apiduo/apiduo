@@ -360,7 +360,7 @@ export function CodingPlanConsole() {
               onClick={() => selectTab('plans')}
             >
               <ArrowUpRight className='size-3.5' aria-hidden />
-              {t('Renew or upgrade')}
+              {siteContext?.template_key === 'credits-v1' ? t('Top up credits') : t('Renew or upgrade')}
             </Button>
           ) : null}
         </SectionPageLayout.Actions>
