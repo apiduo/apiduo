@@ -20,7 +20,16 @@ export type OperationParam = {
   type: 'string' | 'integer' | 'number' | 'boolean' | 'array' | 'object'
   item_type?: string
   required: boolean
-  source: 'template' | 'override'
+  source: 'template' | 'override' | 'facts'
+  example?: unknown
+  enum_labels?: Record<string, Record<string, string>>
+  value_format?: string
+  pattern?: string
+  ui_control?: string
+  semantic?: string
+  min_pixels?: number
+  max_pixels?: number
+  enum_open?: boolean
   min?: number
   max?: number
   min_chars?: number
@@ -56,6 +65,62 @@ export type OperationContractSummary = OperationRoute & {
   example: Record<string, unknown>
   stream_operation?: OperationRoute
   async_operation?: OperationRoute & { poll: OperationRoute }
+  schema_version?: string
+  verified?: boolean
+  provenance?: string[]
+  channel_variance?: boolean
+  execution_policy?: {
+    pending_http: number[]
+    terminal_http: number
+    status_vocabulary?: Record<string, string[]>
+    poll_interval_ms: number
+    result_cardinality?: number
+  }
+  response?: {
+    sync_image_fields?: string[]
+    task_id_paths?: string[]
+    artifact_paths?: string[]
+  }
+  task_usage_billing?: boolean
+}
+
+export type ModelCatalogPricing = {
+  quota_type: number
+  model_price?: number
+  model_ratio?: number
+  completion_ratio?: number
+  price_missing?: boolean
+  billing_mode?: string
+  billing_expr?: string
+  billing_usage_schema?: Record<string, unknown>
+  billing_usage_examples?: Array<{ label: string; facts: Record<string, unknown> }>
+  task_price_preview?: Array<{ label: string; facts: Record<string, unknown>; cost: number }>
+  task_usage_billing?: boolean
+}
+
+export type ModelCatalogItem = {
+  model_name: string
+  description?: string
+  vendor_id?: number
+  vendor?: string
+  vendor_icon?: string
+  icon?: string
+  kind: string
+  tags?: string[]
+  input_modalities?: string[]
+  output_modalities?: string[]
+  enable_groups?: string[]
+  lifecycle?: { state?: string; [key: string]: unknown } | null
+  pricing: ModelCatalogPricing
+  operations: OperationContractSummary[]
+}
+
+export type ModelCatalogResponse = {
+  success: boolean
+  schema_version: string
+  catalog_revision: string
+  fetched_at: number
+  items: ModelCatalogItem[]
 }
 
 export type ContractCandidateView = {

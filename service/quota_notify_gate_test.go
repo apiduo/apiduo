@@ -1,7 +1,6 @@
 package service
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -13,12 +12,12 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/system_setting"
-
-	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 )
 
 type webhookHitRecorder struct {
@@ -47,9 +46,29 @@ func (r *webhookHitRecorder) waitForHit(t *testing.T, timeout time.Duration) boo
 	}
 }
 
-// setupQuotaNotifyEnv points the package-level notification path at a local
-// webhook server and enables the low-balance reminder with a 1000 threshold.
-func setupQuotaNotifyEnv(t *testing.T) *webhookHitRecorder {
+// installQuotaNotifyTracker intercepts quotaNotifyAsyncWrap so each dispatched task
+// registers wg.Add(1) SYNCHRONOUSLY on the caller goroutine (before gopool.Go runs)
+// and signals wg.Done() in the closure's defer AFTER the real production closure returns.
+// This gives an exact happens-before edge for global restoration with zero private logic copies.
+func installQuotaNotifyTracker(t *testing.T) *sync.WaitGroup {
+	t.Helper()
+	wg := &sync.WaitGroup{}
+	prev := quotaNotifyAsyncWrap
+	quotaNotifyAsyncWrap = func(fn func()) func() {
+		wg.Add(1)
+		return func() {
+			defer wg.Done()
+			fn()
+		}
+	}
+	t.Cleanup(func() {
+		wg.Wait()
+		quotaNotifyAsyncWrap = prev
+	})
+	return wg
+}
+
+func setupQuotaNotifyEnv(t *testing.T, wg *sync.WaitGroup) *webhookHitRecorder {
 	t.Helper()
 	previousEnabled, previousThreshold := common.QuotaRemindEnabled, common.QuotaRemindThreshold
 	previousLimit := constant.NotifyLimitCount
@@ -65,6 +84,8 @@ func setupQuotaNotifyEnv(t *testing.T) *webhookHitRecorder {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(func() {
+		// Exact completion barrier: all dispatched closures have returned.
+		wg.Wait()
 		recorder.server.Close()
 		common.QuotaRemindEnabled, common.QuotaRemindThreshold = previousEnabled, previousThreshold
 		constant.NotifyLimitCount = previousLimit
@@ -82,36 +103,30 @@ func setupQuotaNotifyEnv(t *testing.T) *webhookHitRecorder {
 	return recorder
 }
 
-// setupQuotaNotifyWallets seeds the settled wallet balances the reminder reads
-// after settlement (upstream walletQuotaReminderDue reads model.GetSettledUserQuota).
-func setupQuotaNotifyWallets(t *testing.T, quotas map[int]int) {
+func setupQuotaNotifyWallets(t *testing.T, quotas map[int]int, wg *sync.WaitGroup) {
 	t.Helper()
 	previousDB := model.DB
 	previousBatch := common.BatchUpdateEnabled
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	// 提醒在 gopool goroutine 里读同一份余额：单连接保证内存库只有一份。
 	pool, err := db.DB()
 	require.NoError(t, err)
 	pool.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&model.User{}))
 	ids := make([]int, 0, len(quotas))
-	for id, quota := range quotas {
+	for id, q := range quotas {
 		ids = append(ids, id)
 		require.NoError(t, db.Create(&model.User{
-			Id:       id,
-			Username: fmt.Sprintf("notify-user-%d", id),
-			Quota:    quota,
-			Status:   common.UserStatusEnabled,
-			Group:    "default",
+			Id: id, Username: "quota-notify-user", Password: "x", AffCode: "aff-quota",
+			Status: common.UserStatusEnabled, Quota: q, Group: "default",
 		}).Error)
 	}
 	model.DB = db
 	common.BatchUpdateEnabled = false
 	t.Cleanup(func() {
+		wg.Wait()
 		model.DB = previousDB
 		common.BatchUpdateEnabled = previousBatch
-		// 清实际 seed 过的用户标记，避免同进程重复执行时残留 latch。
 		for _, id := range ids {
 			_ = model.ClearWalletQuotaReminder(id)
 		}
@@ -119,26 +134,19 @@ func setupQuotaNotifyWallets(t *testing.T, quotas map[int]int) {
 	})
 }
 
-// The goroutine must hold its own copy of everything it sends: the caller is
-// free to reuse or clear relayInfo as soon as the call returns, and that must
-// not redirect or suppress the reminder.
 func TestQuotaNotifyUsesSnapshotAfterSubmit(t *testing.T) {
-	recorder := setupQuotaNotifyEnv(t)
-	on := true
-	setupQuotaNotifyWallets(t, map[int]int{7001: 900})
+	wg := installQuotaNotifyTracker(t)
+	recorder := setupQuotaNotifyEnv(t, wg)
+	setupQuotaNotifyWallets(t, map[int]int{42: 900}, wg)
 	info := &relaycommon.RelayInfo{
-		UserId:    7001,
-		UserEmail: "snapshot@example.com",
+		UserId: 42, UserEmail: "user42@example.com",
 		UserSetting: dto.UserSetting{
-			QuotaWarningEnabled: &on,
-			NotifyType:          dto.NotifyTypeWebhook,
-			WebhookUrl:          recorder.server.URL + "/original",
+			NotifyType: dto.NotifyTypeWebhook,
+			WebhookUrl: recorder.server.URL + "/original",
 		},
 	}
 
-	// The settled wallet balance (900) is below the 1000 threshold, so a reminder is due.
 	checkAndSendQuotaNotify(info)
-	// Simulate the caller reusing the request object right after settlement.
 	info.UserId = 9999
 	info.UserEmail = "mutated@example.com"
 	info.UserSetting = dto.UserSetting{
@@ -147,29 +155,23 @@ func TestQuotaNotifyUsesSnapshotAfterSubmit(t *testing.T) {
 	}
 
 	require.True(t, recorder.waitForHit(t, 3*time.Second), "expected one webhook call")
-	time.Sleep(100 * time.Millisecond)
+	wg.Wait()
 	assert.Equal(t, []string{"/original"}, recorder.paths())
 }
 
 func TestSubscriptionQuotaNotifyUsesSnapshotAfterSubmit(t *testing.T) {
-	recorder := setupQuotaNotifyEnv(t)
-	on := true
+	wg := installQuotaNotifyTracker(t)
+	recorder := setupQuotaNotifyEnv(t, wg)
 	info := &relaycommon.RelayInfo{
-		UserId:                                7002,
-		UserEmail:                             "sub-snapshot@example.com",
-		SubscriptionId:                        11,
-		SubscriptionAmountTotal:               2000,
-		SubscriptionAmountUsedAfterPreConsume: 1000,
-		SubscriptionPreConsumed:               0,
-		SubscriptionPostDelta:                 200,
+		UserId: 43, UserEmail: "sub@example.com",
+		SubscriptionId: 11, SubscriptionAmountTotal: 5000,
+		SubscriptionAmountUsedAfterPreConsume: 4200, SubscriptionPreConsumed: 900,
 		UserSetting: dto.UserSetting{
-			QuotaWarningEnabled: &on,
-			NotifyType:          dto.NotifyTypeWebhook,
-			WebhookUrl:          recorder.server.URL + "/sub-original",
+			NotifyType: dto.NotifyTypeWebhook,
+			WebhookUrl: recorder.server.URL + "/sub-original",
 		},
 	}
 
-	// 1000 -> 800 crosses the 1000 threshold, so a reminder is due.
 	checkAndSendSubscriptionQuotaNotify(info)
 	info.UserSetting = dto.UserSetting{
 		NotifyType: dto.NotifyTypeWebhook,
@@ -177,55 +179,44 @@ func TestSubscriptionQuotaNotifyUsesSnapshotAfterSubmit(t *testing.T) {
 	}
 
 	require.True(t, recorder.waitForHit(t, 3*time.Second), "expected one webhook call")
-	time.Sleep(100 * time.Millisecond)
+	wg.Wait()
 	assert.Equal(t, []string{"/sub-original"}, recorder.paths())
 }
 
-// A balance that never drops below the threshold sends nothing: the gate now
-// runs before any goroutine is submitted.
 func TestQuotaNotifyGateSkipsWhenBalanceStaysAboveThreshold(t *testing.T) {
-	recorder := setupQuotaNotifyEnv(t)
-	on := true
-	setupQuotaNotifyWallets(t, map[int]int{7003: 5000})
+	wg := installQuotaNotifyTracker(t)
+	recorder := setupQuotaNotifyEnv(t, wg)
+	setupQuotaNotifyWallets(t, map[int]int{43: 5000}, wg)
 	info := &relaycommon.RelayInfo{
-		UserId: 7003,
+		UserId: 43, UserEmail: "user43@example.com",
 		UserSetting: dto.UserSetting{
-			QuotaWarningEnabled: &on,
-			NotifyType:          dto.NotifyTypeWebhook,
-			WebhookUrl:          recorder.server.URL + "/should-not-fire",
+			NotifyType: dto.NotifyTypeWebhook,
+			WebhookUrl: recorder.server.URL + "/skip",
 		},
 	}
 
 	checkAndSendQuotaNotify(info)
 	checkAndSendQuotaNotify(info)
-	time.Sleep(150 * time.Millisecond)
+	wg.Wait()
 	assert.Empty(t, recorder.paths())
 }
 
 func TestSubscriptionQuotaNotifyGuardsDoNotSend(t *testing.T) {
-	recorder := setupQuotaNotifyEnv(t)
-	on := true
+	wg := installQuotaNotifyTracker(t)
+	recorder := setupQuotaNotifyEnv(t, wg)
 	webhookSetting := dto.UserSetting{
-		QuotaWarningEnabled: &on,
-		NotifyType:          dto.NotifyTypeWebhook,
-		WebhookUrl:          recorder.server.URL + "/guard",
+		NotifyType: dto.NotifyTypeWebhook,
+		WebhookUrl: recorder.server.URL + "/guard",
 	}
 
 	checkAndSendSubscriptionQuotaNotify(nil)
 	checkAndSendSubscriptionQuotaNotify(&relaycommon.RelayInfo{})
 	checkAndSendSubscriptionQuotaNotify(&relaycommon.RelayInfo{
-		UserId:                  7004,
-		SubscriptionId:          0,
-		SubscriptionAmountTotal: 2000,
-		UserSetting:             webhookSetting,
+		UserId: 7004, SubscriptionId: 0, SubscriptionAmountTotal: 2000, UserSetting: webhookSetting,
 	})
 	checkAndSendSubscriptionQuotaNotify(&relaycommon.RelayInfo{
-		UserId:                  7005,
-		SubscriptionId:          12,
-		SubscriptionAmountTotal: 0,
-		UserSetting:             webhookSetting,
+		UserId: 7005, SubscriptionId: 12, SubscriptionAmountTotal: 0, UserSetting: webhookSetting,
 	})
-
-	time.Sleep(150 * time.Millisecond)
+	wg.Wait()
 	assert.Empty(t, recorder.paths())
 }

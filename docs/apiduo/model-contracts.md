@@ -82,7 +82,7 @@
 
 差异只接受 `params`、`limits`、`async`。省略 `delta`、传 `null` 或 `{}` 都表示无差异，存为 `{}`。`params` 中的参数类型为 `string`、`integer`、`number`、`boolean` 或 `array`。已有参数保留模板类型，允许收紧约束、追加必填、设置默认值和备注。扩展参数必须给类型。所有模板都保留只读参数名 `model`，即使是没有模型选择器的 `tools.search@1` 也不能添加它。`async` 在 `sync_or_async` 下默认关闭。
 
-模板用 `item_type` 指定数组元素类型，可选 `string`、`integer`、`number`、`boolean`、`object`。未指定时默认为 `string`，扩展数组也遵循此默认值。图片 `image` 的元素是字符串，方舟 `content` 的元素是对象。默认值和枚举中的每个元素都要与 Schema 的 `items.type` 一致。`item_type`、`example`、`min_chars`、`min_items`、`properties` 仅供模板声明，差异中传入会返回 `DELTA_UNKNOWN_FIELD`。
+模板用 `item_type` 指定数组元素类型，可选 `string`、`integer`、`number`、`boolean`、`object`。未指定时默认为 `string`，扩展数组也遵循此默认值。图片 `image` 的元素是字符串，方舟 `content` 的元素是对象。默认值和枚举中的每个元素都要与 Schema 的 `items.type` 一致。`item_type`、`example`、`min_chars`（须增大）、`min_items`（须增大）、`properties`、`pattern`、`ui_control`、`semantic` 与像素上下界仅供模板或事实层声明；差异中允许收紧 `min_chars`、`min_items`、`enum_labels` 与 `value_format`，传入放宽值返回 `RANGE_LOOSENS`，传入其余模板专属字段返回 `DELTA_UNKNOWN_FIELD`。
 
 模板可以使用 camelCase 和一层 `object`，子属性限无默认值的标量。差异可按原名收紧顶层字段，不能扩展对象、覆盖子属性或设置对象默认值。扩展名仍用小写 snake_case，不支持 `omit`。
 
@@ -103,9 +103,9 @@
 | `DEFAULT_INVALID`、`NOTE_TOO_LONG` | 默认值或数组元素违反有效约束，或备注超过 280 字符。数值须有限，整数默认值须为 ±(2^53−1) 以内的整数 |
 | `ASYNC_NOT_OVERRIDABLE`、`LIMIT_INVALID` | 改变固定执行模式或 `limits.max_prompt_chars` 超出 1–32000 |
 
-`Effective` 带 `template_id`、`operation`、`title`、`endpoint_types`、`method`、`path`、`execution`、`async`、可选 `async_operation`、`response_kind`、排序后的 `required` 和 `params`。每个参数都有布尔 `required` 和 `source`（`template` 或 `override`）。提示词总上限与 `prompt.max_chars` 取小。Schema 采用 2020-12，允许扩展属性。
+`Effective` 带 `template_id`、`operation`、`title`、`endpoint_types`、`method`、`path`、`execution`、`async`、可选 `async_operation`、`response_kind`、排序后的 `required` 和 `params`。每个参数都有布尔 `required` 和 `source`（`template`、`override` 或事实层收紧标记的 `facts`），以及可选的 `enum_labels`、`value_format`、`pattern`、`ui_control`、`semantic` 与像素上下界。提示词总上限与 `prompt.max_chars` 取小。Schema 采用 2020-12，允许扩展属性。
 
-示例只含必填或带默认值的参数。仅当模板声明 `model` 时才填入模型名。其他参数优先使用有效默认值，模板示例只有在符合收紧后的约束和枚举时才会使用，否则取首个枚举值或生成符合约束的占位值。方舟 `content` 的空数组是占位符，调用时须填入实际内容对象。
+示例优先包含必填或带默认值的参数，并为可填的可选枚举/示例参数给出合法示例；仅当模板声明 `model` 且选择器为 `body` 时才填入模型名。参数优先使用有效默认值或符合收紧后约束的模板 `example`（`example` 已导出到公开 `params`），否则取首个枚举值或生成满足类型、`min`/`min_chars`/`pattern` 的合法值（不再输出 `"..."` 占位）。方舟 `content` 给出合法的文本内容示例对象数组。
 
 `GET /api/pricing` 的 `data[].operation_contracts` 是 `ContractSummary` 数组。按上述九条规则合并。无匹配且无契约则省略。`endpoint_type` 为首个匹配的端点类型，无交集为空字符串。
 
@@ -144,6 +144,48 @@
 
 预览请求只接受 `model_id`、`model_name`、`template`、`delta`。PUT 从路径取模型 ID，请求体只接受 `expected_revision`、`template`、`delta`。未知顶层字段、尾随 JSON 或解码错误均返回 HTTP 400，预览用 `DELTA_INVALID_JSON`，PUT 用 `INVALID_REQUEST`。
 
-写入经过元数据事务和版本检查。冲突返回 HTTP 409、`MODEL_CONTRACT_CONFLICT` 和 `current_revision`，无生效契约时该值为 0。成功提交后刷新定价快照。`mcp_parameters` 展示必填、枚举、数值和长度约束、对象属性、默认值和备注。MCP 的 `models.list`、`buildPayload`、Playground 和实际 relay 校验仍使用各自现有逻辑。契约不改变选路、额度或价格，定价沿用原接口及 `option:write` 权限。
+写入经过元数据事务和版本检查。冲突返回 HTTP 409、`MODEL_CONTRACT_CONFLICT` 和 `current_revision`，无生效契约时该值为 0。成功提交后刷新定价快照。`mcp_parameters` 展示必填、类型、枚举、数值和长度约束、对象属性、默认值和备注。MCP 的 `models.list`、`model_card`、`buildPayload`、`audio.speech` 与网关 `APIDUO_CONTRACT_ENFORCE` 校验在有 `operation_contracts` 时统一投影自 `ResolveForModel` 并使用 `modelregistry.ValidateParams`（类型敏感枚举、非数值拒绝比较 `min/max`、按 rune 计长度）；无契约模型回退到 MCP 治理画像。契约不改变选路、额度或价格，定价沿用原接口及 `option:write` 权限。
 
 新增模板时，先核对路由、请求 DTO 和转发代码，再把 JSON 放入 `pkg/modelregistry/templates/<operation>@<version>.json`。新操作在 `registry.go` 指定优先级。异步模板要给出提交和轮询路由。保留旧版本以便读取已保存的引用，在 `registry_test.go` 补参数依据、顺序和投影测试，执行 `go test -count=1 ./pkg/modelregistry ./model ./controller`。
+
+### 插件画像与渠道硬事实回流（ModelFacts）
+
+`model/apiduo_contract_facts.go` 把四类执行事实填入 `ModelFacts` 并调用 `ResolveForModel`：
+
+1. **插件原生运行期事实**：视频 `resolution.enum` 与 `enum_labels` 直接读插件 `Meta.UsageForModel(declared)`；图标兜底读插件 `Meta.Icon`。
+2. **执行边界补充表**：插件 `UsageSchema` 未暴露的 `maxRefImages`、`size.presets`、`minPixels/maxPixels`、`maxDuration` 在 `model/apiduo_plugin_capability_facts.go` 中集中维护（文件头已声明随上游 `paramConstraints` 落地后删除）；`model/apiduo_plugin_capability_facts_test.go` 在测试中直接加载内置插件源码运行真实校验函数，验证补充表与插件放行/拒绝边界一致。
+3. **候选渠道与模型映射**：按调用者 `usable_group` 过滤启用渠道；读取渠道 `model_mapping` 解析真实上游模型名（支持运营别名 → 上游插件模型），并通过 `jsplugin` 认领关系与 `ResolveTaskModelAlias` 关联插件模型。所有候选渠道画像不一致时取交集并输出 `channel_variance: true`、`CAPABILITY_VARIES_BY_CHANNEL` 诊断，参考图仅在部分渠道可用时标 `conditional`。
+4. **渠道执行方式与网关硬规则**：按渠道路由配置（`advanced_async`、`image_protocol`、高级自定义路由、插件 Relay 路由）推导同步/异步可用性；仅当所有有效渠道均为异步时才强制 `async: true`。异步图片契约强制 `n.max=1`（若 `n.min>1` 一并收敛）且 `response_format.enum=["url"]`。
+
+`audio.speech@1` 使用专用推导键 `audio-speech`（声明 `/v1/audio/speech` 路由或输出模态仅为 `audio` 时加入），避免带音频标签的多模态对话模型被误判为 TTS。`kind=tool` 不推导媒体生成或对话契约。人工显式保存的契约 `source="contract"` 且 `verified=true`。
+
+### 公开聚合接口 `GET /api/apiduo/model-catalog`
+
+无需管理员权限，走 `HeaderNavModuleAuth("pricing")` 与平台模块开关：
+
+- 响应包含 `schema_version`、`catalog_revision`（按返回内容哈希）、`fetched_at`、`items[]`（`pricing`、`operations` 契约摘要、主档信息、兜底 `icon`、分组与生命周期）。
+- 响应头带 `ETag`（含身份维度）与 `Cache-Control: private, max-age=0, must-revalidate`；携带匹配的 `If-None-Match` 返回 `304`。
+- 支持 `?fields=summary`（将 `operations` 投影为轻量摘要，去掉 `params` 树与表达式体）与 `?name=<模型名>`（按模型名精确过滤）。当结果为空时返回 `items: []`（不返回 `null`）。
+- 与 `/api/pricing` 一致：广场隐藏的生命周期状态（`pending` / `retired`）模型不会出现在目录中，价格为 `PublicLifecycleViews` 同源视图（含活动价 `price`）。
+- 携带 `Authorization: Bearer sk-...` 时与 `TokenAuth` 语义对齐：校验令牌状态/过期/额度、用户启用状态、令牌 IP 白名单、`token.Group` 是否属于用户可用分组（不在可用分组内或已废弃非 `auto` 分组拒绝 401）；`token.Group="auto"` 时收敛到自动选路可达分组（绝不回退扩大到全部可用分组）。`viewerKey` 绑定用户分组、令牌分组与排序后的可用分组集合；匿名访客不输出 `viewer` 块，携带 `If-None-Match` 跨身份不会返回 `304`。
+
+### 存量迁移与元数据健康度
+
+| 接口 | PAT | 说明 |
+|---|---|---|
+| POST `/api/apiduo/model-contracts/migrate-preview` | `model:read` | 输入 `{models?: string[]}`（可选模型名或 ID 列表；省略时扫描非别名精确主档并跳过 `clean` 项）；逐项输出 `status`（`clean` / `tighten_available` / `conflict` / `mcp_invalid`）、`current_delta`、`facts_summary`、`mcp_declared`（仅作建议不自动写入）、`suggested_delta` 与 `rollback_payload` |
+| POST `/api/apiduo/model-contracts/migrate-apply` | `model:write` | 输入 `{items: [{model_id, template, delta, expected_revision}]}`（空数组返回 400）；单事务内复核全部乐观锁版本并写入，任一项冲突或校验失败整批回滚（`409` 或 `400` 明细、`applied=[]`）；成功返回 `applied`、`count` 与 `rollback_items`（可直接作为回滚批次的 `items` 载荷，其中原本无契约的项回滚为 `delta={}`）；底层 DB/事务错误返回 `500`（绝不吞成 `200 count=0`） |
+| GET `/api/apiduo/model-authoring/gaps?view=metadata-health&bucket=...` | `model:read` | 按 `ready` / `needs_facts` / `needs_review` / `misclassified` 四桶统计并分页列出主档（`buckets` 键与 `items[].bucket` 完全同源） |
+
+### Playground 契约路由 `/pg/contract/*` 与网关灰度校验
+
+- Playground 会话接口（挂 `UserAuth`，设置 `IsPlayground` 上下文并准备 `UsingGroup`；在选路与分组解析后准备会话临时令牌，使 `token_id=0` 不扣令牌额度而钱包/订阅照常计费；请求体里的 `group` 在会话层校验可用性后剥离）：
+  - `POST /pg/contract/async-images`：提交异步图片（与生产 `endpoint.AsyncImageSubmitPath` 同形链：`X-Apiduo-Task-Action` 桥接、`ModelRequestRateLimit`、`Distribute`、`RelayTask`）。
+  - `GET /pg/contract/async-images/:task_id`：轮询异步图片（`ApiduoImageAsyncTaskFetch`，按会话 `user_id` 校验归属；状态为 `succeeded` / `in_progress` / `failure` / `queued`，终态 HTTP 200，失败为 `status=failure` + `error`）。
+  - `POST /pg/contract/ark-tasks`、`GET /pg/contract/ark-tasks/:task_id`：方舟视频任务提交与轮询（提交链与 `apiduoArkSubmitHandlers` 一致：回调 URL 拒绝、`PinTaskPluginEndpoint`、插件限流与准备、`Distribute`、`RelayTaskPluginEndpoint`）。
+  - `POST /pg/contract/gemini/:model/:verb`：Gemini 原生北向路径契约调用（严格 verb 白名单 `generateContent`/`streamGenerateContent`、模型名字符白名单、URL 与 body 模型一致且模型具备 `gemini.generate` 契约）。
+- `POST /pg/contract/sync`：按 `X-Apiduo-Contract-Path` 校验全局白名单**且属于该模型 `operation_contracts`** 后改写 URL.Path，经过生产级 `ModelRequestRateLimit`、插件端点钉住与准备、`Distribute`，再按格式分发（`/v1/chat/completions`→`Relay(OpenAI)`，`/v1/messages`→`Relay(Claude)`，`/v1/responses`、`/v1/images/generations`、`/v1/images/edits` 走生产 `RelayTaskPluginEndpoint` 协议桥与同步桥，`/pg/contract/sync` 不接受 Gemini `path` 选择器契约——后者一律走专用 Gemini 路由）。
+- 前端表单编译器位于 `web/src/features/apiduo-playground/lib/contract-form.ts`（含 `FormSpec`、类型保真枚举键、尺寸吸附 `snapSizeToContract`、模型切换迁移 `migrateFormValues`），提交与轮询位于 `contract-submit.ts`；无契约模型回退原逻辑。
+- 网关契约校验由环境变量 `APIDUO_CONTRACT_ENFORCE`（`off` 默认 / `warn` / `enforce`）控制：
+  - 异步图片提交在**额度预扣前**强制拒绝 `n>1`（可用 `APIDUO_ASYNC_IMAGE_ALLOW_MULTI_N=true` 关闭保护），覆盖 `/async/v1/images/generations`、`/v1/images/generations/async` 及 `/pg/contract/async-images`，错误码 `async_image_n_must_be_1`。守卫挂在 `Distribute()` 内部（`TokenAuth`/解压/`BodyStorageCleanup` 之后、选路与预扣之前），仅读取 JSON `Content-Type` 且不移动共享 body 游标。
+  - 契约参数校验**只对 `source=contract`（运营显式保存）生效**（`warn` 模式下 `verified` 的契约也参与评估但只写 `X-Apiduo-Contract-Warn` 头与日志，不拦截也不改写 body）。`enforce` + `source=contract` 时，若契约声明了 `size` 而未声明 `aspect_ratio`，会把顶层 `aspect_ratio` 折叠生成满足 `size` 约束的 `WxH` 并**保留 `aspect_ratio` 原字段**（不删字段，兼容 MiniMax / Replicate / 即梦适配器）；校验时以匹配路径（同步 `/v1/...` 或异步 `/async/...`）对应的契约参数表为准，错误码为小写错误类别（如 `param_out_of_range`）。

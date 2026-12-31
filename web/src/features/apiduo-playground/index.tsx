@@ -174,7 +174,7 @@ export function ApiduoPlayground() {
         .filter(
           (task) =>
             (task.status === 'queued' || task.status === 'running') &&
-            !task.id.startsWith('vid-local-')
+            (task.pollUrl !== undefined || !task.id.startsWith('vid-local-'))
         )
         .map((task) => (
           <VideoTaskPoller

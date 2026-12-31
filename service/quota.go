@@ -621,7 +621,7 @@ func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo) {
 	// 余额与阈值判定改在 goroutine 内读取结算后余额（上游 walletQuotaReminderDue），
 	// 仍保留提交前快照收件人与配置、阈值未开启不提交任务的门控。
 	userId, userEmail := relayInfo.UserId, relayInfo.UserEmail
-	gopool.Go(func() {
+	gopool.Go(quotaNotifyAsyncWrap(func() {
 		balanceAfter, due := walletQuotaReminderDue(userId, threshold)
 		if !due {
 			return
@@ -638,7 +638,7 @@ func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo) {
 			}
 			common.SysError(common.LogText("failed to send quota notify to user %d: %s", userId, err.Error()))
 		}
-	})
+	}))
 	// APIDUO:quota-notify-gate:END
 }
 
@@ -674,14 +674,14 @@ func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
 		return
 	}
 
-	gopool.Go(func() {
+	gopool.Go(quotaNotifyAsyncWrap(func() {
 		lang := userSetting.Language
 		prompt := i18n.Translate(lang, i18n.MsgNotifySubscriptionQuotaLowTitle)
 		content, values := quotaNotifyContent(lang, userSetting.NotifyType, prompt, logger.FormatQuota(int(remaining)))
 		if err := NotifyUser(userId, userEmail, userSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values)); err != nil {
 			common.SysError(common.LogText("failed to send subscription quota notify to user %d: %s", userId, err.Error()))
 		}
-	})
+	}))
 	// APIDUO:quota-notify-gate:END
 }
 

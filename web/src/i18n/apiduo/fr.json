@@ -2004,6 +2004,14 @@
     "Use SMS verification code": "Utiliser un code SMS",
     "Verify with linked WeChat": "Vérifier avec WeChat lié",
     "WeChat linked": "WeChat lié",
-    "WeChat not linked": "WeChat non lié"
+    "WeChat not linked": "WeChat non lié",
+    "Sync / async": "Sync / async",
+    "Contract extra parameters (JSON)": "Paramètres supplémentaires du contrat (JSON)",
+    "Execution capability constraint": "Contrainte de capacité d'exécution",
+    "Returns a task ID to poll; delivers one result URL per async task": "Renvoie un ID de tâche à interroger ; une URL par tâche",
+    "Returns the result directly in the response": "Résultat renvoyé directement dans la réponse",
+    "Async task": "Tâche asynchrone",
+    "General reference (subject to model)": "Référence générale (selon le modèle)",
+    "Sync direct": "Résultat direct"
   }
 }

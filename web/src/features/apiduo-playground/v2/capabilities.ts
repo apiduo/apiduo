@@ -195,3 +195,115 @@ export function capabilityFor(model: string): ModelImageCapability {
 function refLimitOf(model: string): number {
   return REF_LIMITS.find((entry) => entry.match.test(model))?.max ?? 0
 }
+
+// ---------------------------------------------------------------------------
+// Contract-driven capability projection (primary path).
+// capabilityFor() above is retained ONLY as a fallback for models that publish
+// no operation_contracts.
+// ---------------------------------------------------------------------------
+
+/**
+ * Map a model's image generation contract onto the composer's capability shape.
+ * - size enum in pixels → exact pixel-derived ratios & resolutions;
+ * - size value_format tier → 1K/1.5K/2K/3K/4K buckets restricted to SizeTiers (mapped to 1024/1536/2048);
+ * - image param with max_items=0 or absent when hidden → maxRefs = 0;
+ * - maxRefs unknown (param present, max_items undefined) → 0 refs on file multipart fallback,
+ *   while contract JSON image[] mode still allows refs (caller checks image param existence separately).
+ */
+export function capabilityFromContract(
+  view: import('@/lib/operation-contracts').OperationContractSummary
+): ModelImageCapability {
+  const sizeParam = view.params?.size
+  const imageParam = view.params?.image
+  const nParam = view.params?.n
+  const ratioParam = view.params?.aspect_ratio
+
+  let ratios: string[] = [...ALL_RATIOS]
+  let resolutions: string[] = [...ALL_RES]
+
+  // Ratios from explicit aspect_ratio enum if declared.
+  if (ratioParam?.enum && ratioParam.enum.length > 0) {
+    const allowed = ratioParam.enum
+      .filter((v): v is string => typeof v === 'string')
+      .map((r) => (RATIOS.some((x) => x.id === r) ? r : null))
+      .filter((r): r is string => r !== null)
+    if (allowed.length > 0) ratios = allowed
+  } else if (sizeParam?.enum && sizeParam.enum.length > 0) {
+    const values = sizeParam.enum.filter((v): v is string => typeof v === 'string')
+    const pixelValues = values
+      .map((v) => {
+        const m = /^(\d+)x(\d+)$/.exec(v)
+        return m ? { w: Number(m[1]), h: Number(m[2]) } : null
+      })
+      .filter((x): x is { w: number; h: number } => x !== null && x.w > 0 && x.h > 0)
+
+    if (pixelValues.length > 0) {
+      // Match each enum pixel size against RATIOS by its TRUE aspect ratio (w/h), not sizeFor() rounding.
+      const matchedRatios = new Set<string>()
+      for (const { w, h } of pixelValues) {
+        const actualAr = w / h
+        for (const r of RATIOS) {
+          if (r.auto) continue
+          if (Math.abs(actualAr - r.ar) / actualAr < 0.03) matchedRatios.add(r.id)
+        }
+      }
+      // Pixel enum is a closed domain: only offer ratios the enum can produce (plus auto if size is optional).
+      ratios = RATIOS.filter((r) => !r.auto && matchedRatios.has(r.id)).map((r) => r.id)
+      if (!sizeParam.required) ratios = ['auto', ...ratios]
+      if (ratios.length === 0 && !sizeParam.required) ratios = ['auto']
+      // Resolutions from actual pixel areas.
+      const resIds = new Set<string>()
+      for (const { w, h } of pixelValues) {
+        const area = w * h
+        resIds.add(area <= 900 * 900 ? '768' : area <= 1250 * 1250 ? '1024' : area <= 1750 * 1750 ? '1536' : '2048')
+      }
+      resolutions = ALL_RES.filter((id) => resIds.has(id))
+    } else {
+      // Tier presets (e.g. 1K, 1.5K, 2K, 4K): map to closest available area bucket and keep ALL_RATIOS.
+      const mappedRes: string[] = []
+      for (const v of values) {
+        const upper = v.toUpperCase()
+        if (upper === '1K') mappedRes.push('1024')
+        else if (upper === '1.5K') mappedRes.push('1536')
+        else if (upper === '2K') mappedRes.push('2048')
+        else if (upper === '4K' || upper === '3K') mappedRes.push('2048')
+      }
+      if (mappedRes.length > 0) {
+        resolutions = ALL_RES.filter((id) => mappedRes.includes(id))
+      }
+    }
+  }
+
+  // Reference image capacity (contract first; never invent ref support).
+  let maxRefs = 0
+  if (imageParam) {
+    if (imageParam.max_items !== undefined) {
+      maxRefs = imageParam.max_items
+    } else {
+      maxRefs = 16
+    }
+  }
+
+  const maxCount = view.async
+    ? 1
+    : nParam?.max !== undefined
+      ? Math.max(1, Math.floor(nParam.max))
+      : 4
+
+  return { ratios, resolutions, maxCount, maxRefs }
+}
+
+/** Primary lookup: contract first, name-pattern regex only when contract is missing. */
+export function capabilityForModel(
+  model: string,
+  contracts?: ReadonlyArray<import('@/lib/operation-contracts').OperationContractSummary>,
+  preferredOperations: readonly string[] = ['images.generate', 'video.ark.create']
+): ModelImageCapability {
+  if (contracts && contracts.length > 0) {
+    for (const op of preferredOperations) {
+      const found = contracts.find((c) => c.operation === op)
+      if (found) return capabilityFromContract(found)
+    }
+  }
+  return capabilityFor(model)
+}

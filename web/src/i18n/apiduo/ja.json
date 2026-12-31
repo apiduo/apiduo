@@ -2004,6 +2004,14 @@
     "Use SMS verification code": "SMS認証コードを使用",
     "Verify with linked WeChat": "連携済みのWeChatで確認",
     "WeChat linked": "WeChat連携済み",
-    "WeChat not linked": "WeChat未連携"
+    "WeChat not linked": "WeChat未連携",
+    "Sync / async": "同期/非同期",
+    "Contract extra parameters (JSON)": "コントラクトの追加パラメーター (JSON)",
+    "Execution capability constraint": "実行能力の制約",
+    "Returns a task ID to poll; delivers one result URL per async task": "タスクIDを返しポーリング。非同期タスクごとに結果URL 1件",
+    "Returns the result directly in the response": "レスポンスで直接結果を返却（ポーリング不要）",
+    "Async task": "非同期タスク",
+    "General reference (subject to model)": "一般的な参考（モデルによる）",
+    "Sync direct": "同期直接返却"
   }
 }

@@ -1,0 +1,725 @@
+package model
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strconv"
+	"time"
+
+	"gorm.io/gorm"
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/modelregistry"
+)
+
+// MCPMetadataProfileReader reads mcp_model_profiles without importing mcp (avoids a package cycle).
+type MCPMetadataProfileReader func(modelIDs []string) (map[string]MCPProfileSnapshot, error)
+
+type MCPProfileSnapshot struct {
+	Enabled        bool   `json:"enabled"`
+	Async          bool   `json:"async"`
+	Kind           string `json:"kind"`
+	MaxRefImages   *int   `json:"max_ref_images,omitempty"`
+	MaxPromptChars *int   `json:"max_prompt_chars,omitempty"`
+	Parameters     string `json:"parameters"`
+}
+
+var mcpProfileReader MCPMetadataProfileReader
+
+func RegisterMCPMetadataProfileReader(fn MCPMetadataProfileReader) {
+	mcpProfileReader = fn
+}
+
+type MetadataMigrationItem struct {
+	ModelID          int            `json:"model_id"`
+	ModelName        string         `json:"model_name"`
+	Kind             string         `json:"kind"`
+	Template         string         `json:"template"`
+	ExpectedRevision int64          `json:"expected_revision"`
+	CurrentDelta     map[string]any `json:"current_delta"`
+	FactsSummary     map[string]any `json:"facts_summary"`
+	MCPDeclared      map[string]any `json:"mcp_declared,omitempty"`
+	SuggestedDelta   map[string]any `json:"suggested_delta,omitempty"`
+	Status           string         `json:"status"` // clean | tighten_available | conflict | mcp_invalid
+	Reasons          []string       `json:"reasons,omitempty"`
+	RollbackPayload  map[string]any `json:"rollback_payload,omitempty"`
+}
+
+type MetadataMigrationPreview struct {
+	Total    int                     `json:"total"`
+	ByStatus map[string]int          `json:"by_status"`
+	Items    []MetadataMigrationItem `json:"items"`
+}
+
+type MetadataMigrationApplyItem struct {
+	ModelID          int            `json:"model_id"`
+	Template         string         `json:"template"`
+	Delta            map[string]any `json:"delta"`
+	ExpectedRevision int64          `json:"expected_revision"`
+}
+
+func PreviewMetadataMigration(filterModels []string) (*MetadataMigrationPreview, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	var models []Model
+	q := DB.Where("status = ? AND name_rule = ?", 1, NameRuleExact).Order("id")
+	if len(filterModels) > 0 {
+		// Explicit model list queries both primary and alias metadata rows by name (or numeric id).
+		ids := make([]string, 0, len(filterModels))
+		for _, n := range filterModels {
+			if _, err := strconv.Atoi(n); err == nil {
+				ids = append(ids, n)
+			}
+		}
+		if len(ids) > 0 {
+			q = q.Where("model_name IN ? OR id IN ?", filterModels, ids)
+		} else {
+			q = q.Where("model_name IN ?", filterModels)
+		}
+	} else {
+		q = q.Where("(alias_of = ? OR alias_of IS NULL)", "")
+	}
+	if err := q.Find(&models).Error; err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(models))
+	for _, m := range models {
+		names = append(names, m.ModelName)
+	}
+	mcpSnapshots := map[string]MCPProfileSnapshot{}
+	if mcpProfileReader != nil && len(names) > 0 {
+		loaded, err := mcpProfileReader(names)
+		if err != nil {
+			return nil, err
+		}
+		if loaded != nil {
+			mcpSnapshots = loaded
+		}
+	}
+
+	out := &MetadataMigrationPreview{ByStatus: map[string]int{}}
+	for i := range models {
+		m := &models[i]
+		if m.Kind == "tool" || isInternalAbilityName(m.ModelName) {
+			continue
+		}
+		item := previewOneModelMigration(m, mcpSnapshots[m.ModelName])
+		// Keep explicit requests visible (including clean items with template & facts summary);
+		// unfiltered scans skip clean rows so operators see actionable items only.
+		if item.Status == "clean" && len(filterModels) == 0 {
+			continue
+		}
+		out.Items = append(out.Items, item)
+		out.ByStatus[item.Status]++
+	}
+	out.Total = len(out.Items)
+	return out, nil
+}
+
+func previewOneModelMigration(m *Model, mcp MCPProfileSnapshot) MetadataMigrationItem {
+	item := MetadataMigrationItem{
+		ModelID: m.Id, ModelName: m.ModelName, Kind: m.Kind, CurrentDelta: map[string]any{}, FactsSummary: map[string]any{},
+	}
+	var row *ModelContract
+	if r, err := GetModelContract(m.Id); err == nil {
+		row = r
+	}
+	templateID := ""
+	if row != nil {
+		templateID = row.Template
+		item.ExpectedRevision = row.Revision
+		item.CurrentDelta = parseRawObject(row.Delta)
+		item.RollbackPayload = map[string]any{
+			"model_id": m.Id, "expected_revision": row.Revision, "template": row.Template, "delta": item.CurrentDelta,
+		}
+	} else {
+		evidence := ContractEvidenceFor(m.ModelName)
+		for _, c := range m.ContractCandidates(evidence) {
+			if c.Publishable {
+				templateID = c.TemplateID
+				break
+			}
+		}
+		if templateID == "" {
+			tpl, _ := modelregistry.DeriveTemplate(m.ContractEndpointTypes(evidence.SupportedTypes))
+			templateID = tpl.ID
+		}
+		if templateID == "" {
+			item.Status = "clean"
+			return item
+		}
+		item.RollbackPayload = map[string]any{
+			"model_id": m.Id, "expected_revision": 0, "template": templateID, "delta": map[string]any{},
+		}
+	}
+	item.Template = templateID
+	tpl, ok := modelregistry.GetTemplate(templateID)
+	if !ok {
+		item.Status = "clean"
+		return item
+	}
+
+	// 1. Plugin + gateway facts (already applied at runtime).
+	facts := contractModelFacts(m, tpl.Operation, ContractEvidenceFor(m.ModelName))
+	item.FactsSummary = summarizeFactsForPreview(facts)
+
+	// 2. Current effective contract.
+	baseDelta := modelregistry.Delta{}
+	if raw, err := common.Marshal(item.CurrentDelta); err == nil {
+		baseDelta, _ = modelregistry.DecodeDelta(raw)
+	}
+	eff, _, _ := modelregistry.ResolveForModel(tpl, baseDelta, facts)
+	if eff == nil {
+		item.Status = "clean"
+		return item
+	}
+
+	// 3. Compare MCP profile declarations against current effective constraints.
+	var mcpParams map[string]map[string]any
+	hasMCP := false
+	if strings.TrimSpace(mcp.Parameters) != "" {
+		_ = common.UnmarshalJsonStr(mcp.Parameters, &mcpParams)
+		hasMCP = len(mcpParams) > 0 || mcp.MaxRefImages != nil || mcp.MaxPromptChars != nil
+	}
+	if mcp.MaxRefImages != nil {
+		if mcpParams == nil {
+			mcpParams = map[string]map[string]any{}
+		}
+		mcpParams["image"] = map[string]any{"max_items": *mcp.MaxRefImages}
+	}
+	if mcp.MaxPromptChars != nil {
+		if mcpParams == nil {
+			mcpParams = map[string]map[string]any{}
+		}
+		mcpParams["prompt"] = map[string]any{"max_chars": *mcp.MaxPromptChars}
+	}
+	item.MCPDeclared = nil
+	if hasMCP {
+		item.MCPDeclared = map[string]any{}
+		for k, v := range mcpParams {
+			item.MCPDeclared[k] = v
+		}
+	}
+
+	suggested := map[string]any{}
+	suggestedParams := map[string]any{}
+	suggested["params"] = suggestedParams
+	var reasons []string
+	conflict := false
+	mcpInvalid := false
+
+	for name, mcpSpec := range mcpParams {
+		ep, exists := eff.Params[name]
+		if !exists {
+			// Parameter hidden or not in contract: MCP declaration is out of bounds (do not import).
+			mcpInvalid = true
+			reasons = append(reasons, fmt.Sprintf("MCP declares %q but contract/model facts do not support this parameter", name))
+			continue
+		}
+		patch := map[string]any{}
+		// Enum intersection (type-sensitive).
+		if rawEnum, hasEnum := mcpSpec["enum"]; hasEnum {
+			if enumList, ok := rawEnum.([]any); ok && len(enumList) > 0 {
+				// Check type consistency with parameter type.
+				validTyped := true
+				for _, v := range enumList {
+					if !paramTypeMatches(ep.Type, v) {
+						validTyped = false
+						break
+					}
+				}
+				if !validTyped {
+					mcpInvalid = true
+					reasons = append(reasons, fmt.Sprintf("MCP enum for %q contains values not matching %s", name, ep.Type))
+					continue
+				}
+				inter := intersectTypedEnum(ep, enumList)
+				if len(inter) == 0 {
+					mcpInvalid = true
+					reasons = append(reasons, fmt.Sprintf("MCP enum for %q has no overlap with supported values", name))
+					continue
+				}
+				if ep.Enum == nil || len(inter) < len(ep.Enum) {
+					patch["enum"] = inter
+				}
+			}
+		}
+		// max_items tightening.
+		if rawMI, ok := mcpSpec["max_items"].(float64); ok {
+			mi := int(rawMI)
+			if mi < 1 {
+				if name != "image" || mcp.MaxRefImages == nil {
+					mcpInvalid = true
+					reasons = append(reasons, fmt.Sprintf("MCP max_items for %q <= 0", name))
+					continue
+				}
+			}
+			if mi >= 1 && (ep.MaxItems == nil || mi < *ep.MaxItems) {
+				patch["max_items"] = mi
+			}
+		}
+		// max_chars tightening.
+		if rawMC, ok := mcpSpec["max_chars"].(float64); ok {
+			mc := int(rawMC)
+			if mc < 1 {
+				mcpInvalid = true
+				reasons = append(reasons, fmt.Sprintf("MCP max_chars for %q <= 0", name))
+				continue
+			}
+			if ep.MaxChars == nil || mc < *ep.MaxChars {
+				patch["max_chars"] = mc
+			}
+		}
+		if len(patch) > 0 {
+			// Only suggest fields allowed by Delta.UnmarshalJSON.
+			suggestedParams[name] = patch
+		}
+	}
+
+	if mcpInvalid {
+		item.Status = "mcp_invalid"
+		item.Reasons = reasons
+		item.SuggestedDelta = nil
+		return item
+	}
+	if len(suggestedParams) == 0 {
+		item.Status = "clean"
+		return item
+	}
+	// Validate suggested delta against the template before suggesting it.
+	merged := deepMergeMaps(item.CurrentDelta, suggested)
+	raw, _ := common.Marshal(merged)
+	d, issues := modelregistry.DecodeDelta(raw)
+	if len(issues) > 0 {
+		item.Status = "mcp_invalid"
+		item.Reasons = append(reasons, issues[0].Message)
+		return item
+	}
+	if issues := modelregistry.ValidateDelta(tpl, d); len(issues) > 0 {
+		item.Status = "conflict"
+		item.Reasons = append(reasons, issues[0].Message)
+		item.SuggestedDelta = suggested
+		return item
+	}
+	item.SuggestedDelta = suggested
+	// If this adds a brand-new constraint not already in current delta, mark tighten_available.
+	item.Status = "tighten_available"
+	if conflict {
+		item.Status = "conflict"
+	}
+	return item
+}
+
+func summarizeFactsForPreview(f modelregistry.ModelFacts) map[string]any {
+	out := map[string]any{"provenance": f.Provenance}
+	if len(f.AllowedEnums) > 0 {
+		out["allowed_enums"] = f.AllowedEnums
+	}
+	if len(f.MaxItems) > 0 {
+		out["max_items"] = f.MaxItems
+	}
+	if len(f.Max) > 0 {
+		out["max"] = f.Max
+	}
+	if f.AsyncOverride != nil {
+		out["async"] = *f.AsyncOverride
+	}
+	return out
+}
+
+func parseRawObject(raw string) map[string]any {
+	m := map[string]any{}
+	if strings.TrimSpace(raw) == "" {
+		return m
+	}
+	_ = common.UnmarshalJsonStr(raw, &m)
+	return m
+}
+
+func paramTypeMatches(t string, v any) bool {
+	switch t {
+	case "string":
+		_, ok := v.(string)
+		return ok
+	case "integer", "number":
+		_, ok := v.(float64)
+		return ok
+	case "boolean":
+		_, ok := v.(bool)
+		return ok
+	}
+	return true
+}
+
+func intersectTypedEnum(ep modelregistry.EffectiveParam, mcpEnum []any) []any {
+	out := make([]any, 0, len(mcpEnum))
+	seen := map[string]bool{}
+	for _, v := range mcpEnum {
+		raw, _ := common.Marshal(v)
+		key := string(raw)
+		if seen[key] {
+			continue
+		}
+		// Must be accepted by current effective param (which already intersected with facts).
+		allowed := true
+		if ep.Enum != nil {
+			found := false
+			for _, base := range ep.Enum {
+				br, _ := common.Marshal(base)
+				if string(br) == key {
+					found = true
+					break
+				}
+			}
+			allowed = found
+		}
+		if allowed {
+			seen[key] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func deepMergeMaps(base, patch map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range patch {
+		if subPatch, ok := v.(map[string]any); ok {
+			if subBase, ok := out[k].(map[string]any); ok {
+				out[k] = deepMergeMaps(subBase, subPatch)
+				continue
+			}
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// ApplyMetadataMigration validates all expected revisions first; if any item
+// conflicts, nothing is written and the full conflict list is returned.
+// ApplyMetadataMigration applies a batch of contract overrides atomically.
+// Every item is re-validated under optimistic lock INSIDE one transaction; any conflict
+// or invalid delta rolls back the entire batch (zero partial writes). Returns
+// rollback_items carrying post-commit revisions and previous deltas so callers can export
+// a one-click rollback request for ApplyMetadataMigration.
+type metadataBatchPreflightError struct{}
+
+func (e *metadataBatchPreflightError) Error() string { return "metadata batch preflight failed" }
+
+// ApplyMetadataMigration applies a batch of contract overrides atomically.
+// Every item is re-validated under optimistic lock INSIDE one transaction; any conflict
+// or invalid delta rolls back the entire batch (zero partial writes) and returns
+// (conflicts|validation) with err==nil so the controller can answer 409/400.
+// Infrastructure or database errors are NEVER swallowed — they are returned as err
+// so callers answer 5xx instead of a misleading 200 OK {"count":0}.
+func ApplyMetadataMigration(items []MetadataMigrationApplyItem) (applied []map[string]any, conflicts []map[string]any, validation []map[string]any, rollbackItems []MetadataMigrationApplyItem, err error) {
+	applied = []map[string]any{}
+	conflicts = []map[string]any{}
+	validation = []map[string]any{}
+	rollbackItems = []MetadataMigrationApplyItem{}
+	if len(items) == 0 {
+		return applied, conflicts, validation, rollbackItems, nil
+	}
+
+	txErr := metadataTransaction(func(tx *gorm.DB) error {
+		type prepared struct {
+			in       MetadataMigrationApplyItem
+			raw      string
+			rollback MetadataMigrationApplyItem
+		}
+		preparedItems := make([]prepared, 0, len(items))
+		seenModel := map[int]bool{}
+		for _, it := range items {
+			if it.ModelID <= 0 {
+				validation = append(validation, map[string]any{"model_id": it.ModelID, "error": "model_id must be positive"})
+				continue
+			}
+			if seenModel[it.ModelID] {
+				validation = append(validation, map[string]any{"model_id": it.ModelID, "error": "duplicate model_id in batch"})
+				continue
+			}
+			seenModel[it.ModelID] = true
+
+			// Verify model existence up front so non-existent model_ids are reported in validation
+			// rather than reaching the write phase without a distinguishable reason.
+			var modelCount int64
+			if cerr := tx.Model(&Model{}).Where("id = ?", it.ModelID).Count(&modelCount).Error; cerr != nil {
+				return cerr
+			}
+			if modelCount == 0 {
+				validation = append(validation, map[string]any{"model_id": it.ModelID, "error": "model not found"})
+				continue
+			}
+
+			cur, gerr := lockedContract(tx, it.ModelID)
+			if gerr != nil {
+				return gerr
+			}
+			var current *ModelContract
+			currentRev := int64(0)
+			if cur.Id != 0 {
+				current = &cur
+				currentRev = cur.activeRevision()
+			}
+			if currentRev != it.ExpectedRevision {
+				conflicts = append(conflicts, map[string]any{
+					"model_id": it.ModelID, "expected_revision": it.ExpectedRevision, "current_revision": currentRev,
+				})
+				continue
+			}
+			// Capture pre-batch rollback state (if previous active contract existed, restore it; else empty delta).
+			rollbackDelta := map[string]any{}
+			rollbackTpl := it.Template
+			if current != nil && current.Id != 0 && current.activeRevision() != 0 && current.Delta != "" {
+				rollbackDelta = parseRawObject(current.Delta)
+				rollbackTpl = current.Template
+			}
+
+			tplID := it.Template
+			if tplID == "" && current != nil {
+				tplID = current.Template
+			}
+			tpl, ok := modelregistry.GetTemplate(tplID)
+			if !ok {
+				validation = append(validation, map[string]any{"model_id": it.ModelID, "error": "TEMPLATE_NOT_FOUND", "template": tplID})
+				continue
+			}
+			if it.Delta == nil {
+				it.Delta = map[string]any{}
+			}
+			raw, merr := common.Marshal(it.Delta)
+			if merr != nil {
+				validation = append(validation, map[string]any{"model_id": it.ModelID, "error": merr.Error()})
+				continue
+			}
+			d, issues := modelregistry.DecodeDelta(raw)
+			if len(issues) > 0 {
+				validation = append(validation, map[string]any{"model_id": it.ModelID, "issues": issues})
+				continue
+			}
+			if issues := modelregistry.ValidateDelta(tpl, d); len(issues) > 0 {
+				validation = append(validation, map[string]any{"model_id": it.ModelID, "issues": issues})
+				continue
+			}
+			canon, _ := d.CanonicalJSON()
+			preparedItems = append(preparedItems, prepared{
+				in:       MetadataMigrationApplyItem{ModelID: it.ModelID, Template: tplID, Delta: it.Delta, ExpectedRevision: it.ExpectedRevision},
+				raw:      string(canon),
+				rollback: MetadataMigrationApplyItem{ModelID: it.ModelID, Template: rollbackTpl, Delta: rollbackDelta},
+			})
+		}
+		if len(conflicts) > 0 || len(validation) > 0 {
+			return &metadataBatchPreflightError{}
+		}
+
+		stagedApplied := make([]map[string]any, 0, len(preparedItems))
+		stagedRollback := make([]MetadataMigrationApplyItem, 0, len(preparedItems))
+		for i := range preparedItems {
+			p := &preparedItems[i]
+			saved, serr := saveModelContractTx(tx, p.in.ModelID, p.in.ExpectedRevision, p.in.Template, p.raw)
+			if serr != nil {
+				var conflictErr *ModelContractConflictError
+				if errors.As(serr, &conflictErr) {
+					conflicts = append(conflicts, map[string]any{
+						"model_id": p.in.ModelID, "expected_revision": p.in.ExpectedRevision, "current_revision": conflictErr.CurrentRevision,
+					})
+					return &metadataBatchPreflightError{}
+				}
+				var invalidErr *ModelContractInvalidError
+				if errors.As(serr, &invalidErr) || errors.Is(serr, ErrModelContractModelNotConcrete) || errors.Is(serr, ErrModelContractModelNotFound) {
+					validation = append(validation, map[string]any{"model_id": p.in.ModelID, "error": serr.Error()})
+					return &metadataBatchPreflightError{}
+				}
+				// Genuine DB failure: propagate as error, do NOT convert to 400/200.
+				return serr
+			}
+			stagedApplied = append(stagedApplied, map[string]any{
+				"model_id": saved.ModelId, "model_name": saved.ModelName, "template": saved.Template,
+				"previous_revision": p.in.ExpectedRevision, "revision": saved.Revision,
+			})
+			p.rollback.ExpectedRevision = saved.Revision
+			stagedRollback = append(stagedRollback, p.rollback)
+		}
+		applied = stagedApplied
+		rollbackItems = stagedRollback
+		return nil
+	})
+	if txErr != nil {
+		applied = []map[string]any{}
+		rollbackItems = []MetadataMigrationApplyItem{}
+		var preflight *metadataBatchPreflightError
+		if errors.As(txErr, &preflight) {
+			return applied, conflicts, validation, rollbackItems, nil
+		}
+		// DB/infrastructure error: return non-nil err so controller emits 500.
+		return applied, conflicts, validation, rollbackItems, txErr
+	}
+	if len(applied) == 0 {
+		return applied, conflicts, validation, rollbackItems, nil
+	}
+	RefreshPricing()
+	sort.Slice(applied, func(i, j int) bool {
+		a, _ := applied[i]["model_id"].(int)
+		b, _ := applied[j]["model_id"].(int)
+		return a < b
+	})
+	return applied, conflicts, validation, rollbackItems, nil
+}
+
+// MetadataHealthReport summarizes metadata health buckets for operators.
+type MetadataHealthReport struct {
+	Buckets map[string]int   `json:"buckets"`
+	Items   []map[string]any `json:"items"`
+	Total   int              `json:"total"`
+}
+
+// Canonical health buckets per unified metadata plan §3.3:
+//   - ready: has publishable contract, applicable core params carry facts or override source, no blocker/warn diagnostics;
+//   - needs_facts: template-only contract lacking core size/resolution/duration/max_ref_items facts;
+//   - needs_review: Outdated() or warn diagnostic or lifecycle warn/urgent;
+//   - misclassified: kind=tool with non-explicit generation/chat contracts, or kind=model with images.generate contract but no image-generation endpoint.
+var metadataHealthBuckets = []string{"ready", "needs_facts", "needs_review", "misclassified"}
+
+func MetadataHealthScan(filter string, limit, offset int) MetadataHealthReport {
+	report := MetadataHealthReport{Buckets: map[string]int{}, Items: []map[string]any{}}
+	for _, b := range metadataHealthBuckets {
+		report.Buckets[b] = 0
+	}
+	if DB == nil {
+		return report
+	}
+	var models []Model
+	DB.Select("id", "model_name", "endpoints", "kind", "capabilities", "input_modalities", "output_modalities", "context_length", "max_output_tokens", "status").
+		Where("status = ? AND name_rule = ? AND (alias_of = ? OR alias_of IS NULL)", 1, NameRuleExact, "").Order("id").Find(&models)
+	rows, _ := ListModelContracts()
+	contracts := make(map[int]*ModelContract, len(rows))
+	for i := range rows {
+		contracts[rows[i].ModelId] = &rows[i]
+	}
+	now := time.Now()
+	for i := range models {
+		m := &models[i]
+		if isInternalAbilityName(m.ModelName) {
+			continue
+		}
+		bucket := classifyMetadataHealth(m, contracts[m.Id], now)
+		report.Buckets[bucket]++
+		if filter != "" && filter != bucket {
+			continue
+		}
+		if report.Total < offset {
+			report.Total++
+			continue
+		}
+		report.Total++
+		if len(report.Items) >= limit {
+			continue
+		}
+		report.Items = append(report.Items, map[string]any{
+			"model_id": m.Id, "model_name": m.ModelName, "kind": m.Kind, "bucket": bucket,
+		})
+	}
+	return report
+}
+
+func classifyMetadataHealth(m *Model, rowPtr *ModelContract, now time.Time) string {
+	v := m.ContractOperations(rowPtr)
+	// misclassified checks (highest priority):
+	if m.Kind == "tool" {
+		for _, op := range v.Operations {
+			if op.Source != "contract" && (op.Operation == "images.generate" || op.Operation == "video.ark.create" || modelregistry.IsConversation(op.Operation)) {
+				return "misclassified"
+			}
+		}
+	}
+	if m.Kind != "tool" {
+		endpointTypes := m.ContractEndpointTypes(ContractEvidenceFor(m.ModelName).SupportedTypes)
+		hasImageEndpoint := slices.Contains(endpointTypes, string(constant.EndpointTypeImageGeneration))
+		for _, op := range v.Operations {
+			if op.Operation == "images.generate" && op.Evidence == "declared" && !hasImageEndpoint {
+				return "misclassified"
+			}
+		}
+	}
+
+	if rowPtr != nil && rowPtr.Outdated() {
+		return "needs_review"
+	}
+	if life := m.lifecycleStatusAt(now); life == "warn" || life == "urgent" {
+		return "needs_review"
+	}
+	needsFacts := false
+	hasWarn := false
+	for _, d := range v.Diagnostics {
+		if d.Severity == "warn" || d.Severity == "blocker" {
+			hasWarn = true
+		}
+	}
+	if hasWarn {
+		return "needs_review"
+	}
+	for _, op := range v.Operations {
+		switch op.Operation {
+		case "images.generate":
+			if op.Source == "contract" {
+				// Explicit operator-saved contract is intentional even if pixel facts absent.
+				continue
+			}
+			size, hasSize := op.Params["size"]
+			img, hasImg := op.Params["image"]
+			sizeReady := hasSize && (size.Source == "facts" || size.Source == "override")
+			refReady := (hasImg && (img.Source == "facts" || img.Source == "override")) || (!hasImg && imgUnrestrictedByFacts(v))
+			if !(sizeReady && refReady) {
+				needsFacts = true
+			}
+		case "video.ark.create":
+			res, hasRes := op.Params["resolution"]
+			dur, hasDur := op.Params["duration"]
+			resReady := (hasRes && (res.Source == "facts" || res.Source == "override")) || op.Source == "contract"
+			durReady := (hasDur && (dur.Source == "facts" || dur.Source == "override")) || op.Source == "contract"
+			if !(resReady && durReady) {
+				needsFacts = true
+			}
+		case "tools.search", "tools.fetch":
+			// Core param (query/url) always present on template; ready when contract exists.
+			continue
+		default:
+			// Other chat/embeddings/audio contracts: ready when an explicit contract exists or core capability facts declared.
+			if op.Source != "contract" && len(splitCSV(m.Capabilities)) == 0 && len(op.Params) == 0 {
+				needsFacts = true
+			}
+		}
+	}
+	if len(v.Operations) == 0 {
+		// No publishable contract at all: needs facts/backfill to derive one.
+		return "needs_facts"
+	}
+	if needsFacts {
+		return "needs_facts"
+	}
+	return "ready"
+}
+
+func imgUnrestrictedByFacts(v *ContractView) bool {
+	for _, d := range v.Diagnostics {
+		if d.Field == "params.image" {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Model) lifecycleStatusAt(now time.Time) string {
+	if life, ok := CurrentModelLifecycle(m.ModelName, now); ok {
+		return life.State
+	}
+	return ""
+}

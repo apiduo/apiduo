@@ -41,6 +41,8 @@ export interface PricingModel {
   billingMode: string
   /** 计费表达式，例如 `tier("base", fixed(0.2))`。 */
   billingExpr: string
+  /** 服务端契约投影（来自 /api/pricing 的 operation_contracts），Playground 优先消费它。 */
+  operationContracts?: import('@/lib/operation-contracts').OperationContractSummary[]
 }
 
 export interface PricingSnapshot {

@@ -1,10 +1,19 @@
 package modelregistry
 
 import (
+	"fmt"
 	"math"
 	"strings"
 )
 
+func fmtInt(v int) string { return fmt.Sprintf("%d", v) }
+
+// Example builds a representative request body for the contract.
+//
+// Optional parameters without a declared default are omitted so callers never
+// mistake "unset (follow upstream default)" for a filled value. Required
+// parameters always receive a type-correct value that satisfies constraints —
+// never a "..." placeholder.
 func Example(eff Effective, modelName string) map[string]any {
 	out := exampleFields(eff.Params)
 	if eff.ModelSelector == "body" {
@@ -27,36 +36,31 @@ func (p EffectiveParam) exampleValue() any {
 	switch {
 	case p.Default != nil:
 		return cloneValue(p.Default)
-	case p.example != nil && p.accepts(p.example) && (p.Enum == nil || inEnum(p.Enum, p.example)):
-		return cloneValue(p.example)
+	case p.Example != nil && p.acceptsEffectiveValue(p.Example):
+		return cloneValue(p.Example)
 	case len(p.Enum) > 0:
 		return cloneValue(p.Enum[0])
 	}
 	switch p.Type {
 	case "string":
-		n := 3
-		if p.MinChars != nil {
-			n = max(n, *p.MinChars)
-		}
-		if p.MaxChars != nil {
-			n = min(n, *p.MaxChars)
-		}
-		return strings.Repeat(".", n)
+		return p.stringExample()
 	case "boolean":
 		return false
 	case "object":
 		return exampleFields(p.Properties)
 	case "array":
-		values := []any{}
+		count := 0
 		if p.MinItems != nil {
-			item := EffectiveParam{Type: p.arrayItemType()}
-			for range *p.MinItems {
-				values = append(values, item.exampleValue())
-			}
+			count = max(count, *p.MinItems)
+		}
+		item := EffectiveParam{Type: p.arrayItemType()}
+		values := make([]any, 0, count)
+		for range count {
+			values = append(values, item.exampleValue())
 		}
 		return values
 	default:
-		value, _ := numeric(p.example)
+		value, _ := numeric(p.Example)
 		if p.Min != nil {
 			value = max(value, *p.Min)
 		}
@@ -64,11 +68,46 @@ func (p EffectiveParam) exampleValue() any {
 			value = min(value, *p.Max)
 		}
 		if p.Type == "integer" {
-			if value == 0 {
-				return 0
-			}
 			return int64(math.Trunc(value))
 		}
 		return value
 	}
+}
+
+func (p EffectiveParam) stringExample() string {
+	s := "example"
+	switch {
+	case p.Semantic == "prompt":
+		s = "Describe what you want to create."
+	case p.Semantic == "query":
+		s = "search query"
+	case p.Semantic == "size" || p.ValueFormat == "pixels":
+		s = "1024x1024"
+	case p.ValueFormat == "tier":
+		s = "2K"
+	case p.Semantic == "aspect_ratio" || p.ValueFormat == "ratio":
+		s = "16:9"
+	case p.Semantic == "resolution":
+		s = "1080p"
+	case p.Semantic == "voice":
+		s = "alloy"
+	}
+	if p.Pattern != "" && strings.Contains(p.Pattern, "x") {
+		s = "1024x1024"
+		if p.MinPixels != nil {
+			area := int64(1024 * 1024)
+			if area < *p.MinPixels {
+				side := int(math.Ceil(math.Sqrt(float64(*p.MinPixels))))
+				s = fmtInt(side) + "x" + fmtInt(side)
+			}
+		}
+	}
+	if p.MinChars != nil && len([]rune(s)) < *p.MinChars {
+		s = strings.Repeat("a", *p.MinChars)
+	}
+	if p.MaxChars != nil {
+		runes := []rune(s)
+		s = string(runes[:min(len(runes), max(1, *p.MaxChars))])
+	}
+	return s
 }

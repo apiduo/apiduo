@@ -51,8 +51,28 @@ func schemaProperties(params map[string]EffectiveParam) map[string]any {
 		if p.Default != nil {
 			prop["default"] = p.Default
 		}
-		if p.Enum != nil {
+		if len(p.Enum) > 0 && p.EnumOpen {
+			enumSchema := map[string]any{"enum": p.Enum}
+			patternSchema := map[string]any{"type": "string"}
+			if p.Pattern != "" {
+				patternSchema["pattern"] = p.Pattern
+			}
+			if p.MaxChars != nil {
+				patternSchema["maxLength"] = *p.MaxChars
+			}
+			delete(prop, "type")
+			delete(prop, "pattern")
+			delete(prop, "minLength")
+			delete(prop, "maxLength")
+			prop["anyOf"] = []any{enumSchema, patternSchema}
+		} else if p.Enum != nil {
 			prop["enum"] = p.Enum
+		}
+		if p.Pattern != "" && !p.EnumOpen {
+			prop["pattern"] = p.Pattern
+		}
+		if p.Example != nil {
+			prop["examples"] = []any{p.Example}
 		}
 		if p.Note != "" {
 			prop["description"] = p.Note
@@ -62,6 +82,9 @@ func schemaProperties(params map[string]EffectiveParam) map[string]any {
 	return props
 }
 
+// MCPParameters projects effective parameters into MCP model card parameter specs.
+// Keys mirror modelregistry field names plus "type" and "semantic" so callers do not
+// have to guess types; legacy consumers ignore unknown keys.
 func MCPParameters(eff Effective) map[string]any {
 	return mcpFields(eff.Params)
 }
@@ -69,7 +92,46 @@ func MCPParameters(eff Effective) map[string]any {
 func mcpFields(params map[string]EffectiveParam) map[string]any {
 	out := make(map[string]any, len(params))
 	for name, p := range params {
-		param := map[string]any{"required": p.Required}
+		param := map[string]any{"type": p.Type, "required": p.Required}
+		if p.ItemType != "" {
+			param["item_type"] = p.arrayItemType()
+		}
+		if p.Semantic != "" {
+			param["semantic"] = p.Semantic
+		}
+		if p.ValueFormat != "" {
+			param["value_format"] = p.ValueFormat
+		}
+		if p.Pattern != "" {
+			param["pattern"] = p.Pattern
+		}
+		if p.UIControl != "" {
+			param["ui_control"] = p.UIControl
+		}
+		if p.EnumOpen {
+			param["enum_open"] = true
+		}
+		if p.MinPixels != nil {
+			param["min_pixels"] = *p.MinPixels
+		}
+		if p.MaxPixels != nil {
+			param["max_pixels"] = *p.MaxPixels
+		}
+		if p.MaxAspectRatio != nil {
+			param["max_aspect_ratio"] = *p.MaxAspectRatio
+		}
+		if p.MinSidePixels != nil {
+			param["min_side_pixels"] = *p.MinSidePixels
+		}
+		if p.MaxSidePixels != nil {
+			param["max_side_pixels"] = *p.MaxSidePixels
+		}
+		if len(p.EnumLabels) > 0 {
+			param["enum_labels"] = p.EnumLabels
+		}
+		if p.Example != nil {
+			param["example"] = p.Example
+		}
 		if p.Type == "object" {
 			param["properties"] = mcpFields(p.Properties)
 		}

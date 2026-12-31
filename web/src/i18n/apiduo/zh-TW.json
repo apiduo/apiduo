@@ -2004,6 +2004,14 @@
     "Use SMS verification code": "改用簡訊驗證碼",
     "Verify with linked WeChat": "使用已綁定微信掃碼驗證",
     "WeChat linked": "微信已绑定",
-    "WeChat not linked": "微信未绑定"
+    "WeChat not linked": "微信未绑定",
+    "Sync / async": "同步/非同步",
+    "Contract extra parameters (JSON)": "契約擴展參數（JSON）",
+    "Execution capability constraint": "執行能力約束",
+    "Returns a task ID to poll; delivers one result URL per async task": "回傳任務 ID 供輪詢；每個非同步任務交付 1 個結果網址",
+    "Returns the result directly in the response": "回應中直接回傳結果，無需輪詢",
+    "Async task": "非同步任務",
+    "General reference (subject to model)": "通用參考（以實際模型為準）",
+    "Sync direct": "同步直出"
   }
 }

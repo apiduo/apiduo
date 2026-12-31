@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -34,7 +34,12 @@ import type { BillingLedger } from '../hooks/use-billing-ledger'
 import { editImages, generateImages } from '../image/api'
 import type { RequestMeta } from '../lib/request-meta'
 import type { PlaygroundMode } from '../types'
-import { capabilityFor, sizeFor } from './capabilities'
+import {
+  selectDefaultContract,
+} from '../lib/contract-form'
+import { submitImageByContract } from '../lib/contract-submit'
+import { snapSizeToContract } from '../lib/contract-form'
+import { capabilityForModel, sizeFor } from './capabilities'
 import { Composer } from './composer'
 import { ExamplesShelf } from './examples'
 import { ResultCard } from './result-card'
@@ -170,11 +175,34 @@ export function ImageStage({
     (target: string) => findModel(ledger.pricing, target)?.description || null,
     [ledger.pricing]
   )
+  const contractsOf = useCallback(
+    (target: string) => findModel(ledger.pricing, target)?.operationContracts,
+    [ledger.pricing]
+  )
+  const modelCapability = useCallback(
+    (target: string) =>
+      capabilityForModel(target, contractsOf(target), ['images.generate']),
+    [contractsOf]
+  )
+  const activeContract = selectDefaultContract(
+    contractsOf(model),
+    ['images.generate']
+  )
   /* 加入时过滤非图片并按容量截断：多选 12 张而容量 10 时，静默丢 2 张
      比 400 报错更糟——但要在标签上写清「已满」，所以丢在入口而不是请求里。 */
+  const [extraParamsText, setExtraParamsText] = useState('')
+  const [extraParamsError, setExtraParamsError] = useState<string | null>(null)
+  const extraParamFields = useMemo(() => {
+    if (!activeContract) return []
+    return Object.keys(activeContract.params ?? {}).filter(
+      (k) =>
+        !['model', 'prompt', 'size', 'quality', 'n', 'image', 'response_format'].includes(k)
+    )
+  }, [activeContract])
+
   const addRefFiles = useCallback(
     (files: File[]) => {
-      const cap = capabilityFor(model).maxRefs
+      const cap = modelCapability(model).maxRefs
       if (cap <= 0) return
       setRefNote('')
       setRefs((prev) => {
@@ -197,7 +225,7 @@ export function ImageStage({
         ]
       })
     },
-    [model]
+    [model, modelCapability]
   )
   const removeRef = useCallback((id: string) => {
     setRefNote('')
@@ -218,7 +246,7 @@ export function ImageStage({
   // 容量 0 也要裁——不收参考图的模型不能让请求带着 multipart 出门。
   useEffect(() => {
     if (!model) return
-    const cap = capabilityFor(model).maxRefs
+    const cap = modelCapability(model).maxRefs
     const prev = liveRefs.current
     if (prev.length <= cap) return
     const dropped = prev.length - cap
@@ -236,7 +264,7 @@ export function ImageStage({
             n: dropped,
           })
     )
-  }, [model, t])
+  }, [model, modelCapability, t])
   useEffect(
     () => () => {
       for (const item of liveRefs.current) URL.revokeObjectURL(item.url)
@@ -279,7 +307,10 @@ export function ImageStage({
       setRefNote('')
 
       const id = `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-      const size = sizeFor(input.ratio, input.resolution)
+      const contractSize = activeContract
+        ? sizeFromContract(activeContract, input.ratio, input.resolution)
+        : undefined
+      const size = contractSize ?? sizeFor(input.ratio, input.resolution)
 
       inFlight.current += 1
       setRuns((prev) => [
@@ -303,8 +334,35 @@ export function ImageStage({
       try {
         // 有参考图走编辑入口（multipart，与对外 /v1/images/edits 同构），
         // 没有走 generations（JSON）。响应形状相同，下游解析共用。
-        const result =
-          input.files.length > 0
+        let parsedExtra: Record<string, unknown> | undefined
+        if (activeContract && extraParamFields.length > 0 && extraParamsText.trim()) {
+          try {
+            const parsed: unknown = JSON.parse(extraParamsText)
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              throw new Error('Custom contract parameters must be a JSON object')
+            }
+            parsedExtra = parsed as Record<string, unknown>
+            setExtraParamsError(null)
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Invalid JSON'
+            setExtraParamsError(msg)
+            throw new Error(`Contract parameters JSON invalid: ${msg}`)
+          }
+        } else {
+          setExtraParamsError(null)
+        }
+        const result = activeContract
+          ? await submitImageByContract({
+              view: activeContract,
+              model,
+              group,
+              prompt: trimmed,
+              n: activeContract.async ? 1 : Math.min(input.count, modelCapability(model).maxCount),
+              size: size,
+              extra: parsedExtra,
+              files: input.files,
+            })
+          : input.files.length > 0
             ? await editImages({
                 model,
                 group,
@@ -379,7 +437,7 @@ export function ImageStage({
         })
       }
     },
-    [group, ledger, model, saturated, setRuns]
+    [activeContract, extraParamFields, extraParamsText, group, ledger, model, saturated, setRuns]
   )
 
   const submit = useCallback(() => {
@@ -408,7 +466,10 @@ export function ImageStage({
   // picker, is what keeps an invalid pair from ever reaching the wire.
   // 渲染期直接归位，避免先用失效组合渲染一帧；只在取值确实变化时才 setState。
   if (model) {
-    const capability = capabilityFor(model)
+    const capability = modelCapability(model)
+    if (count > capability.maxCount) {
+      setCount(capability.maxCount)
+    }
     const nextRatio = capability.ratios.includes(ratio)
       ? ratio
       : (capability.ratios[0] ?? '1:1')
@@ -498,6 +559,23 @@ export function ImageStage({
         </div>
       </div>
 
+      {activeContract && extraParamFields.length > 0 ? (
+        <div className='mx-auto mb-2 w-full max-w-3xl px-4 text-xs'>
+          <label className='text-muted-foreground mb-1 block'>
+            {t('Contract extra parameters (JSON)')}: {extraParamFields.join(', ')}
+          </label>
+          <textarea
+            className='border-input bg-background w-full rounded border px-2 py-1 font-mono text-xs'
+            rows={2}
+            value={extraParamsText}
+            onChange={(e) => setExtraParamsText(e.target.value)}
+            placeholder='{"seed": 42}'
+          />
+          {extraParamsError ? (
+            <p className='text-destructive mt-1'>{extraParamsError}</p>
+          ) : null}
+        </div>
+      ) : null}
       <Composer
         busy={saturated}
         cap={IMAGE_CONCURRENCY}
@@ -529,6 +607,8 @@ export function ImageStage({
         onGroupChange={onGroupChange}
         onModeChange={onModeChange}
         refs={refs}
+        refCap={activeContract ? modelCapability(model).maxRefs : undefined}
+        maxCountOverride={activeContract ? modelCapability(model).maxCount : undefined}
         refNote={refNote}
         onAddRefs={addRefFiles}
         onRemoveRef={removeRef}
@@ -539,4 +619,48 @@ export function ImageStage({
       />
     </div>
   )
+}
+
+function sizeFromContract(
+  view: import('@/lib/operation-contracts').OperationContractSummary,
+  ratio: string,
+  resolutionId: string
+): string | undefined {
+  const sizeParam = view.params?.size
+  if (ratio === 'auto' && !sizeParam?.required) return undefined
+  if (!sizeParam) return sizeFor(ratio, resolutionId)
+  if (sizeParam.value_format === 'tier' && sizeParam.enum && sizeParam.enum.length > 0) {
+    const tiers = sizeParam.enum.filter((v): v is string => typeof v === 'string')
+    if (tiers.length > 0) {
+      const desired =
+        resolutionId === '1536' ? '1.5K'
+        : resolutionId === '2048' ? '2K'
+        : resolutionId === '768' ? '1K'
+        : '1K'
+      if (tiers.includes(desired)) return desired
+      const targetNum = parseFloat(desired)
+      const sorted = [...tiers].sort(
+        (a, b) => Math.abs(parseFloat(a) - targetNum) - Math.abs(parseFloat(b) - targetNum)
+      )
+      return sorted[0]
+    }
+  }
+  const tierLabel =
+    resolutionId === '1536' ? '1.5K' : resolutionId === '2048' ? '2K' : resolutionId === '768' ? '1K' : '1K'
+  const field = {
+    key: 'size',
+    type: 'string' as const,
+    control: 'size_picker' as const,
+    label: 'size',
+    required: false,
+    conditional: false,
+    defaultEnabled: true,
+    enum: sizeParam.enum,
+    enumOpen: sizeParam.enum_open,
+    valueFormat: sizeParam.value_format,
+    minPixels: sizeParam.min_pixels,
+    maxPixels: sizeParam.max_pixels,
+    source: sizeParam.source,
+  }
+  return snapSizeToContract(field, ratio, tierLabel).value
 }

@@ -88,7 +88,9 @@ jobs:
     name: Frontend typecheck and test
     if: github.event.action != 'closed' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # APIDUO:ci-coverage:BEGIN
+    timeout-minutes: 20
+    # APIDUO:ci-coverage:END
     defaults:
       run:
         working-directory: web
@@ -108,6 +110,10 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # APIDUO:ci-coverage:BEGIN
+      - name: Generate react-icons buckets for typecheck
+        run: node scripts/generate-react-icons.mjs
+      # APIDUO:ci-coverage:END
       - name: Typecheck
         run: bun check -b
 

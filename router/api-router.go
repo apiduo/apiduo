@@ -528,4 +528,5 @@ func SetApiRouter(router *gin.Engine) {
 		}
 	}
 }
+
 /* APIDUO:legacy-unmarked:END */

@@ -151,6 +151,8 @@ export type OperationParameterRow = {
   constraints: string[]
   note: string
   source: OperationParam['source']
+  enumValues?: unknown[]
+  enumLabels?: Record<string, Record<string, string>>
 }
 
 function constraints(
@@ -229,6 +231,8 @@ export function parameterRows(
         constraints: values,
         note: spec.note ? translateServerText(t, spec.note) : '',
         source: spec.source,
+        enumValues: spec.enum,
+        enumLabels: spec.enum_labels,
       })
     }
   }

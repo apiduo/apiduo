@@ -9,4 +9,7 @@ func init() {
 	accessTokenRouteRules["GET /api/apiduo/model-authoring/gaps"] = accessTokenScopeRule("model:read")
 	accessTokenRouteRules["GET /api/apiduo/model-authoring/guide"] = accessTokenScopeRule("model:read")
 	accessTokenRouteRules["POST /api/models/upsert"] = accessTokenScopeRule("model:write")
+	accessTokenRouteRules["POST /api/apiduo/model-contracts/migrate-preview"] = accessTokenScopeRule("model:read")
+	accessTokenRouteRules["POST /api/apiduo/model-contracts/migrate-apply"] = accessTokenScopeRule("model:write")
+	accessTokenRouteRules["GET /api/apiduo/model-catalog"] = accessTokenAnyRule
 }

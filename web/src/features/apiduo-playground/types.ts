@@ -62,4 +62,8 @@ export interface VideoTask {
   /** 这一笔是否带首帧 / 尾帧。复制 cURL 要据此还原 content 里的两个 role。 */
   hasFirstFrame?: boolean
   hasLastFrame?: boolean
+  /** 契约轮询入口地址（例如 /pg/contract/ark-tasks/<id>）；缺省走旧 /pg/video/generations。 */
+  pollUrl?: string
+  /** 契约提交返回的上游/服务端任务号。本地账本键 id 保持不变，避免轮询重挂与结算漏记。 */
+  remoteTaskId?: string
 }

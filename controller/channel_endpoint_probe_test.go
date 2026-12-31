@@ -564,24 +564,47 @@ func TestProbeSavedChannelFallsBackToExplicitRouteAuth(t *testing.T) {
 func TestProbeRedactsKeyFromResponseSnippet(t *testing.T) {
 	setupProbeDB(t)
 	const secret = "sk/leak+key"
-	server, _ := newProbeTestServer(t, func(w http.ResponseWriter, _ *http.Request, _ string) {
+	chatReleased := make(chan struct{})
+	server, _ := newProbeTestServer(t, func(w http.ResponseWriter, r *http.Request, path string) {
+		// Deterministic ordering without touching production code:
+		// non-chat endpoints hold until the chat probe's 401 triggers parent context cancellation.
+		// That makes chat ALWAYS produce auth_failed (with redacted detail) and siblings skipped.
+		if !strings.Contains(path, "/chat/completions") {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-chatReleased:
+			}
+		}
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(fmt.Sprintf(
 			`{"error":{"message":"Incorrect API key provided: %s (encoded %s)"}}`,
 			secret, url.QueryEscape(secret),
 		)))
 	})
+	defer close(chatReleased)
+
 	response, raw := callProbeDraft(t, probeEndpointsRequest{BaseURL: &server.URL, Key: secret})
 	require.True(t, response.Success, response.Message)
 	chat := response.Data.Endpoints[probeEndpointKeyChat]
-	assert.Equal(t, probeStateAuthFailed, chat.State)
+	require.Equal(t, probeStateAuthFailed, chat.State, "chat endpoint must be the deterministic auth-failed probe")
 	assert.Contains(t, chat.Detail, "[REDACTED]")
 	assert.Contains(t, chat.DetailSnippet, "[REDACTED]")
 	assert.Equal(t, probeDetailAuthenticationFailed, chat.DetailCode)
+	assert.Contains(t, chat.Detail, "Incorrect API key provided")
 	assert.NotContains(t, chat.Detail, "leak")
 	assert.NotContains(t, chat.Detail, url.QueryEscape(secret))
+	// Every non-chat endpoint must be skipped after the first 401 and never leak credentials.
+	for key, ep := range response.Data.Endpoints {
+		if key == probeEndpointKeyChat {
+			continue
+		}
+		assert.Equal(t, probeStateSkipped, ep.State, "non-chat endpoint %s must be skipped after auth failure", key)
+		assert.NotContains(t, ep.Detail, "leak")
+		assert.NotContains(t, ep.DetailSnippet, "leak")
+		assert.NotContains(t, ep.Detail, url.QueryEscape(secret))
+	}
 	assert.NotContains(t, raw, "leak", "the leaked key must not reach the console response")
-	assert.True(t, strings.Contains(chat.Detail, "Incorrect API key provided"))
 }
 
 func decodeAuditParam(t *testing.T, params model.AuditFields, key string, target any) {

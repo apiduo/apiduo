@@ -1,8 +1,11 @@
 package mcp
 
 import (
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/QuantumNous/new-api/pkg/modelregistry"
 )
 
 // modelView 是工具层看到的能力视图。
@@ -27,22 +30,40 @@ type modelView struct {
 	Priority       int
 	// Version 是行级乐观锁版本，只用于算能力清单的目录版本，不进 model_card。
 	Version int64
+
+	// SummaryOverride / CostOverride are operator governance overrides; empty uses contract/catalog defaults.
+	SummaryOverride string
+	CostOverride    string
+	Enabled         bool
+
+	// Contract projection fields (populated from ResolveModelSpec via OperationContracts).
+	HasContract           bool
+	ContractOp            string
+	ContractPath          string
+	ContractMethod        string
+	ContractModelSelector string
+	ContractSummary       *modelregistry.ContractSummary
+	SemanticParams        map[string]string
+	InputSchema           map[string]any
 }
 
 func viewFromProfile(p ModelProfile) modelView {
 	v := modelView{
-		ID:             p.ModelId,
-		Kind:           p.Kind,
-		Transport:      p.Kind,
-		Async:          p.Async,
-		MaxRefImages:   p.MaxRefImages,
-		MaxRefVideos:   p.MaxRefVideos,
-		MaxPromptChars: p.MaxPromptChars,
-		Params:         ParseSpecs(p.Parameters),
-		Summary:        p.Summary,
-		Cost:           p.Cost,
-		Priority:       p.Priority,
-		Version:        p.Version,
+		ID:              p.ModelId,
+		Kind:            p.Kind,
+		Transport:       p.Kind,
+		Async:           p.Async,
+		MaxRefImages:    p.MaxRefImages,
+		MaxRefVideos:    p.MaxRefVideos,
+		MaxPromptChars:  p.MaxPromptChars,
+		Params:          ParseSpecs(p.Parameters),
+		Summary:         p.Summary,
+		Cost:            p.Cost,
+		Priority:        p.Priority,
+		Version:         p.Version,
+		SummaryOverride: p.Summary,
+		CostOverride:    p.Cost,
+		Enabled:         p.Enabled,
 	}
 	if p.Tags != "" {
 		for _, t := range strings.Split(p.Tags, ",") {
@@ -51,7 +72,37 @@ func viewFromProfile(p ModelProfile) modelView {
 			}
 		}
 	}
+	v.enrichFromContract()
 	return v
+}
+
+// enrichFromContract overlays the model's live contract onto the governance profile.
+// Profiles whose model has no contract keep their declared parameters as fallback,
+// with explicit deprecation diagnostics only in admin views.
+func (v *modelView) enrichFromContract() {
+	summary, found, cost, modelDesc := findPricingSummary(v.ID, v.Kind)
+	if found {
+		applyContractToView(v, summary, cost, modelDesc)
+		eff := effectiveParamsForView(*v)
+		// Compile single-model JSON Schema (business parameters strict).
+		schema := modelregistry.JSONSchema(eff)
+		schema["additionalProperties"] = false
+		// Strip model from required/properties when model_selector != body (agent never sends it).
+		props, _ := schema["properties"].(map[string]any)
+		delete(props, "model")
+		if req, ok := schema["required"].([]string); ok {
+			filtered := slices.DeleteFunc(slices.Clone(req), func(s string) bool { return s == "model" })
+			schema["required"] = filtered
+		}
+		v.InputSchema = schema
+		return
+	}
+	if v.SummaryOverride != "" {
+		v.Summary = v.SummaryOverride
+	}
+	if v.CostOverride != "" {
+		v.Cost = v.CostOverride
+	}
 }
 
 // card 是 models.list 返回的单条画像。字段命名对齐 MCP 契约 v4，
@@ -62,14 +113,7 @@ func (m modelView) card() map[string]any {
 		exec["task"] = "async"
 	}
 	out := map[string]any{
-		"id": m.ID,
-		// 管理 API 的字段叫 model_id，这里补一份同义键：agent 从 models.list
-		// 拿到 id 之后去调 /profiles/by-model?model_id= 是最常见的接法，
-		// 两个接口用不同名字只会让人多踩一次 404。id 保留，不动既有契约。
-		"model_id":  m.ID,
-		"object":    "model",
-		"kind":      m.Kind,
-		"execution": exec,
+		"id": m.ID, "model_id": m.ID, "object": "model", "kind": m.Kind, "execution": exec,
 	}
 	if m.Summary != "" {
 		out["summary"] = m.Summary
@@ -84,6 +128,9 @@ func (m modelView) card() map[string]any {
 	if m.MaxRefImages != nil {
 		input["max_reference_images"] = *m.MaxRefImages
 	}
+	if m.MaxRefVideos != nil {
+		input["max_reference_videos"] = *m.MaxRefVideos
+	}
 	if m.MaxPromptChars != nil {
 		input["max_prompt_chars"] = *m.MaxPromptChars
 	}
@@ -92,6 +139,19 @@ func (m modelView) card() map[string]any {
 	}
 	if len(m.Params) > 0 {
 		out["parameters"] = m.Params
+	}
+	if m.InputSchema != nil {
+		out["input_schema"] = m.InputSchema
+	}
+	if m.HasContract && m.ContractSummary != nil {
+		out["operation"] = m.ContractSummary.Operation
+		out["method"] = m.ContractSummary.Method
+		out["path"] = m.ContractSummary.Path
+		out["model_selector"] = m.ContractSummary.ModelSelector
+		if m.ContractSummary.ExecutionPolicy != nil {
+			out["execution_policy"] = m.ContractSummary.ExecutionPolicy
+		}
+		out["verified"] = m.ContractSummary.Verified
 	}
 	return out
 }

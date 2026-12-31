@@ -71,7 +71,7 @@ func TestContractTemplates(t *testing.T) {
 	require.Empty(t, issues)
 	assert.True(t, eff.Async)
 	assert.Equal(t, "/v1/contents/generations/tasks/{id}", eff.AsyncOperation.Poll.Path)
-	assert.Equal(t, []any{}, Example(*eff, "a")["content"])
+	assert.Equal(t, []any{map[string]any{"type": "text", "text": "A small boat drifting across a quiet lake at sunrise."}}, Example(*eff, "a")["content"])
 	assert.Equal(t, "object", JSONSchema(*eff)["properties"].(map[string]any)["content"].(map[string]any)["items"].(map[string]any)["type"])
 	search, ok := DeriveTemplate([]string{"deepseek-tools-search"})
 	require.True(t, ok)
@@ -138,8 +138,8 @@ func TestContractStrictDecode(t *testing.T) {
 		{`{"price":2}`, "price"},
 		{`{"Async":false}`, "Async"},
 		{`{"limits":{"extra":1}}`, "limits.extra"},
-		{`{"params":{"n":{"example":4}}}`, "params.n.example"},
-		{`{"params":{"n":{"typo":4}}}`, "params.n.typo"},
+		{`{"params":{"n":{"typo2":4}}}`, "params.n.typo2"},
+		{`{"params":{"n":{"pattern":"^\\d+$"}}}`, "params.n.pattern"},
 		{`{"params":{"image":{"item_type":"number"}}}`, "params.image.item_type"},
 		{`{"params":{"tags":{"type":"array","item_type":null}}}`, "params.tags.item_type"},
 	} {
@@ -264,18 +264,19 @@ func TestContractProjections(t *testing.T) {
 	encoded, err := common.Marshal(eff)
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `"required":false`)
-	assert.NotContains(t, string(encoded), `"example"`)
+	assert.Contains(t, string(encoded), `"example"`)
+	assert.Equal(t, "A serene koi pond at sunset.", eff.Params["prompt"].Example)
 	schema := JSONSchema(*eff)
 	assert.Equal(t, "https://json-schema.org/draft/2020-12/schema", schema["$schema"])
 	props := schema["properties"].(map[string]any)
-	assert.Equal(t, map[string]any{"minimum": 2.0, "maximum": 4.0, "description": "Count", "type": "integer", "default": 3.0}, props["n"])
+	assert.Equal(t, map[string]any{"minimum": 1.0, "maximum": 1.0, "description": "Count", "type": "integer", "default": float64(1)}, props["n"])
 	assert.Equal(t, 2000, props["prompt"].(map[string]any)["maxLength"])
 	assert.Equal(t, 2, props["image"].(map[string]any)["maxItems"])
 	assert.Equal(t, map[string]any{"type": "string"}, props["image"].(map[string]any)["items"])
-	assert.Equal(t, map[string]any{"min": 2.0, "max": 4.0, "note": "Count", "default": 3.0, "required": false}, MCPParameters(*eff)["n"])
+	assert.Equal(t, map[string]any{"type": "integer", "semantic": "n", "min": 1.0, "max": 1.0, "note": "Count", "default": float64(1), "required": false}, MCPParameters(*eff)["n"])
 	summary := SummaryFor(*eff, "demo")
 	assert.Equal(t, "image-generation", summary.EndpointType)
-	assert.Equal(t, map[string]any{"model": "demo", "prompt": "A serene koi pond at sunset.", "n": 3.0, "response_format": "url", "seed": 0, "flag": false, "label": "...", "toggle": false}, summary.Example)
+	assert.Equal(t, map[string]any{"model": "demo", "prompt": "A serene koi pond at sunset.", "n": float64(1), "response_format": "url", "seed": int64(0), "flag": false, "label": "example", "toggle": false}, summary.Example)
 	tpl.Params = map[string]ParamSpec{"model": tpl.Params["model"], "prompt": tpl.Params["prompt"], "a": {Type: "integer", Enum: []any{1, 2}}, "b": {Type: "array", MaxItems: new(2)}}
 	assert.Empty(t, ValidateDelta(tpl, Delta{Params: map[string]ParamSpec{"a": {Enum: []any{1.0}}}}))
 	assert.Equal(t, "RANGE_LOOSENS", ValidateDelta(tpl, Delta{Params: map[string]ParamSpec{"b": {MaxItems: new(3)}}})[0].Code)
@@ -304,7 +305,7 @@ func TestContractExampleConstraints(t *testing.T) {
 		template, name, spec string
 		want                 any
 	}{
-		{"images.generate", "prompt", `{"max_chars":5}`, "..."},
+		{"images.generate", "prompt", `{"max_chars":5}`, "Descr"},
 		{"audio.speech", "voice", `{"enum":["nova"]}`, "nova"},
 		{"audio.speech", "voice", `{"enum":["nova","alloy"]}`, "alloy"},
 		{"tools.search", "count", `{"required":true}`, int64(1)},
@@ -312,9 +313,9 @@ func TestContractExampleConstraints(t *testing.T) {
 		{"tools.search", "seed", `{"type":"integer","required":true,"max":-1}`, int64(-1)},
 		{"tools.search", "weight", `{"type":"number","required":true,"min":0.5,"max":0.9}`, 0.5},
 		{"tools.search", "weight", `{"type":"number","required":true,"max":-0.5}`, -0.5},
-		{"tools.search", "label", `{"type":"string","required":true,"max_chars":1}`, "."},
+		{"tools.search", "label", `{"type":"string","required":true,"max_chars":1}`, "e"},
 		{"tools.search", "toggle", `{"type":"boolean","required":true}`, false},
-		{"video.ark.create", "content", `{}`, []any{}},
+		{"video.ark.create", "content", `{}`, []any{map[string]any{"type": "text", "text": "A small boat drifting across a quiet lake at sunrise."}}},
 		{"video.ark.create", "content", `{"default":[{"type":"text","text":"demo"}]}`, []any{map[string]any{"type": "text", "text": "demo"}}},
 	} {
 		t.Run(tc.template+"/"+tc.name, func(t *testing.T) {
@@ -521,7 +522,7 @@ func TestContractObjectAndLengths(t *testing.T) {
 	require.Empty(t, issues)
 	assert.Equal(t, "template", eff.Params["generationConfig"].Properties["topP"].Source)
 	assert.Equal(t, map[string]any{}, checkContractExample(t, eff)["generationConfig"])
-	for _, key := range []string{"min_chars", "min_items", "properties", "omit"} {
+	for _, key := range []string{"properties", "omit", "item_type"} {
 		_, issues := DecodeDelta([]byte(`{"params":{"generationConfig":{"` + key + `":1}}}`))
 		require.NotEmpty(t, issues)
 		assert.Equal(t, "DELTA_UNKNOWN_FIELD", issues[0].Code)
@@ -581,13 +582,15 @@ func TestContractNarrowFacts(t *testing.T) {
 	require.Empty(t, issues)
 	require.NotEmpty(t, diagnostics)
 	assert.Equal(t, "CAPABILITY_UNKNOWN", diagnostics[0].Code)
-	assert.Equal(t, []string{"max_tokens", "temperature", "top_p"}, eff.Conditional)
+	assert.Equal(t, []string{"max_tokens", "stream", "temperature", "top_p"}, eff.Conditional)
 	assert.Nil(t, eff.Params["messages"].MaxItems)
-	for _, name := range []string{"tools", "tool_choice", "parallel_tool_calls", "response_format", "reasoning_effort", "max_completion_tokens", "stream"} {
+	for _, name := range []string{"tools", "tool_choice", "parallel_tool_calls", "response_format", "reasoning_effort", "max_completion_tokens"} {
 		assert.NotContains(t, eff.Params, name)
 	}
-	_, issues = RequestExampleFor(*eff, "demo", true)
-	assert.NotEmpty(t, issues)
+	assert.Contains(t, eff.Params, "stream")
+	streamReq, streamIssues := RequestExampleFor(*eff, "demo", true)
+	assert.Empty(t, streamIssues)
+	assert.Equal(t, true, streamReq.Body["stream"])
 	streaming, issues, _ := ResolveForModel(chat, Delta{Params: map[string]ParamSpec{"stream": {Default: true}}}, ModelFacts{Capabilities: []string{"streaming"}})
 	require.Empty(t, issues)
 	normal, issues := RequestExampleFor(*streaming, "demo", false)

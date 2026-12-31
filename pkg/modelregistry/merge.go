@@ -11,21 +11,32 @@ import (
 )
 
 type EffectiveParam struct {
-	Type       string                    `json:"type"`
-	ItemType   string                    `json:"item_type,omitempty"`
-	Enum       []any                     `json:"enum,omitempty"`
-	Min        *float64                  `json:"min,omitempty"`
-	Max        *float64                  `json:"max,omitempty"`
-	MinChars   *int                      `json:"min_chars,omitempty"`
-	MinItems   *int                      `json:"min_items,omitempty"`
-	Properties map[string]EffectiveParam `json:"properties,omitempty"`
-	MaxChars   *int                      `json:"max_chars,omitempty"`
-	MaxItems   *int                      `json:"max_items,omitempty"`
-	Default    any                       `json:"default,omitempty"`
-	Required   bool                      `json:"required"`
-	Note       string                    `json:"note,omitempty"`
-	Source     string                    `json:"source"`
-	example    any
+	Type           string                    `json:"type"`
+	ItemType       string                    `json:"item_type,omitempty"`
+	Enum           []any                     `json:"enum,omitempty"`
+	EnumLabels     map[string]LocalizedText  `json:"enum_labels,omitempty"`
+	ValueFormat    string                    `json:"value_format,omitempty"`
+	Pattern        string                    `json:"pattern,omitempty"`
+	UIControl      string                    `json:"ui_control,omitempty"`
+	Semantic       string                    `json:"semantic,omitempty"`
+	Min            *float64                  `json:"min,omitempty"`
+	Max            *float64                  `json:"max,omitempty"`
+	MinChars       *int                      `json:"min_chars,omitempty"`
+	MinItems       *int                      `json:"min_items,omitempty"`
+	Properties     map[string]EffectiveParam `json:"properties,omitempty"`
+	MaxChars       *int                      `json:"max_chars,omitempty"`
+	MaxItems       *int                      `json:"max_items,omitempty"`
+	Default        any                       `json:"default,omitempty"`
+	Required       bool                      `json:"required"`
+	Note           string                    `json:"note,omitempty"`
+	Source         string                    `json:"source"`
+	Example        any                       `json:"example,omitempty"`
+	MinPixels      *int64                    `json:"min_pixels,omitempty"`
+	MaxPixels      *int64                    `json:"max_pixels,omitempty"`
+	MaxAspectRatio *float64                  `json:"max_aspect_ratio,omitempty"`
+	MinSidePixels  *int64                    `json:"min_side_pixels,omitempty"`
+	MaxSidePixels  *int64                    `json:"max_side_pixels,omitempty"`
+	EnumOpen       bool                      `json:"enum_open,omitempty"`
 }
 
 type Effective struct {
@@ -44,6 +55,14 @@ type Effective struct {
 	ResponseKind    string                    `json:"response_kind"`
 	Required        []string                  `json:"required"`
 	Params          map[string]EffectiveParam `json:"params"`
+	// Provenance records which facts or overrides contributed to the effective
+	// contract (for example plugin_facts or gateway_facts) without changing the
+	// per-parameter Source enum template/override.
+	Provenance []string `json:"provenance,omitempty"`
+	// Verified reports that parameters were tightened by execution facts or an explicit operator delta.
+	Verified bool `json:"verified,omitempty"`
+	// ChannelVariance indicates that candidate channels disagreed on capabilities.
+	ChannelVariance bool `json:"channel_variance,omitempty"`
 }
 
 var templateParamName = regexp.MustCompile(`^[a-z][A-Za-z0-9_]{0,63}$`)
@@ -133,6 +152,9 @@ func Resolve(tpl Template, d Delta) (*Effective, []Issue) {
 		}
 		eff.Params[name] = p
 	}
+	if tpl.Operation == "images.generate" && eff.Async {
+		clampAsyncImageParams(eff)
+	}
 	if len(issues) > 0 {
 		return nil, issues
 	}
@@ -155,15 +177,19 @@ func resolveParam(tpl Template, d Delta, name string, limit *int) (EffectivePara
 		issues = append(issues, Issue{"PARAM_READONLY", field, "The model selector is read-only.", "Remove model from params."})
 		return EffectiveParam{}, issues
 	}
-	if patch.MinChars != nil || patch.MinItems != nil || patch.Properties != nil || patch.ItemType != "" || patch.Example != nil {
+	if patch.Properties != nil || patch.ItemType != "" || patch.Example != nil ||
+		patch.Pattern != "" || patch.UIControl != "" || patch.Semantic != "" || patch.MinPixels != nil || patch.MaxPixels != nil || patch.EnumOpen {
 		return EffectiveParam{}, []Issue{{"DELTA_UNKNOWN_FIELD", field, "Template-only parameter field.", "Use only parameter overrides."}}
 	}
 	if len(patch.Enum) > 256 || patch.Enum == nil && len(base.Enum) > 256 {
 		return EffectiveParam{}, []Issue{{"ENUM_TOO_LARGE", field + ".enum", "Enum exceeds 256 values.", "Keep at most 256 values for this parameter."}}
 	}
 	p := EffectiveParam{
-		Type: base.Type, ItemType: base.ItemType, MinChars: clonePtr(base.MinChars), MinItems: clonePtr(base.MinItems), Enum: base.Enum, Min: base.Min, Max: base.Max, MaxChars: base.MaxChars, MaxItems: base.MaxItems,
-		Default: base.Default, Required: slices.Contains(tpl.Required, name), Note: base.Note, Source: "template", example: base.Example,
+		Type: base.Type, ItemType: base.ItemType, EnumLabels: cloneEnumLabels(base.EnumLabels), ValueFormat: base.ValueFormat,
+		Pattern: base.Pattern, UIControl: base.UIControl, Semantic: base.Semantic,
+		MinChars: clonePtr(base.MinChars), MinItems: clonePtr(base.MinItems), Enum: base.Enum, Min: base.Min, Max: base.Max, MaxChars: base.MaxChars, MaxItems: base.MaxItems,
+		Default: base.Default, Required: slices.Contains(tpl.Required, name), Note: base.Note, Source: "template", Example: base.Example,
+		MinPixels: clonePtr(base.MinPixels), MaxPixels: clonePtr(base.MaxPixels), EnumOpen: base.EnumOpen,
 	}
 	if !exists {
 		p.Type = patch.Type
@@ -234,6 +260,12 @@ func resolveParam(tpl Template, d Delta, name string, limit *int) (EffectivePara
 		if patch.MaxChars != nil && base.MaxChars != nil && *patch.MaxChars > *base.MaxChars {
 			issues = append(issues, looserRange(field+".max_chars"))
 		}
+		if patch.MinChars != nil && base.MinChars != nil && *patch.MinChars < *base.MinChars {
+			issues = append(issues, looserRange(field+".min_chars"))
+		}
+		if patch.MinItems != nil && base.MinItems != nil && *patch.MinItems < *base.MinItems {
+			issues = append(issues, looserRange(field+".min_items"))
+		}
 		if patch.MaxItems != nil && base.MaxItems != nil && *patch.MaxItems > *base.MaxItems {
 			issues = append(issues, looserRange(field+".max_items"))
 		}
@@ -243,11 +275,26 @@ func resolveParam(tpl Template, d Delta, name string, limit *int) (EffectivePara
 		if patch.Max != nil {
 			p.Max = patch.Max
 		}
+		if patch.ValueFormat != "" && !narrowValueFormat(base.ValueFormat, patch.ValueFormat) {
+			issues = append(issues, Issue{"VALUE_FORMAT_INVALID", field + ".value_format", "value_format must match or narrow the template format.", "Use a format compatible with " + base.ValueFormat + "."})
+		}
+		if patch.MinChars != nil {
+			p.MinChars = patch.MinChars
+		}
+		if patch.MinItems != nil {
+			p.MinItems = patch.MinItems
+		}
 		if patch.MaxItems != nil {
 			p.MaxItems = patch.MaxItems
 		}
 		if patch.MaxChars != nil {
 			p.MaxChars = patch.MaxChars
+		}
+		if patch.ValueFormat != "" {
+			p.ValueFormat = patch.ValueFormat
+		}
+		if patch.EnumLabels != nil {
+			p.EnumLabels = cloneEnumLabels(patch.EnumLabels)
 		}
 		if patch.Default != nil {
 			p.Default = patch.Default
@@ -265,21 +312,84 @@ func resolveParam(tpl Template, d Delta, name string, limit *int) (EffectivePara
 	if invalid := p.invalidRange(); invalid != "" {
 		issues = append(issues, Issue{"RANGE_INVALID", field + "." + invalid, "Invalid range for this type.", "Check the bound types, order and length limits."})
 	}
-	if p.Enum != nil && (len(p.Enum) == 0 || slices.ContainsFunc(p.Enum, func(v any) bool { return !p.accepts(v) })) {
+	if p.EnumOpen {
+		if p.Type != "string" || p.Pattern == "" {
+			return EffectiveParam{}, []Issue{{"ENUM_OPEN_INVALID", field + ".enum_open", "enum_open requires a string parameter with a pattern.", "Remove enum_open or declare pattern."}}
+		}
+	} else if p.Enum != nil && (len(p.Enum) == 0 || slices.ContainsFunc(p.Enum, func(v any) bool { return !p.accepts(v) })) {
 		issues = append(issues, Issue{"ENUM_INVALID", field + ".enum", "Invalid enum.", "Supply one or more values matching the parameter."})
 	}
-	if p.Default != nil && (!p.accepts(p.Default) || p.Enum != nil && !inEnum(p.Enum, p.Default)) {
+	if p.Default != nil && !p.acceptsEffectiveValue(p.Default) {
 		issues = append(issues, Issue{"DEFAULT_INVALID", field + ".default", "Default does not match the effective constraints.", "Set a valid default within the narrowed range or enum."})
 	}
 
+	if p.Pattern != "" {
+		re, err := regexp.Compile(p.Pattern)
+		if err != nil {
+			issues = append(issues, Issue{"PATTERN_INVALID", field + ".pattern", "Pattern is not a valid regular expression.", "Use a valid regular expression."})
+		} else if p.Example != nil && !p.EnumOpen {
+			if s, ok := p.Example.(string); ok && !re.MatchString(s) {
+				issues = append(issues, Issue{"EXAMPLE_INVALID", field + ".example", "Example does not match pattern.", "Set a pattern-conforming example."})
+			}
+		}
+	}
+	if !validUIControl(p.UIControl) || !validSemantic(p.Semantic) {
+		issues = append(issues, Issue{"METADATA_INVALID", field, "Invalid ui_control or semantic value.", "Choose a documented ui_control or semantic value."})
+	}
+	if p.ValueFormat != "" && !validValueFormats[p.ValueFormat] {
+		issues = append(issues, Issue{"VALUE_FORMAT_INVALID", field + ".value_format", "Invalid value_format.", "Use pixels, tier, ratio, pixels_or_tier, ratio_or_tier or pixels_or_ratio."})
+	}
+	if invalid := p.invalidEnumLabels(); invalid != "" {
+		issues = append(issues, Issue{"ENUM_LABELS_INVALID", field + ".enum_labels", invalid, "Label keys must match enum values and provide non-empty text."})
+	}
+	if p.Example != nil && !p.acceptsEffectiveValue(p.Example) {
+		// Narrowing bounds/enum in a delta must never be blocked by a stale template example;
+		// drop the stale hint so Example() derives a valid sample from the narrowed constraints.
+		p.Example = nil
+	}
 	if len(issues) == 0 {
 		p.Min, p.Max = clonePtr(p.Min), clonePtr(p.Max)
-		p.MaxItems, p.MaxChars = clonePtr(p.MaxItems), clonePtr(p.MaxChars)
-		p.Enum = cloneValue(p.Enum).([]any)
+		p.MaxItems, p.MaxChars, p.MinItems, p.MinChars = clonePtr(p.MaxItems), clonePtr(p.MaxChars), clonePtr(p.MinItems), clonePtr(p.MinChars)
+		if p.Enum != nil {
+			p.Enum = cloneValue(p.Enum).([]any)
+		}
 		p.Default = cloneValue(p.Default)
-		p.example = cloneValue(p.example)
+		p.Example = cloneValue(p.Example)
 	}
 	return p, issues
+}
+
+func cloneEnumLabels(in map[string]LocalizedText) map[string]LocalizedText {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]LocalizedText, len(in))
+	for k, v := range in {
+		out[k] = LocalizedText(maps.Clone(map[string]string(v)))
+	}
+	return out
+}
+
+func validUIControl(s string) bool { return s == "" || validUIControls[s] }
+func validSemantic(s string) bool  { return s == "" || validSemantics[s] }
+
+func (p EffectiveParam) invalidEnumLabels() string {
+	for key, label := range p.EnumLabels {
+		found := false
+		for _, v := range p.Enum {
+			if s, ok := v.(string); ok && s == key {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return "Enum label key is not in enum."
+		}
+		if len(label) == 0 {
+			return "Enum label must contain at least one locale."
+		}
+	}
+	return ""
 }
 
 func (p EffectiveParam) invalidRange() string {
@@ -308,6 +418,66 @@ func (p EffectiveParam) validNumber(n float64) bool {
 		return false
 	}
 	return p.Type == "number" || p.Type == "integer" && math.Trunc(n) == n && math.Abs(n) <= maxSafeInteger
+}
+
+func (p EffectiveParam) acceptsPixels(s string) bool {
+	parts := strings.Split(s, "x")
+	if len(parts) != 2 {
+		return false
+	}
+	w, ok1 := parsePositiveInt(parts[0])
+	h, ok2 := parsePositiveInt(parts[1])
+	// Guard against int64 overflow in w*h (len<=10 digits can reach ~1e10, whose square overflows int64).
+	if !ok1 || !ok2 || w > 1_000_000 || h > 1_000_000 {
+		return false
+	}
+	pixels := w * h
+	if p.MinPixels != nil && pixels < *p.MinPixels || p.MaxPixels != nil && pixels > *p.MaxPixels {
+		return false
+	}
+	if p.MinSidePixels != nil && (w < *p.MinSidePixels || h < *p.MinSidePixels) {
+		return false
+	}
+	if p.MaxSidePixels != nil && (w > *p.MaxSidePixels || h > *p.MaxSidePixels) {
+		return false
+	}
+	maxRatio := float64(16)
+	if p.MaxAspectRatio != nil && *p.MaxAspectRatio > 0 {
+		maxRatio = *p.MaxAspectRatio
+	}
+	ratio := float64(w) / float64(h)
+	return ratio >= 1.0/maxRatio && ratio <= maxRatio
+}
+
+// acceptsEffectiveValue validates a value against this parameter's effective constraints,
+// treating values present in Enum as valid presets even when EnumOpen=true adds pattern-governed free values.
+// AcceptsValue reports whether v satisfies this parameter's effective type, bounds, pattern and enum constraints.
+func (p EffectiveParam) AcceptsValue(v any) bool { return p.acceptsEffectiveValue(v) }
+
+func (p EffectiveParam) acceptsEffectiveValue(v any) bool {
+	if p.EnumOpen && p.Enum != nil && inEnum(p.Enum, v) {
+		// Preset members are part of the allowed domain by definition; they do not need to match the pixel/free pattern.
+		return true
+	}
+	return p.accepts(v)
+}
+
+func parsePositiveInt(s string) (int64, bool) {
+	var n int64
+	if s == "" || len(s) > 10 {
+		return 0, false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+		n = n*10 + int64(s[i]-'0')
+	}
+	return n, n > 0
+}
+
+func (p EffectiveParam) hasPixelConstraints() bool {
+	return p.MinPixels != nil || p.MaxPixels != nil || p.MinSidePixels != nil || p.MaxSidePixels != nil
 }
 
 func (p EffectiveParam) arrayItemType() string {
@@ -349,10 +519,26 @@ func inEnum(values []any, v any) bool {
 }
 
 func (p EffectiveParam) accepts(v any) bool {
+	if len(p.Enum) > 0 && !p.EnumOpen && !inEnum(p.Enum, v) {
+		return false
+	}
 	switch p.Type {
 	case "string":
 		s, ok := v.(string)
-		return ok && (p.MinChars == nil || utf8.RuneCountInString(s) >= *p.MinChars) && (p.MaxChars == nil || utf8.RuneCountInString(s) <= *p.MaxChars)
+		if !ok || (p.MinChars != nil && utf8.RuneCountInString(s) < *p.MinChars) || (p.MaxChars != nil && utf8.RuneCountInString(s) > *p.MaxChars) {
+			return false
+		}
+		if p.Pattern != "" {
+			if re, err := regexp.Compile(p.Pattern); err != nil || !re.MatchString(s) {
+				return false
+			}
+		}
+		if p.hasPixelConstraints() {
+			if !p.acceptsPixels(s) {
+				return false
+			}
+		}
+		return true
 	case "number", "integer":
 		n, ok := numeric(v)
 		return ok && p.validNumber(n) && (p.Min == nil || n >= *p.Min) && (p.Max == nil || n <= *p.Max)
@@ -367,7 +553,7 @@ func (p EffectiveParam) accepts(v any) bool {
 			}
 			for name, child := range p.Properties {
 				value, present := obj[name]
-				if !present && child.Required || present && (!child.accepts(value) || child.Enum != nil && !inEnum(child.Enum, value)) {
+				if !present && child.Required || present && !child.acceptsEffectiveValue(value) {
 					return false
 				}
 			}
@@ -392,4 +578,37 @@ func (p EffectiveParam) accepts(v any) bool {
 		return true
 	}
 	return false
+}
+
+// clampAsyncImageParams enforces single-image delivery per async task and URL-only artifacts.
+func clampAsyncImageParams(eff *Effective) {
+	if p, ok := eff.Params["n"]; ok {
+		one := 1.0
+		if p.Max == nil || *p.Max > 1 {
+			p.Max = &one
+		}
+		if p.Min != nil && *p.Min > 1 {
+			p.Min = &one
+		}
+		if p.Default != nil {
+			if f, ok := numeric(p.Default); ok && f > 1 {
+				p.Default = float64(1)
+			}
+		}
+		eff.Params["n"] = p
+	}
+	if p, ok := eff.Params["response_format"]; ok {
+		if len(p.Enum) > 0 {
+			p.Enum = slices.DeleteFunc(slices.Clone(p.Enum), func(v any) bool {
+				s, ok := v.(string)
+				return !ok || s != "url"
+			})
+		} else {
+			p.Enum = []any{"url"}
+		}
+		if p.Default != nil && p.Default != "url" {
+			p.Default = "url"
+		}
+		eff.Params["response_format"] = p
+	}
 }
