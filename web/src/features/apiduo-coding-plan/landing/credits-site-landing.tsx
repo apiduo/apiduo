@@ -25,6 +25,7 @@ import { toast } from 'sonner'
 import { codingPlanPath, useCodingPublicOrigin, useCodingSurface } from '../lib/surface'
 import { useCurrentSiteContext } from '../lib/site-context'
 import { CODING_PLAN_LANDING_QUERY_KEY, getCodingPlanLandingCatalog } from '../api'
+import { OfficialPriceCompare } from './official-price-compare'
 import { CodingPlanPurchaseDialog } from '../console/coding-plan-purchase-dialog'
 import { useAuthStore } from '@/stores/auth-store'
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
@@ -265,6 +266,7 @@ export function CreditsSiteLanding() {
           </a>
           <div className='wb-cs-links'>
             <a href='#pricing'>{t('Pricing')}</a>
+            <a href='#official-compare'>{t('Official comparison')}</a>
             <a href='#models'>{t('Model multipliers')}</a>
             <a href='#quick-start'>{t('Quick start')}</a>
           </div>
@@ -470,6 +472,10 @@ export function CreditsSiteLanding() {
           </div>
         </div>
       </section>
+
+      {site?.ecosystem === 'workbuddy' && (
+        <OfficialPriceCompare site={site} plans={plans} unitQ={q} />
+      )}
 
       <section className='wb-cs-sec' id='models' style={{ background: 'rgba(229,248,240,0.35)', scrollMarginTop: 70 }}>
         <div className='wb-cs-wrap'>

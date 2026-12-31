@@ -215,3 +215,58 @@ For commercial licensing, please contact support@quantumnous.com
   .wb-cs-body { grid-template-columns: 1fr; }
   .wb-cs-side { display: none; }
 }
+
+
+/* Official WorkBuddy price comparison section */
+.wb-ocmp-kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-bottom: 24px; }
+.wb-ocmp-kpi { background: var(--cs-surface); border: 1px solid var(--cs-line); border-radius: 18px; padding: 20px 22px; box-shadow: 0 4px 16px rgba(20, 27, 24, 0.03); }
+.wb-ocmp-kpi-hl { border: 1.5px solid var(--cs-accent); background: linear-gradient(135deg, rgba(229,248,240,0.75), #fff 70%); position: relative; }
+.wb-ocmp-kpi-label { font-size: 13px; color: var(--cs-sub); font-weight: 600; margin-bottom: 8px; }
+.wb-ocmp-kpi-num { font-size: 32px; font-weight: 800; letter-spacing: -0.03em; color: var(--cs-ink); margin-bottom: 6px; }
+.wb-ocmp-kpi-num small { font-size: 14px; font-weight: 600; color: var(--cs-sub); letter-spacing: 0; }
+.wb-ocmp-kpi-foot { font-size: 12px; color: var(--cs-muted); line-height: 1.5; }
+.wb-ocmp-kpi-hl .wb-ocmp-kpi-num { color: var(--cs-accent-deep); }
+
+.wb-ocmp-table-wrap { background: var(--cs-surface); border: 1px solid var(--cs-line); border-radius: 18px; overflow: hidden; margin-bottom: 22px; }
+.wb-ocmp-table-h { display: flex; align-items: center; gap: 8px; padding: 16px 20px; border-bottom: 1px solid var(--cs-line); font-size: 14px; color: var(--cs-ink); }
+.wb-ocmp-table-h svg { color: var(--cs-accent-deep); }
+.wb-ocmp-scroll { overflow-x: auto; }
+.wb-ocmp-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 820px; }
+.wb-ocmp-table th { text-align: left; font-weight: 600; font-size: 12px; color: var(--cs-sub); background: var(--cs-surface-2); padding: 11px 14px; white-space: nowrap; }
+.wb-ocmp-table td { padding: 13px 14px; border-top: 1px solid var(--cs-line); vertical-align: middle; }
+.wb-ocmp-ours-row { background: rgba(229, 248, 240, 0.42); }
+.wb-ocmp-off-row td { color: var(--cs-sub); }
+.wb-ocmp-badge { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 6px; margin-right: 7px; vertical-align: middle; }
+.wb-ocmp-badge-ours { background: var(--cs-accent-soft); color: var(--cs-accent-deep); border: 1px solid var(--cs-accent-line); }
+.wb-ocmp-badge-off { background: var(--cs-surface-2); color: var(--cs-muted); border: 1px solid var(--cs-line); }
+.wb-ocmp-cny { font-weight: 700; color: var(--cs-ink); font-size: 15px; }
+.wb-ocmp-auto-sub { font-size: 11px; color: var(--cs-muted); margin-top: 3px; }
+.wb-ocmp-per-ours { color: var(--cs-accent-deep); font-weight: 800; font-size: 15px; }
+.wb-ocmp-per-off { color: var(--cs-sub); font-weight: 600; }
+.wb-ocmp-per-cell-sub { color: var(--cs-muted); font-size: 12px; }
+.wb-ocmp-note-cell { color: var(--cs-sub); font-size: 12px; line-height: 1.5; }
+
+.wb-ocmp-mult-box { background: var(--cs-surface); border: 1px solid var(--cs-line); border-radius: 18px; padding: 18px 20px; margin-bottom: 20px; }
+.wb-ocmp-mult-h { display: flex; align-items: center; gap: 8px; font-size: 13.5px; margin-bottom: 14px; color: var(--cs-ink); }
+.wb-ocmp-mult-h svg { color: var(--cs-accent-deep); }
+.wb-ocmp-mult-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.wb-ocmp-mult-item { background: var(--cs-surface-2); border: 1px solid var(--cs-line); border-radius: 12px; padding: 12px 14px; }
+.wb-ocmp-mult-name { font-family: 'JetBrains Mono', Menlo, monospace; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--cs-ink-2); margin-bottom: 8px; word-break: break-all; }
+.wb-ocmp-mult-nums { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; }
+.wb-ocmp-mult-nums small { display: block; font-size: 10.5px; color: var(--cs-muted); margin-bottom: 2px; }
+.wb-ocmp-m-green { font-size: 20px; font-weight: 800; color: var(--cs-accent-deep); }
+.wb-ocmp-m-off { font-size: 17px; font-weight: 600; color: var(--cs-sub); }
+.wb-ocmp-eq { color: var(--cs-muted); font-size: 16px; padding-bottom: 2px; }
+
+.wb-ocmp-notes { background: var(--cs-gold-soft); border: 1px solid var(--cs-gold-line); border-radius: 14px; padding: 16px 20px; font-size: 12px; line-height: 1.7; color: var(--cs-ink-2); }
+.wb-ocmp-notes-title { font-weight: 700; color: var(--cs-ink); margin-bottom: 6px; }
+.wb-ocmp-notes ul { margin: 0; padding-left: 18px; }
+.wb-ocmp-notes li { margin-bottom: 4px; }
+.wb-ocmp-src { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; color: var(--cs-sub); font-size: 11.5px; }
+.wb-ocmp-src a { color: var(--cs-accent-deep); text-decoration: none; display: inline-flex; align-items: center; gap: 2px; }
+.wb-ocmp-src a:hover { text-decoration: underline; }
+
+@media (max-width: 960px) {
+  .wb-ocmp-kpi-grid { grid-template-columns: 1fr; }
+  .wb-ocmp-mult-grid { grid-template-columns: repeat(2, 1fr); }
+}
