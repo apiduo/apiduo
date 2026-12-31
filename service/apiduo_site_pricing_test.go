@@ -79,3 +79,37 @@ func TestSiteCreditExpressionExactBilling(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, missingSnap)
 }
+
+func TestSiteCredit10xScaleKeepsExactQuotaAndLabel(t *testing.T) {
+	common.QuotaPerUnit = 500000
+	// Q=50,000 (10x smaller unit than 500,000) with 10x larger pin credits -> identical quota burn
+	sub := &model.UserSubscription{
+		Id: 102, UserId: 8, SiteKey: "wb-10x", EntitlementVersion: 1,
+		QuotaPerCredit: 50000, CodingEnabled: true,
+	}
+	rates := []model.SubscriptionModelRate{{
+		TargetID: "deepseek-v4.1-flash", PinCredits: 22, POutCredits: 88, PCrCredits: 0.4, PCcCredits: 22, PCc1hCredits: 35.2,
+		AliasIDs: []string{"deepseek-v4.1-flash"},
+	}}
+	raw, err := common.Marshal(rates)
+	require.NoError(t, err)
+	sub.CodingModelRates = string(raw)
+
+	mult, err := operation_setting.InputPreConsumeMultiplier()
+	require.NoError(t, err)
+	snap, err := model.BuildSiteCreditBillingSnapshot(sub, "deepseek-v4.1-flash", 10000, mult)
+	require.NoError(t, err)
+	require.NotNil(t, snap)
+
+	// Mock upstream returns prompt=10000 (2000 cached), completion=1000
+	res, err := billingexpr.ComputeTieredQuotaWithRequest(snap, billingexpr.TokenParams{P: 8000, CR: 2000, C: 1000, Len: 10000}, billingexpr.RequestInput{})
+	require.NoError(t, err)
+	// Expected quota: (22*0.008 + 88*0.001 + 0.4*0.002) credits * 50,000 = (0.176 + 0.088 + 0.0008)*50000 = 0.2648 * 50000 = 13,240
+	assert.Equal(t, 13240, res.ActualQuotaAfterGroup, "10x scaled credits with Q=50,000 must deduct identical quota to 1x scale with Q=500,000")
+
+	// Label anchor at Q=50,000 must still yield 0.11x
+	assert.Equal(t, "0.11x", model.FormatCreditMultiplierLabelForQ(22, 50000))
+	assert.Equal(t, "0.53x", model.FormatCreditMultiplierLabelForQ(106, 50000))
+	assert.Equal(t, "0.08x", model.FormatCreditMultiplierLabelForQ(16, 50000))
+	assert.Equal(t, "1.62x", model.FormatCreditMultiplierLabelForQ(324, 50000))
+}

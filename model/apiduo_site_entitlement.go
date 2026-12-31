@@ -348,12 +348,24 @@ func BuildSiteCreditBillingSnapshot(sub *UserSubscription, billingModelName stri
 	}, nil
 }
 
-// FormatCreditMultiplierLabel returns standard WorkBuddy credits label e.g. "0.53x" from ratio to anchor.
+// FormatCreditMultiplierLabel returns standard WorkBuddy credits label e.g. "0.53x".
+// Anchor is fixed in real token price: 1.0x = 20 credits per 1M input tokens at Q=500,000,
+// i.e. 10,000,000 quota per 1M tokens. Normalizing by quotaPerCredit (Q) keeps the displayed
+// multiplier identical to actual quota burn speed regardless of the site's credit scale Q.
 func FormatCreditMultiplierLabel(pinCredits float64) string {
-	if pinCredits <= 0 {
-		pinCredits = 0.2
+	return FormatCreditMultiplierLabelForQ(pinCredits, 500000)
+}
+
+func FormatCreditMultiplierLabelForQ(pinCredits float64, quotaPerCredit int64) string {
+	if quotaPerCredit <= 0 {
+		quotaPerCredit = 500000
 	}
-	mult := pinCredits / 20.0
+	if pinCredits <= 0 {
+		pinCredits = 0.01 * 20.0 * (500000.0 / float64(quotaPerCredit))
+	}
+	// Anchor pin for 1.0x: 20 * (500000 / Q)
+	anchorPin := 20.0 * (500000.0 / float64(quotaPerCredit))
+	mult := pinCredits / anchorPin
 	// Round to 2 decimals, ensure >= 0.01 so never displayed as 0.00x free
 	if mult < 0.01 {
 		mult = 0.01

@@ -474,7 +474,7 @@ func UserGetWorkBuddyClientConfig(c *gin.Context) {
 				Name:              m.PublicID,
 				URL:               baseURL,
 				APIKey:            key,
-				Credits:           model.FormatCreditMultiplierLabel(pin),
+				Credits:           model.FormatCreditMultiplierLabelForQ(pin, subscription.QuotaPerCredit),
 				SupportsToolCall:  true,
 				SupportsReasoning: true,
 			})

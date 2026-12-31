@@ -653,10 +653,15 @@ func NormalizeAndValidateSiteDoc(in SiteProfileDoc, forPublish bool) (SiteProfil
 	return in, nil
 }
 
-// ModelsPinAnchor returns the median-like anchor of input credit prices for multiple derivation (anchor = 20 by default when >0 models).
+// ModelsPinAnchor returns the input credit price per 1M tokens that corresponds to the 1.0x multiplier label.
+// Normalized by unit.quota_per_unit so that Q=50,000 uses anchorPin=200 while Q=500,000 uses anchorPin=20;
+// both anchor at the exact same real token quota burn (10,000,000 quota per 1M input tokens).
 func (d SiteProfileDoc) ModelsPinAnchor() float64 {
-	// Anchor fixed at 20 credits / 1M input tokens (matches WB-style 1x scale); models with pin=20 get 1.00x
-	return 20.0
+	q := d.Unit.QuotaPerUnit
+	if q <= 0 {
+		q = 500000
+	}
+	return 20.0 * (500000.0 / float64(q))
 }
 
 // ---------- In-memory Atomic Snapshot Store ----------

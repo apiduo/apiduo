@@ -17,67 +17,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
-import { ExternalLink, Info, Scale, Zap } from 'lucide-react'
+import { Award, ExternalLink, Info, Scale, Zap } from 'lucide-react'
 import type { CodingPlanLandingPlan } from '../types'
 import type { SiteContext } from '../lib/site-context'
 
-type OfficialRow = {
-  key: string
-  nameZh: string
-  nameEn: string
-  priceOneTime: number
-  priceAutoRenew: number | null
-  credits: number
-  isOurs: boolean
-  noteZh: string
-  noteEn: string
-}
+// Official WorkBuddy cheapest per-1,000-credit reference (verified 2026-12-31):
+// Official Flagship annual auto-renew = ¥6,720/year -> ¥560/month -> 50,000 credits/month (20,000 base + 30,000 limited-time bonus).
+// 560 / 50 = ¥11.20 per 1,000 credits. Base-only without bonus = 560 / 20 = ¥28.00 per 1,000 credits.
+const OFFICIAL_FLOOR_PER_1K = 11.2
 
-// Official WorkBuddy domestic individual plan pricing (effective since 2026-07-01).
-// Sources:
-// - https://codebuddy.cn/docs/workbuddy/Pricing
-// - https://www.workbuddy.cn/docs/workbuddy/Pricing
-const OFFICIAL_COMPARE_ROWS: Omit<OfficialRow, 'isOurs'>[] = [
-  {
-    key: 'pack',
-    nameZh: '个人加量包（1,000 积分）',
-    nameEn: 'Credit Top-up Pack (1,000)',
-    priceOneTime: 50,
-    priceAutoRenew: null,
-    credits: 1000,
-    noteZh: '需已是官方付费会员才能购买，1 个月有效',
-    noteEn: 'Requires active official paid plan; 1-month validity',
-  },
-  {
-    key: 'std',
-    nameZh: '标准版',
-    nameEn: 'Standard',
-    priceOneTime: 99,
-    priceAutoRenew: 70,
-    credits: 4000,
-    noteZh: '基础 2,000 + 限时加赠 2,000（加赠为限时活动）',
-    noteEn: '2,000 base + 2,000 time-limited bonus credits',
-  },
-  {
-    key: 'adv',
-    nameZh: '高级版',
-    nameEn: 'Advanced',
-    priceOneTime: 199,
-    priceAutoRenew: 140,
-    credits: 9000,
-    noteZh: '基础 4,000 + 限时加赠 5,000（单月买断 ¥199）',
-    noteEn: '4,000 base + 5,000 time-limited bonus credits',
-  },
-  {
-    key: 'flag',
-    nameZh: '旗舰版',
-    nameEn: 'Flagship',
-    priceOneTime: 999,
-    priceAutoRenew: 700,
-    credits: 50000,
-    noteZh: '基础 20,000 + 限时加赠 30,000（跨应用权益属另一档位 Buddy One）',
-    noteEn: '20,000 base + 30,000 time-limited bonus credits',
-  },
+const OFFICIAL_BENCHMARK_PLANS = [
+  { key: 'off-yr', nameZh: '官方旗舰版（连续包年 5.6 折，最便宜）', priceLabel: '¥560/月（年付 ¥6,720）', credits: 50000, per1k: 11.2, noteKey: 'Official lowest rate: requires ¥6,720/yr auto-renew and includes 30,000 time-limited bonus credits' },
+  { key: 'off-adv-yr', nameZh: '官方高级版（连续包年）', priceLabel: '¥112/月（年付 ¥1,344）', credits: 9000, per1k: 12.44, noteKey: 'Requires annual auto-renew; includes 5,000 time-limited bonus credits' },
+  { key: 'off-mon-auto', nameZh: '官方旗舰版（连续包月 7 折）', priceLabel: '¥700/月', credits: 50000, per1k: 14.0, noteKey: 'Requires monthly auto-renew; includes 30,000 time-limited bonus credits' },
+  { key: 'off-one', nameZh: '官方标准版（单月买断）', priceLabel: '¥99', credits: 4000, per1k: 24.75, noteKey: 'One-time purchase, no auto-renew; includes 2,000 time-limited bonus credits' },
+  { key: 'off-pack', nameZh: '官方个人加量包（纯积分充值）', priceLabel: '¥50', credits: 1000, per1k: 50.0, noteKey: 'Requires active official paid plan; 1-month validity, no bonus' },
 ]
 
 const OFFICIAL_MULTIPLIERS: Record<string, string> = {
@@ -96,54 +50,18 @@ export function OfficialPriceCompare({
   plans: CodingPlanLandingPlan[]
   unitQ: number
 }) {
-  const { t, i18n } = useTranslation()
-  const isZh = (i18n.resolvedLanguage || i18n.language || 'zh').startsWith('zh')
+  const { t } = useTranslation()
 
-  const oursRows: OfficialRow[] = plans.map((p, idx) => {
+  const rows = plans.map((p) => {
     const credits = Math.round((p.total_amount / unitQ) * 100) / 100
-    return {
-      key: `ours-${p.id}-${idx}`,
-      nameZh: p.title,
-      nameEn: p.title,
-      priceOneTime: Number(p.price_amount) || 0,
-      priceAutoRenew: null,
-      credits,
-      isOurs: true,
-      noteZh: '单次买断当月使用，到期不自动续费，不扣官方积分',
-      noteEn: 'One-time monthly purchase, no auto-renew, zero official credits used',
-    }
+    const price = Number(p.price_amount) || 0
+    const per1k = credits > 0 ? (price / credits) * 1000 : 0
+    const savingPct = per1k > 0 ? Math.max(0, Math.round((1 - per1k / OFFICIAL_FLOOR_PER_1K) * 1000) / 10) : 0
+    return { plan: p, credits, price, per1k, savingPct }
   })
 
-  const ourStd = oursRows[1] ?? oursRows[0]
-  const ourStdPer1000 = ourStd && ourStd.credits > 0 ? (ourStd.priceOneTime / ourStd.credits) * 1000 : 0
-
-  const renderRow = (r: OfficialRow) => {
-    const per100 = r.credits > 0 ? (r.priceOneTime / r.credits) * 100 : 0
-    const autoPer100 =
-      r.priceAutoRenew !== null && r.credits > 0 ? (r.priceAutoRenew / r.credits) * 100 : null
-    return (
-      <tr key={r.key} className={r.isOurs ? 'wb-ocmp-ours-row' : 'wb-ocmp-off-row'}>
-        <td>
-          <span className={r.isOurs ? 'wb-ocmp-badge wb-ocmp-badge-ours' : 'wb-ocmp-badge wb-ocmp-badge-off'}>
-            {r.isOurs ? t('Our site') : t('Official')}
-          </span>
-          <b>{r.nameZh}</b>
-        </td>
-        <td className='wb-ocmp-price-cell'>
-          <span className='wb-ocmp-cny'>¥{r.priceOneTime}</span>
-          {r.priceAutoRenew !== null && (
-            <div className='wb-ocmp-auto-sub'>
-              {t('Official auto-renew')} ¥{r.priceAutoRenew}
-            </div>
-          )}
-        </td>
-        <td><b>{r.credits.toLocaleString()}</b></td>
-        <td className={r.isOurs ? 'wb-ocmp-per-ours' : 'wb-ocmp-per-off'}>¥{per100.toFixed(2)}</td>
-        <td className='wb-ocmp-per-cell-sub'>{autoPer100 !== null ? `¥${autoPer100.toFixed(2)}` : '—'}</td>
-        <td className='wb-ocmp-note-cell'>{isZh ? r.noteZh : r.noteEn}</td>
-      </tr>
-    )
-  }
+  const bestPer1k = rows.length > 0 ? Math.min(...rows.map((r) => r.per1k)) : 0
+  const bestSaving = bestPer1k > 0 ? Math.round((1 - bestPer1k / OFFICIAL_FLOOR_PER_1K) * 1000) / 10 : 0
 
   return (
     <section
@@ -154,55 +72,112 @@ export function OfficialPriceCompare({
     >
       <div className='wb-cs-wrap'>
         <div className='wb-cs-sec-head'>
-          <span className='wb-cs-eyebrow'>{t('Official pricing comparison')}</span>
-          <h2>{t('Buy credits by the pack, compare with official plans')}</h2>
+          <span className='wb-cs-eyebrow'>{t('Official best-price benchmark')}</span>
+          <h2>{t('Benchmarked against the official lowest credit price')}</h2>
           <p className='wb-cs-sub-p'>
-            {t('Our model credit multipliers match official built-in model multipliers, while credits are priced separately without forcing a membership subscription.')}
+            {t('Even compared against official annual auto-renew bundles with all promotional bonus credits included, our credits cost a fraction of the price — with no annual lock-in.')}
           </p>
         </div>
 
-        {/* 3 KPI cards */}
-        <div className='wb-ocmp-kpi-grid'>
-          <div className='wb-ocmp-kpi'>
-            <div className='wb-ocmp-kpi-label'>{t('Official credit pack (top-up)')}</div>
-            <div className='wb-ocmp-kpi-num'>¥50 <small>/ 1,000</small></div>
-            <div className='wb-ocmp-kpi-foot'>≈ ¥0.050 / {t('credit')} · {t('Requires official paid subscription')}</div>
-          </div>
-          <div className='wb-ocmp-kpi wb-ocmp-kpi-hl'>
-            <div className='wb-ocmp-kpi-label'>{t('Standard plan credit price on our site')}</div>
-            <div className='wb-ocmp-kpi-num'>¥{ourStdPer1000.toFixed(2)} <small>/ 1,000</small></div>
-            <div className='wb-ocmp-kpi-foot'>
-              ¥{ourStd?.priceOneTime ?? 69} / 4,000 {t('credits')} · <b>{t('No subscription to official platform required')}</b>
+        {/* Benchmark banner */}
+        <div className='wb-ocmp-banner'>
+          <div className='wb-ocmp-banner-item'>
+            <div className='wb-ocmp-banner-tag'>{t('Official absolute lowest credit price (benchmark)')}</div>
+            <div className='wb-ocmp-banner-num'>¥11.20 <small>/ 1,000 {t('credits')}</small></div>
+            <div className='wb-ocmp-banner-sub'>
+              {t('Official Flagship annual auto-renew ¥6,720/yr (avg ¥560/mo) ÷ 50,000 monthly credits (requires auto-billing & includes 30,000 limited-time bonus credits)')}
             </div>
           </div>
-          <div className='wb-ocmp-kpi'>
-            <div className='wb-ocmp-kpi-label'>{t('Official Standard plan (one-time monthly)')}</div>
-            <div className='wb-ocmp-kpi-num'>¥99 <small>/ 4,000</small></div>
-            <div className='wb-ocmp-kpi-foot'>{t('Auto-renew ¥70/mo (requires auto-billing; includes time-limited bonus credits)')}</div>
+          <div className='wb-ocmp-banner-div' />
+          <div className='wb-ocmp-banner-item'>
+            <div className='wb-ocmp-banner-tag'>{t('Our cheapest plan unit price (one-time purchase)')}</div>
+            <div className='wb-ocmp-banner-num wb-ocmp-accent'>
+              ¥{Number(bestPer1k.toFixed(3))} <small>/ 1,000 {t('credits')}</small>
+            </div>
+            <div className='wb-ocmp-banner-sub'>
+              {bestSaving > 0 && (
+                <b className='wb-ocmp-save-pill'>
+                  <Award size={13} /> {t('Save')} {bestSaving}% {t('vs official lowest credit price')}
+                </b>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Comparison table */}
+        {/* Our plans table */}
         <div className='wb-ocmp-table-wrap'>
           <div className='wb-ocmp-table-h'>
             <Scale size={17} />
-            <b>{t('Plan & credit price comparison (CNY)')}</b>
+            <b>{t('Our credit packages vs official lowest benchmark')}</b>
           </div>
           <div className='wb-ocmp-scroll'>
             <table className='wb-ocmp-table'>
               <thead>
                 <tr>
                   <th>{t('Plan')}</th>
-                  <th>{t('Price (one-time monthly)')}</th>
-                  <th>{t('Monthly credits')}</th>
-                  <th>{t('Per 100 credits (one-time)')}</th>
-                  <th>{t('Per 100 credits (auto-renew)')}</th>
-                  <th>{t('Notes')}</th>
+                  <th>{t('One-time price')}</th>
+                  <th>{t('Credits included')}</th>
+                  <th>{t('Price per 1,000 credits')}</th>
+                  <th>{t('Cheaper than official lowest')}</th>
+                  <th>{t('Official credits same money buys')}</th>
                 </tr>
               </thead>
               <tbody>
-                {oursRows.map(renderRow)}
-                {OFFICIAL_COMPARE_ROWS.map((r) => renderRow({ ...r, isOurs: false }))}
+                {rows.map(({ plan, credits, price, per1k, savingPct }) => {
+                  const officialCreditsForMoney = Math.round((price / OFFICIAL_FLOOR_PER_1K) * 1000)
+                  return (
+                    <tr key={plan.id} className='wb-ocmp-ours-row'>
+                      <td>
+                        <span className='wb-ocmp-badge wb-ocmp-badge-ours'>{t('Ours')}</span>
+                        <b>{plan.title}</b>
+                      </td>
+                      <td className='wb-ocmp-cny'>¥{price}</td>
+                      <td><b>{credits.toLocaleString()}</b></td>
+                      <td className='wb-ocmp-per-ours'>¥{Number(per1k.toFixed(3))}</td>
+                      <td>
+                        <span className='wb-ocmp-save-pill'>↓ {savingPct}%</span>
+                      </td>
+                      <td className='wb-ocmp-note-cell'>
+                        {t('Only about')} <b>{officialCreditsForMoney.toLocaleString()}</b> {t('credits')}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Official reference table */}
+        <div className='wb-ocmp-table-wrap'>
+          <div className='wb-ocmp-table-h'>
+            <Info size={17} />
+            <b>{t('Official WorkBuddy reference prices (from cheapest to standard)')}</b>
+          </div>
+          <div className='wb-ocmp-scroll'>
+            <table className='wb-ocmp-table'>
+              <thead>
+                <tr>
+                  <th>{t('Official tier / billing mode')}</th>
+                  <th>{t('Monthly cost / billing')}</th>
+                  <th>{t('Monthly credits')}</th>
+                  <th>{t('Price per 1,000 credits')}</th>
+                  <th>{t('Conditions')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {OFFICIAL_BENCHMARK_PLANS.map((r) => (
+                  <tr key={r.key} className='wb-ocmp-off-row'>
+                    <td>
+                      <span className='wb-ocmp-badge wb-ocmp-badge-off'>{t('Official')}</span>
+                      {t(r.nameZh)}
+                    </td>
+                    <td className='wb-ocmp-cny'>{t(r.priceLabel)}</td>
+                    <td>{r.credits.toLocaleString()}</td>
+                    <td className='wb-ocmp-per-off'>¥{r.per1k.toFixed(2)}</td>
+                    <td className='wb-ocmp-note-cell'>{t(r.noteKey)}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -215,44 +190,50 @@ export function OfficialPriceCompare({
             <b>{t('Model multiplier scale: aligned with official built-in models')}</b>
           </div>
           <div className='wb-ocmp-mult-grid'>
-            {site.models
-                            .map((m) => {
-                const official = OFFICIAL_MULTIPLIERS[m.public_id] || m.credits_label
-                return (
-                  <div key={m.public_id} className='wb-ocmp-mult-item'>
-                    <div className='wb-ocmp-mult-name'>{m.public_id}</div>
-                    <div className='wb-ocmp-mult-nums'>
-                      <div>
-                        <small>{t('Ours')}</small>
-                        <b className='wb-ocmp-m-green'>{m.credits_label || `${m.multiple}x`}</b>
-                      </div>
-                      <span className='wb-ocmp-eq'>=</span>
-                      <div>
-                        <small>{t('Official')}</small>
-                        <span className='wb-ocmp-m-off'>{official}</span>
-                      </div>
+            {site.models.map((m) => {
+              const official = OFFICIAL_MULTIPLIERS[m.public_id] || m.credits_label
+              return (
+                <div key={m.public_id} className='wb-ocmp-mult-item'>
+                  <div className='wb-ocmp-mult-name' title={m.public_id}>{m.public_id}</div>
+                  <div className='wb-ocmp-mult-nums'>
+                    <div>
+                      <small>{t('Ours')}</small>
+                      <b className='wb-ocmp-m-green'>{m.credits_label || `${m.multiple}x`}</b>
+                    </div>
+                    <span className='wb-ocmp-eq'>=</span>
+                    <div>
+                      <small>{t('Official')}</small>
+                      <span className='wb-ocmp-m-off'>{official}</span>
                     </div>
                   </div>
-                )
-              })}
+                </div>
+              )
+            })}
+          </div>
+          <div className='wb-ocmp-mult-foot'>
+            {t('The model multipliers are identical (same relative credit burn per token). Site credits are only used for model inference via custom model keys and never deduct official WorkBuddy credits.')}
           </div>
         </div>
 
-        {/* Honest boundaries & sources */}
+        {/* Honest notes */}
         <div className='wb-ocmp-notes'>
-          <div className='wb-ocmp-notes-title'>{t('Important notes before comparing:')}</div>
+          <div className='wb-ocmp-notes-title'>{t('Comparison basis & notes:')}</div>
           <ul>
             <li>
-              <b>{t('Different credit pools:')}</b>{' '}
-              {t('Site credits pay for custom model calls made through our API keys and never deduct official WorkBuddy credits. Official credits pay for built-in official models and official tools.')}
+              <b>{t('Why we benchmark against official annual auto-renew:')}</b>{' '}
+              {t('Official lowest per-credit price (¥11.20/1,000 credits) requires paying ¥6,720 upfront per year on auto-renew and counts all 30,000 promotional bonus credits per month. Even comparing with that rock-bottom floor, our plans are cheaper and require no annual commitment.')}
             </li>
             <li>
-              <b>{t('About official bonus credits:')}</b>{' '}
-              {t('Official plan totals above include limited-time bonus credits (2,000/5,000/30,000 per month) from the official promotion, which may change with campaign rules; official pure credit top-up packs are ¥50 per 1,000 credits.')}
+              <b>{t('Base-only official floor:')}</b>{' '}
+              {t('Excluding time-limited promotional bonus credits, the official lowest price for base credits is ¥28.00 per 1,000 credits (¥560 ÷ 20,000). Pure credit top-up packs are ¥50 per 1,000 credits and require an active official paid subscription.')}
             </li>
             <li>
-              <b>{t('Pack validity:')}</b>{' '}
-              {t('Our plan credits are valid for 1 month from purchase (no carry-over) and never auto-renew. Official auto-renew prices require enabling recurring billing.')}
+              <b>{t('Credit pool separation:')}</b>{' '}
+              {t('Official credits can be spent inside official built-in models and official tools (Auto routing, free model promos, cloud agents, etc.). Our credits only pay for custom model API calls from this site — both work side by side in the same WorkBuddy client.')}
+            </li>
+            <li>
+              <b>{t('Validity:')}</b>{' '}
+              {t('Our credits are valid for 1 month from purchase (no carry-over, no auto-renew). Actual per-task credit burn depends on input/output token counts and cache hit rate.')}
             </li>
           </ul>
           <div className='wb-ocmp-src'>
@@ -270,4 +251,3 @@ export function OfficialPriceCompare({
     </section>
   )
 }
-
