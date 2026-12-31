@@ -71,9 +71,12 @@ func AdminListUsersWithDomains(c *gin.Context) {
 	// 业务域筛选参数 domain_filter=<domain>=<filterKey>（可多个），同时兼容旧 domain_filters 与 coding_status。
 	rawFilters := make([]string, 0)
 	for _, item := range c.QueryArray("domain_filter") {
-		if k, v, ok := strings.Cut(item, "="); ok {
-			rawFilters = append(rawFilters, strings.TrimSpace(k)+":"+strings.TrimSpace(v))
+		k, v, ok := strings.Cut(item, "=")
+		if !ok || strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid business domain filter format"))
+			return
 		}
+		rawFilters = append(rawFilters, strings.TrimSpace(k)+":"+strings.TrimSpace(v))
 	}
 	if legacy := c.Query("domain_filters"); legacy != "" {
 		rawFilters = append(rawFilters, strings.Split(legacy, ",")...)

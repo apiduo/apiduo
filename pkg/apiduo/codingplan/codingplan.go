@@ -70,6 +70,7 @@ const (
 	CodeSeatConcurrencyExhausted = "coding_seat_concurrency_exhausted"
 	CodeConcurrencyExhausted     = "coding_concurrency_exhausted"
 	CodeRateLimited              = "coding_rate_limited"
+	CodeGateBusy                 = "coding_gate_busy"
 	CodeInvalidQuota             = "coding_invalid_quota"
 	CodeGateUnavailable          = "coding_gate_unavailable"
 	CodeResetUnavailable         = "coding_reset_unavailable"
@@ -120,6 +121,7 @@ var errorSemantics = map[string]ErrorSemantics{
 	CodeConcurrencyExhausted:     {Status: 429, Retryable: true, RetryAfterSeconds: 5},
 	// 频控按 60 秒滑动窗口计数，实际 Retry-After 由准入闸门按最早成员到期时间覆盖。
 	CodeRateLimited:      {Status: 429, Retryable: true, RetryAfterSeconds: 10},
+	CodeGateBusy:         {Status: 429, Retryable: true, RetryAfterSeconds: 1},
 	CodeInvalidQuota:     {Status: 400, Retryable: false},
 	CodeGateUnavailable:  {Status: 503, Retryable: false},
 	CodeResetUnavailable: {Status: 403, Retryable: false},

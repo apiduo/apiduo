@@ -1375,14 +1375,22 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 	}
 
 	// 补偿认领和重建都在事务外进行，重试必须重新获取行锁并复核所有条件。
+	// 瞬态意图等待与窗口确认共享一个有界预算：未就绪返回 429 coding_gate_busy 而非 5xx。
+	retryDeadline := time.Now().Add(codingAdmissionIntentBudget)
+	var syncWindowDeadline time.Time
 	var reset, rebuild bool
-	var syncDeadline time.Time
-	for attempt := 0; ; attempt++ {
+	intentAttempts := 0
+	for {
 		result, _, err := preConsumeCodingPlanSubscriptionTx(req)
-		if attempt >= 10 && errors.Is(err, errCodingIntentPending) {
-			return nil, errCodingGateRebuilding
-		}
 		switch {
+		case errors.Is(err, errCodingIntentPending):
+			remaining := time.Until(retryDeadline)
+			if remaining <= 0 {
+				common.SysLog(common.LogText("Coding Plan positive intent confirmation timeout for subscription %d", req.SubscriptionId))
+				return nil, errCodingGateRebuilding
+			}
+			intentAttempts++
+			time.Sleep(min(codingAdmissionRetryDelay(intentAttempts), remaining))
 		case errors.Is(err, errCodingResetPending):
 			if reset || common.RDB.Exists(context.Background(), codingPlanGateReadyKey()).Val() != 1 {
 				return nil, errCodingGateRebuilding
@@ -1391,21 +1399,21 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 				return nil, errCodingGateRebuilding
 			}
 			reset = true
-		case errors.Is(err, errCodingIntentPending):
-			time.Sleep(time.Millisecond << min(attempt, 4))
 		case errors.Is(err, errCodingGateSyncPending):
-			if syncDeadline.IsZero() {
-				syncDeadline = time.Now().Add(750 * time.Millisecond)
-			} else if remaining := time.Until(syncDeadline); remaining <= 0 {
-				common.SysLog(common.LogText("Coding Plan window confirmation timeout for subscription %d", req.SubscriptionId))
-				return nil, errCodingGateRebuilding
-			} else {
-				time.Sleep(min(remaining, time.Millisecond<<min(attempt-1, 5)))
-			}
-			if err := syncPendingCodingWindows(req.SubscriptionId); err != nil {
-				common.SysLog(common.LogText("Coding Plan window sync failed for subscription %d: %s", req.SubscriptionId, err.Error()))
+			// Coalesce concurrent flushes per subscription; never spin-claim failing events.
+			if syncErr := syncPendingCodingWindowsCoalesced(req.SubscriptionId); syncErr != nil {
+				common.SysLog(common.LogText("Coding Plan window sync failed for subscription %d: %s", req.SubscriptionId, syncErr.Error()))
 				return nil, errCodingGateRebuilding
 			}
+			// Another instance may hold a claim: give it a brief bounded window to finish.
+			if syncWindowDeadline.IsZero() {
+				syncWindowDeadline = time.Now().Add(750 * time.Millisecond)
+			}
+			remSync := time.Until(syncWindowDeadline)
+			if remSync <= 0 {
+				return nil, newCodingPlanGateBusyError("Coding Plan window confirmation pending, retry shortly")
+			}
+			time.Sleep(min(15*time.Millisecond, remSync))
 		case codingPlanWindowRecoveryRequired(err):
 			if rebuild || RebuildCodingPlanGateState(req.SubscriptionId) != nil {
 				return nil, errCodingGateRebuilding

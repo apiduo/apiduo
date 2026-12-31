@@ -186,19 +186,14 @@ func GetEpayClient() *epay.Client {
 }
 
 func epayCallbackPartnerMatches(client *epay.Client, params map[string]string) bool {
-	if client == nil || client.Config == nil {
-		return false
-	}
-	if !strings.EqualFold(client.Config.SignType, epay.SignTypeRSA) {
-		return true
-	}
+	// APIDUO:official-payment:BEGIN
 	expectedPID := client.Config.PartnerID
 	if strings.TrimSpace(expectedPID) == "" {
 		return false
 	}
 	return params["pid"] == expectedPID
+	// APIDUO:official-payment:END
 }
-
 func getPayMoney(amount int64, group string) float64 {
 	dAmount := decimal.NewFromInt(amount)
 	// 充值金额以“展示类型”为准：
@@ -544,7 +539,9 @@ func EpayNotify(c *gin.Context) {
 		// 数据库行锁 + 事务内状态校验保证（多实例部署下同样安全）。
 		LockOrder(verifyInfo.ServiceTradeNo)
 		defer UnlockOrder(verifyInfo.ServiceTradeNo)
-		alreadyDone, err := model.RechargeEpay(verifyInfo.ServiceTradeNo, verifyInfo.Type, c.ClientIP())
+		// APIDUO:official-payment:BEGIN
+		alreadyDone, err := rechargeEpayFromCallback(verifyInfo, c.ClientIP())
+		// APIDUO:official-payment:END
 		if err != nil {
 			switch {
 			case errors.Is(err, model.ErrTopUpNotFound):

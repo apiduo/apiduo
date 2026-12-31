@@ -239,6 +239,7 @@ func TestErrorSemantics(t *testing.T) {
 		CodeWeekWindowExhausted:  300,
 		CodeConcurrencyExhausted: 5, CodeSeatConcurrencyExhausted: 5,
 		CodeRateLimited: 10,
+		CodeGateBusy:    1,
 	} {
 		semantics, ok := ErrorSemanticsOf(code)
 		require.True(t, ok, code)

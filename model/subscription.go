@@ -715,7 +715,8 @@ func refreshSubscriptionUserGroupCache(userId int, operation string) {
 // Complete a subscription order (idempotent). Creates a UserSubscription snapshot from the plan.
 // expectedPaymentProvider guards against cross-gateway callback attacks (empty skips the check).
 // actualPaymentMethod updates the order's PaymentMethod to reflect the real payment type used (empty skips update).
-func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedPaymentProvider string, actualPaymentMethod string) error {
+/* APIDUO:order-plan-snapshot:BEGIN */
+func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedPaymentProvider string, actualPaymentMethod string, paidMoney ...decimal.Decimal) error {
 	if tradeNo == "" {
 		return errors.New("tradeNo is empty")
 	}
@@ -742,7 +743,10 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		if order.Status != common.TopUpStatusPending {
 			return ErrSubscriptionOrderStatusInvalid
 		}
-		/* APIDUO:order-plan-snapshot:BEGIN */
+		if err := verifyOrderPaidMoney(order.Money, paidMoney); err != nil {
+			return err
+		}
+
 		// 交付依据是下单时冻结的权益快照；历史订单没有快照时回退读取当前计划。
 		plan, err := orderCompletionPlan(&order)
 		if err != nil {

@@ -60,6 +60,9 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	if s.reserveUnresolved {
 		return model.ErrQuotaCommitUnknown
 	}
+	if s.tokenConsumed > s.preConsumedQuota {
+		return s.settleWithTokenHold(actualQuota)
+	}
 	// APIDUO:ws-supplement:END
 	if s.settled {
 		return nil
@@ -826,6 +829,9 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		if apiErr := session.preConsume(c, preConsumedQuota); apiErr != nil {
 			return nil, apiErr
 		}
+		if apiErr := session.reserveLimitedTokenOutputHold(c); apiErr != nil {
+			return nil, apiErr
+		}
 		return session, nil
 	}
 
@@ -869,6 +875,9 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		// 必须传 subConsume 而非 preConsumedQuota，保证 SubscriptionFunding.amount、
 		// preConsume 参数和 FinalPreConsumedQuota 三者一致，避免订阅多扣费。
 		if apiErr := session.preConsume(c, int(subConsume)); apiErr != nil {
+			return nil, apiErr
+		}
+		if apiErr := session.reserveLimitedTokenOutputHold(c); apiErr != nil {
 			return nil, apiErr
 		}
 		return session, nil

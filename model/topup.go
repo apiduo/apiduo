@@ -187,7 +187,8 @@ func UpdatePendingTopUpStatus(tradeNo string, expectedPaymentProvider string, ta
 // 在同一个事务内完成，因此同一订单的并发/重复回调（包括多实例部署下）最多充值一次。
 // alreadyDone=true 表示订单此前已完成，本次为幂等重复回调。
 // 进程内的 LockOrder 只是优化，正确性由本函数的数据库行锁保证。
-func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (alreadyDone bool, err error) {
+// APIDUO:wallet-sync:BEGIN
+func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string, paidMoney ...decimal.Decimal) (alreadyDone bool, err error) {
 	if tradeNo == "" {
 		return false, errors.New("payment order number not provided")
 	}
@@ -213,6 +214,9 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 		if topUp.Status != common.TopUpStatusPending {
 			return ErrTopUpStatusInvalid
 		}
+		if err := verifyOrderPaidMoney(topUp.Money, paidMoney); err != nil {
+			return err
+		}
 		if actualPaymentMethod != "" && topUp.PaymentMethod != actualPaymentMethod {
 			topUp.PaymentMethod = actualPaymentMethod
 		}
@@ -230,7 +234,6 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 		}
 		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
 	})
-	// APIDUO:wallet-sync:BEGIN
 	syncCreditUserQuotaCache(topUp.UserId, quotaToAdd, common.LogText("epay topup"))
 	// APIDUO:wallet-sync:END
 	if err != nil {
@@ -573,6 +576,8 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		refCol = `"trade_no"`
 	}
 
+	// APIDUO:wallet-sync:BEGIN
+	var alreadyDone bool
 	var userId int
 	var quotaToAdd int
 	var payMoney float64
@@ -587,6 +592,7 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 
 		// 幂等处理：已成功直接返回
 		if topUp.Status == common.TopUpStatusSuccess {
+			alreadyDone = true
 			return nil
 		}
 
@@ -628,13 +634,12 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		paymentMethod = topUp.PaymentMethod
 		return nil
 	})
-	// APIDUO:wallet-sync:BEGIN
 	syncCreditUserQuotaCache(userId, quotaToAdd, common.LogText("manual topup"))
-	// APIDUO:wallet-sync:END
 
-	if err != nil {
+	if err != nil || alreadyDone {
 		return err
 	}
+	// APIDUO:wallet-sync:END
 
 	// 事务外记录日志，避免阻塞
 	RecordTopupLog(userId, common.NewMessage("Administrator completed the order, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%f", payMoney)}), callerIp, paymentMethod, "admin")

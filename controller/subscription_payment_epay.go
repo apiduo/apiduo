@@ -251,13 +251,19 @@ func SubscriptionEpayNotify(c *gin.Context) {
 	LockOrder(verifyInfo.ServiceTradeNo)
 	defer UnlockOrder(verifyInfo.ServiceTradeNo)
 
-	if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, verifyInfo.Type); err != nil {
-		/* APIDUO:epay-notify-log:BEGIN */
-		logSubscriptionEpayNotifyFailure("complete", verifyInfo.ServiceTradeNo, err.Error())
-		/* APIDUO:epay-notify-log:END */
+	/* APIDUO:epay-notify-log:BEGIN */
+	paidMoney, payErr := epayPaidMoneyDecimal(verifyInfo.Money)
+	if payErr != nil {
+		logSubscriptionEpayNotifyFailure("amount_parse", verifyInfo.ServiceTradeNo, verifyInfo.Money)
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
+	if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, verifyInfo.Type, paidMoney); err != nil {
+		logSubscriptionEpayNotifyFailure("complete", verifyInfo.ServiceTradeNo, err.Error())
+		_, _ = c.Writer.Write([]byte("fail"))
+		return
+	}
+	/* APIDUO:epay-notify-log:END */
 
 	_, _ = c.Writer.Write([]byte("success"))
 }
@@ -319,13 +325,18 @@ func SubscriptionEpayReturn(c *gin.Context) {
 	if verifyInfo.TradeStatus == epay.StatusTradeSuccess {
 		LockOrder(verifyInfo.ServiceTradeNo)
 		defer UnlockOrder(verifyInfo.ServiceTradeNo)
-		if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, verifyInfo.Type); err != nil {
-			/* APIDUO:coding-plan-purchase:BEGIN */
-			// Coding 订单回控制台并携带失败标记；历史普通订单仍回钱包页。
-			c.Redirect(http.StatusFound, subscriptionOrderReturnPath(c, verifyInfo.ServiceTradeNo, "fail"))
-			/* APIDUO:coding-plan-purchase:END */
+		/* APIDUO:coding-plan-purchase:BEGIN */
+		paidMoney, payErr := epayPaidMoneyDecimal(verifyInfo.Money)
+		if payErr != nil {
+			c.Redirect(http.StatusFound, paymentReturnPath(c, "/wallet?pay=fail"))
 			return
 		}
+		if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, verifyInfo.Type, paidMoney); err != nil {
+			// Coding 订单回控制台并携带失败标记；历史普通订单仍回钱包页。
+			c.Redirect(http.StatusFound, subscriptionOrderReturnPath(c, verifyInfo.ServiceTradeNo, "fail"))
+			return
+		}
+		/* APIDUO:coding-plan-purchase:END */
 		/* APIDUO:coding-plan-purchase:BEGIN */
 		c.Redirect(http.StatusFound, subscriptionOrderReturnPath(c, verifyInfo.ServiceTradeNo, "success"))
 		/* APIDUO:coding-plan-purchase:END */

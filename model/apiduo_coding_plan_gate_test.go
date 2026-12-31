@@ -3224,7 +3224,7 @@ func TestCodingPlanGatePendingIncrease(t *testing.T) {
 						require.Zero(t, event.Attempts)
 						require.NoError(t, db.Model(&event).Updates(map[string]any{"attempts": 1, "claim_until": common.GetTimestamp() + 60}).Error)
 						_, err = PreConsumeCodingPlanSubscription(next)
-						assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
+						assertCodingGateError(t, err, codingplan.CodeGateBusy, 429)
 						require.NoError(t, db.Model(&event).UpdateColumn("claim_until", 0).Error)
 					default:
 						assert.Contains(t, event.LastError, "REBUILDING")
