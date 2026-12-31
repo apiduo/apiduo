@@ -1,0 +1,63 @@
+{
+  "pass": 13,
+  "fail": 1,
+  "results": [
+    {
+      "name": "sign input holds typed value before save",
+      "ok": true
+    },
+    {
+      "name": "UI PNVS save clears password input (never keeps secret in DOM)",
+      "ok": true
+    },
+    {
+      "name": "after reload AK input shows masked hint (leave blank to keep)",
+      "ok": true
+    },
+    {
+      "name": "sign name input value persisted across reload",
+      "ok": true
+    },
+    {
+      "name": "WeChat card save persists wx AppID and does NOT wipe SMS card fields",
+      "ok": true
+    },
+    {
+      "name": "UI test SMS triggers super-admin password verification dialog",
+      "ok": true
+    },
+    {
+      "name": "public sign-in page NOW shows SMS login because DB PNVS credentials were configured via UI",
+      "ok": true
+    },
+    {
+      "name": "fake AK send attempt shows generic user-safe failure (no Aliyun error code leak)",
+      "ok": true
+    },
+    {
+      "name": "no unhandled 500 pages on public sign-in flow",
+      "ok": false,
+      "detail": "503 https://apiduo.cn/api/apiduo/auth/sms/send"
+    },
+    {
+      "name": "sandbox UI auto-fills 6-digit debug code",
+      "ok": true
+    },
+    {
+      "name": "sandbox phone UI login lands in authenticated console",
+      "ok": true
+    },
+    {
+      "name": "security page shows bound phone masked and NO self-unbind phone button",
+      "ok": true
+    },
+    {
+      "name": "WeChat QR UI -> phone bind -> console login succeeds without expired-session toast",
+      "ok": true
+    },
+    {
+      "name": "zero 4xx API errors after WeChat login settles (resume_pending bug regression)",
+      "ok": true
+    }
+  ]
+}

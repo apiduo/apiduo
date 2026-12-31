@@ -214,18 +214,30 @@ func SetPhoneAuthSettings(s PhoneAuthSettings) {
 	phoneAuthSettingsMu.Unlock()
 }
 
+// phoneCredentialReadinessHook lets the service layer provide unified DB+env credential
+// readiness (avoiding a common -> service import cycle). Returns (pnvsReady, wechatReady).
+var phoneCredentialReadinessHook func() (bool, bool)
+
+func SetPhoneCredentialReadinessHook(fn func() (bool, bool)) {
+	phoneCredentialReadinessHook = fn
+}
+
 func GetPhoneAuthSettings() PhoneAuthSettings {
 	phoneAuthSettingsMu.RLock()
 	s := phoneAuthSettings
 	phoneAuthSettingsMu.RUnlock()
-	// Gate runtime availability on actual credentials presence so unconfigured deployments
-	// never break existing login pages or emit failing SMS calls.
+	// Gate runtime availability on actual effective credentials (DB admin settings
+	// take priority, .env acts as fallback) so unconfigured deployments never expose
+	// broken login methods or send failing SMS calls.
 	pnvsReady := os.Getenv("PNVS_ACCESS_KEY_ID") != "" && os.Getenv("PNVS_SIGN_NAME") != "" && os.Getenv("PNVS_TEMPLATE_CODE") != ""
+	wechatReady := os.Getenv("WECHAT_OPEN_APP_ID") != "" && os.Getenv("WECHAT_OPEN_APP_SECRET") != ""
+	if phoneCredentialReadinessHook != nil {
+		pnvsReady, wechatReady = phoneCredentialReadinessHook()
+	}
 	if os.Getenv("APIDUO_PHONE_SMS_FORCE_ENABLE") == "1" {
 		pnvsReady = true
 	}
 	s.SMSEnabled = s.SMSEnabled && pnvsReady
-	wechatReady := os.Getenv("WECHAT_OPEN_APP_ID") != "" && os.Getenv("WECHAT_OPEN_APP_SECRET") != ""
 	s.WechatEnabled = s.WechatEnabled && wechatReady
 	return s
 }

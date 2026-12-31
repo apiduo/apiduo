@@ -468,7 +468,7 @@ func wechatAvailableForRequest(c *gin.Context) bool {
 	if service.IsAuthSandboxContext(c.Request.Context()) {
 		return common.GetPhoneAuthAdminSettings().WechatEnabled
 	}
-	return common.GetPhoneAuthSettings().WechatEnabled && service.WechatAppIDFromEnv() != ""
+	return common.GetPhoneAuthSettings().WechatEnabled && service.ResolveAuthCredentials().WechatAppID != ""
 }
 
 func smsResendCooldownSeconds() int {

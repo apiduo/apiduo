@@ -1,10 +1,11 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"net/http"
-	"os"
 	"strconv"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -24,16 +25,18 @@ func ApiduoAdminAuthConfigGet(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	credSnap := service.AdminCredentialSnapshot()
 	writeAuthFlowSuccess(c, gin.H{
 		"settings":           cfg,
 		"brand_sites":        sites,
-		"wechat_app_id":      commonMaskSecret(service.WechatAppIDFromEnv()),
-		"wechat_secret_set":  os.Getenv("WECHAT_OPEN_APP_SECRET") != "",
-		"pnvs_configured":    os.Getenv("PNVS_SIGN_NAME") != "" && os.Getenv("PNVS_ACCESS_KEY_ID") != "" && os.Getenv("PNVS_TEMPLATE_CODE") != "",
-		"captcha_configured": service.CAPTCHAConfigured(),
-		"captcha_prefix_set": os.Getenv("ALIYUN_CAPTCHA_PREFIX") != "",
+		"wechat_app_id":      credSnap["wechat_effective_app_id"],
+		"wechat_secret_set":  credSnap["wechat_secret_set"],
+		"pnvs_configured":    credSnap["pnvs_ready"],
+		"captcha_configured": credSnap["captcha_ready"],
+		"captcha_prefix_set": credSnap["captcha_effective_prefix"] != "",
 		"sandbox_enabled":    common.AuthSandboxEnabled(),
-		"pepper_configured":  os.Getenv("APIDUO_PHONE_PEPPER") != "",
+		"pepper_configured":  credSnap["pepper_configured"],
+		"credentials":        credSnap,
 	})
 }
 
@@ -420,5 +423,142 @@ func ApiduoAdminPrepareIdentityUnbind(c *gin.Context) {
 		"provider":     row.Provider,
 		"masked":       row.SubjectMasked,
 		"binding_type": adminIdentityBindingType(row.Id),
+	})
+}
+
+// ApiduoAdminGetCredentials returns redacted credential settings for the admin page.
+func ApiduoAdminGetCredentials(c *gin.Context) {
+	if _, ok := requireSessionIdentity(c); !ok {
+		return
+	}
+	service.InvalidateAuthCredentialsCache()
+	writeAuthFlowSuccess(c, service.AdminCredentialSnapshot())
+}
+
+// ApiduoAdminUpdateCredentials saves page-configured credentials (DB priority, env fallback).
+// Secrets are AES-256-GCM encrypted before writing options table; secret fields left empty
+// in the form are omitted (nil) by the client to keep existing stored secrets.
+func ApiduoAdminUpdateCredentials(c *gin.Context) {
+	identity, ok := requireSessionIdentity(c)
+	if !ok {
+		return
+	}
+	if !checkAuthOrigin(c) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Origin not allowed"})
+		return
+	}
+	var in service.UpdateAuthCredentialsInput
+	if !strictAuthJSON(c, &in) {
+		return
+	}
+	resolved, err := service.SaveAuthCredentials(in)
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(err.Error()))
+		return
+	}
+	recordManageAuditFor(c, identity.UserID, "admin.auth_credentials_update", map[string]any{
+		"revision":      resolved.DBRevision,
+		"pnvs_source":   resolved.PNVSSource,
+		"pnvs_ready":    resolved.PNVSReady,
+		"wechat_ready":  resolved.WechatReady,
+		"captcha_ready": resolved.CaptchaReady,
+	})
+	service.InvalidateAuthCredentialsCache()
+	writeAuthFlowSuccess(c, service.AdminCredentialSnapshot())
+}
+
+// ApiduoAdminTestSMS sends a real verification SMS through configured PNVS credentials
+// (bypassing sandbox sender even on loopback) to verify AK/sign/template from the admin UI.
+// Protected by Root browser session + super admin X-Security-Proof bound to (admin self, phone blind index).
+func ApiduoAdminTestSMS(c *gin.Context) {
+	identity, ok := requireSessionIdentity(c)
+	if !ok {
+		return
+	}
+	if !checkAuthOrigin(c) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Origin not allowed"})
+		return
+	}
+	var req struct {
+		Phone string `json:"phone"`
+	}
+	if !strictAuthJSON(c, &req) {
+		return
+	}
+	phoneE164, err := model.NormalizePhoneE164(req.Phone)
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid phone number format"))
+		return
+	}
+	authorization := requireAdminUserProof(c, service.VerificationScopeAdminUserBindingClear, service.AdminUserBindingContext{
+		UserID: identity.UserID, BindingType: adminMobileBindingType(phoneE164),
+	})
+	if authorization == nil {
+		return
+	}
+
+	// Per-phone 60s test-send cooldown to prevent accidental budget burn from repeated clicks.
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
+	defer cancel()
+	if common.RedisEnabled && common.RDB != nil {
+		coolKey := "sms:testcool:" + model.MobileSubjectHash(phoneE164)
+		okSet, rErr := common.RDB.SetNX(ctx, coolKey, "1", 60*time.Second).Result()
+		if rErr == nil && !okSet {
+			common.ApiErrorStatus(c, http.StatusTooManyRequests, common.NewMessage("Please wait 60 seconds before sending another test SMS to this number"))
+			return
+		}
+	}
+
+	// Force real PNVS client from resolved credentials (explicitly NOT sandbox sender).
+	sender := service.NewPNVSSenderForAdminTest()
+	err = sender.Send(ctx, service.SMSVerifySendInput{
+		PhoneE164:  phoneE164,
+		SchemeName: "apiduo_admin_test",
+	})
+	if err != nil {
+		recordManageAuditFor(c, identity.UserID, "admin.sms_test_send", map[string]any{
+			"phone_masked": model.MaskPhoneE164(phoneE164),
+			"ok":           false,
+			"error":        err.Error(),
+			"method":       authorization.Method,
+		})
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(err.Error()))
+		return
+	}
+	recordManageAuditFor(c, identity.UserID, "admin.sms_test_send", map[string]any{
+		"phone_masked": model.MaskPhoneE164(phoneE164),
+		"ok":           true,
+		"method":       authorization.Method,
+	})
+	writeAuthFlowSuccess(c, gin.H{
+		"sent":         true,
+		"phone_masked": model.MaskPhoneE164(phoneE164),
+		"message":      "Test SMS sent via Aliyun PNVS",
+	})
+}
+
+// ApiduoAdminPrepareTestSMS returns proof context binding_type for sending a test SMS
+// to a specific phone number (so proof is cryptographically bound to that number).
+func ApiduoAdminPrepareTestSMS(c *gin.Context) {
+	identity, ok := requireSessionIdentity(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Phone string `json:"phone"`
+	}
+	if !strictAuthJSON(c, &req) {
+		return
+	}
+	phoneE164, err := model.NormalizePhoneE164(req.Phone)
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid phone number format"))
+		return
+	}
+	writeAuthFlowSuccess(c, gin.H{
+		"user_id":      identity.UserID,
+		"phone_e164":   phoneE164,
+		"phone_masked": model.MaskPhoneE164(phoneE164),
+		"binding_type": adminMobileBindingType(phoneE164),
 	})
 }

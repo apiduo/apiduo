@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -200,29 +199,28 @@ type pnvsSMSSender struct {
 	templateCode  string
 	endpoint      string
 	templateParam string
+	schemeName    string // configured PNVS scheme (empty = Aliyun default scheme)
 }
 
-func newPNVSSenderFromEnv() *pnvsSMSSender {
-	sign := strings.TrimSpace(os.Getenv("PNVS_SIGN_NAME"))
-	tpl := strings.TrimSpace(os.Getenv("PNVS_TEMPLATE_CODE"))
-	tplParam := strings.TrimSpace(os.Getenv("PNVS_TEMPLATE_PARAM"))
+func newPNVSSenderFromResolved(r *ResolvedAuthCredentials) *pnvsSMSSender {
+	tplParam := r.PNVSTemplateParam
 	if tplParam == "" {
-		// Official rule: code must be "##code##" (dynamic), never a fixed number.
 		tplParam = `{"code":"##code##"}`
 	}
-	endpoint := strings.TrimSpace(os.Getenv("PNVS_ENDPOINT"))
+	endpoint := r.PNVSEndpoint
 	if endpoint == "" {
 		endpoint = "dypnsapi.aliyuncs.com"
 	}
 	return &pnvsSMSSender{
 		cred: aliyunCredentials{
-			AccessKeyID:     strings.TrimSpace(os.Getenv("PNVS_ACCESS_KEY_ID")),
-			AccessKeySecret: strings.TrimSpace(os.Getenv("PNVS_ACCESS_KEY_SECRET")),
+			AccessKeyID:     r.PNVSAccessKeyID,
+			AccessKeySecret: r.PNVSAccessKeySecret,
 		},
-		signName:      sign,
-		templateCode:  tpl,
+		signName:      r.PNVSSignName,
+		templateCode:  r.PNVSTemplateCode,
 		endpoint:      endpoint,
 		templateParam: tplParam,
+		schemeName:    r.PNVSSchemeName,
 	}
 }
 
@@ -241,22 +239,26 @@ func (s *pnvsSMSSender) Send(ctx context.Context, in SMSVerifySendInput) error {
 	if err := s.Ready(); err != nil {
 		return err
 	}
-	scheme := in.SchemeName
-	if scheme == "" {
-		scheme = "apiduo_login"
-	}
 	params := map[string]string{
 		"PhoneNumber":      phoneNumberDigits(in.PhoneE164),
 		"CountryCode":      "86",
 		"SignName":         s.signName,
 		"TemplateCode":     s.templateCode,
 		"TemplateParam":    s.templateParam,
-		"SchemeName":       scheme,
 		"CodeLength":       "6",
 		"CodeType":         "1",
 		"DuplicatePolicy":  "1",
 		"ValidTime":        "300",
 		"ReturnVerifyCode": "false",
+	}
+	// SchemeName is optional in PNVS ("默认方案" when omitted). Only pass a cloud scheme
+	// when explicitly configured (or legacy explicit non-internal scheme in tests).
+	cloudScheme := s.schemeName
+	if cloudScheme == "" && strings.HasPrefix(in.SchemeName, "apiduo_") == false && in.SchemeName != "" {
+		cloudScheme = in.SchemeName
+	}
+	if cloudScheme != "" {
+		params["SchemeName"] = cloudScheme
 	}
 	raw, status, err := aliyunSignedRequest(ctx, http.MethodPost, s.endpoint, params, true, "2017-05-25", "SendSmsVerifyCode", s.cred, 4*time.Second)
 	if err != nil {
@@ -272,7 +274,9 @@ func (s *pnvsSMSSender) Send(ctx context.Context, in SMSVerifySendInput) error {
 	}
 	if status != http.StatusOK || !out.Success {
 		commonSafeLog("PNVS SendSmsVerifyCode failed code=%s status=%d", out.Code, status)
-		return errors.New("短信发送失败，请稍后重试")
+		// Public user-facing callers replace this with ErrSMSAuthUnavailable; admin test-SMS
+		// endpoint surfaces the Aliyun code so Root can diagnose AK/signature/template issues.
+		return fmt.Errorf("PNVS 发送失败 (HTTP %d, Code=%s)", status, out.Code)
 	}
 	return nil
 }
@@ -281,16 +285,18 @@ func (s *pnvsSMSSender) Check(ctx context.Context, phoneE164, code, schemeName s
 	if err := s.Ready(); err != nil {
 		return SMSVerifyCheckResult{Err: err}
 	}
-	scheme := schemeName
-	if scheme == "" {
-		scheme = "apiduo_login"
-	}
 	params := map[string]string{
 		"PhoneNumber":    phoneNumberDigits(phoneE164),
 		"CountryCode":    "86",
 		"VerifyCode":     strings.TrimSpace(code),
-		"SchemeName":     scheme,
 		"CaseAuthPolicy": "1",
+	}
+	cloudScheme := s.schemeName
+	if cloudScheme == "" && !strings.HasPrefix(schemeName, "apiduo_") && schemeName != "" {
+		cloudScheme = schemeName
+	}
+	if cloudScheme != "" {
+		params["SchemeName"] = cloudScheme
 	}
 	raw, status, err := aliyunSignedRequest(ctx, http.MethodPost, s.endpoint, params, true, "2017-05-25", "CheckSmsVerifyCode", s.cred, 4*time.Second)
 	if err != nil {
@@ -402,18 +408,30 @@ func (s *sandboxSMSSender) Check(_ context.Context, phoneE164, code, schemeName 
 }
 
 var (
-	defaultSMSSender SMSSender = newPNVSSenderFromEnv()
+	defaultSMSSender SMSSender = dynamicPNVSSender{}
 	localSandboxSMS            = newSandboxSMSSender()
 )
+
+// dynamicPNVSSender builds a lightweight sender from the latest resolved credentials
+// (DB admin settings > env) on each call so page-configured credentials apply immediately.
+type dynamicPNVSSender struct{}
+
+func (dynamicPNVSSender) Send(ctx context.Context, in SMSVerifySendInput) error {
+	return newPNVSSenderFromResolved(ResolveAuthCredentials()).Send(ctx, in)
+}
+
+func (dynamicPNVSSender) Check(ctx context.Context, phoneE164, code, schemeName string) SMSVerifyCheckResult {
+	return newPNVSSenderFromResolved(ResolveAuthCredentials()).Check(ctx, phoneE164, code, schemeName)
+}
 
 func SandboxSMSDebugCode(phoneE164, schemeName string) string {
 	return localSandboxSMS.DebugCode(phoneE164, schemeName)
 }
 
-// SetSMSSenderForTest overrides the SMS provider for tests; pass nil to restore default.
+// SetSMSSenderForTest overrides the SMS provider for tests; pass nil to restore dynamic runtime provider.
 func SetSMSSenderForTest(s SMSSender) {
 	if s == nil {
-		defaultSMSSender = newPNVSSenderFromEnv()
+		defaultSMSSender = dynamicPNVSSender{}
 		return
 	}
 	defaultSMSSender = s
@@ -439,15 +457,15 @@ type aliyunCaptchaClient struct {
 	endpoint string
 }
 
-func newAliyunCaptchaClientFromEnv() *aliyunCaptchaClient {
-	endpoint := strings.TrimSpace(os.Getenv("ALIYUN_CAPTCHA_ENDPOINT"))
+func newAliyunCaptchaClientFromResolved(r *ResolvedAuthCredentials) *aliyunCaptchaClient {
+	endpoint := r.CaptchaEndpoint
 	if endpoint == "" {
 		endpoint = "captcha.cn-shanghai.aliyuncs.com"
 	}
 	return &aliyunCaptchaClient{
 		cred: aliyunCredentials{
-			AccessKeyID:     strings.TrimSpace(os.Getenv("ALIYUN_CAPTCHA_ACCESS_KEY_ID")),
-			AccessKeySecret: strings.TrimSpace(os.Getenv("ALIYUN_CAPTCHA_ACCESS_KEY_SECRET")),
+			AccessKeyID:     r.CaptchaAccessKeyID,
+			AccessKeySecret: r.CaptchaAccessKeySecret,
 		},
 		endpoint: endpoint,
 	}
@@ -487,11 +505,17 @@ func (c *aliyunCaptchaClient) VerifyIntelligentCaptcha(ctx context.Context, capt
 	return out.Result.VerifyResult && out.Result.VerifyCode == "T001", out.Result.VerifyCode, out.Result.CertifyID, nil
 }
 
-var defaultCaptchaVerifier CaptchaVerifier = newAliyunCaptchaClientFromEnv()
+type dynamicCaptchaVerifier struct{}
+
+func (dynamicCaptchaVerifier) VerifyIntelligentCaptcha(ctx context.Context, param, sceneID string) (bool, string, string, error) {
+	return newAliyunCaptchaClientFromResolved(ResolveAuthCredentials()).VerifyIntelligentCaptcha(ctx, param, sceneID)
+}
+
+var defaultCaptchaVerifier CaptchaVerifier = dynamicCaptchaVerifier{}
 
 func SetCaptchaVerifierForTest(v CaptchaVerifier) {
 	if v == nil {
-		defaultCaptchaVerifier = newAliyunCaptchaClientFromEnv()
+		defaultCaptchaVerifier = dynamicCaptchaVerifier{}
 		return
 	}
 	defaultCaptchaVerifier = v
@@ -499,4 +523,23 @@ func SetCaptchaVerifierForTest(v CaptchaVerifier) {
 
 func commonSafeLog(format string, args ...any) {
 	common.SysError(fmt.Sprintf(format, args...))
+}
+
+var adminTestPNVSFactory = func() SMSSender {
+	return newPNVSSenderFromResolved(ResolveAuthCredentials())
+}
+
+// SetAdminTestPNVSFactoryForTest overrides only the admin test-SMS sender factory.
+func SetAdminTestPNVSFactoryForTest(f func() SMSSender) {
+	if f == nil {
+		adminTestPNVSFactory = func() SMSSender { return newPNVSSenderFromResolved(ResolveAuthCredentials()) }
+		return
+	}
+	adminTestPNVSFactory = f
+}
+
+// NewPNVSSenderForAdminTest builds a real PNVS sender from resolved credentials for
+// admin credential connectivity checks (never uses sandbox sender).
+func NewPNVSSenderForAdminTest() SMSSender {
+	return adminTestPNVSFactory()
 }

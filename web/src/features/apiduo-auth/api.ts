@@ -502,6 +502,7 @@ export interface PhoneAuthAdminConfigResponse {
   captcha_prefix_set?: boolean
   sandbox_enabled?: boolean
   pepper_configured?: boolean
+  credentials?: AuthCredentialsSnapshot
 }
 
 export async function getPhoneAuthAdminConfig(): Promise<PhoneAuthAdminConfigResponse> {
@@ -638,5 +639,119 @@ export async function adminUnbindUserIdentity(
     }
   )
   if (!data?.success) throw new Error(data?.message || 'Unbind failed')
+  return data.data
+}
+
+// ── Page-configured provider credentials (Root only, secrets write-only in UI) ──
+
+export interface AuthCredentialsSnapshot {
+  db_configured: boolean
+  revision: number
+  pepper_configured: boolean
+
+  db_pnvs_access_key_id_masked: string
+  db_pnvs_secret_set: boolean
+  db_pnvs_sign_name: string
+  db_pnvs_template_code: string
+  db_pnvs_template_param: string
+  db_pnvs_scheme_name: string
+
+  captcha_db_reuse_sms_key: boolean
+  captcha_db_access_key_id_masked: string
+  captcha_db_access_key_id_set: boolean
+  captcha_db_secret_set: boolean
+  captcha_db_scene_id: string
+  captcha_db_prefix: string
+  captcha_db_region: string
+
+  db_wechat_app_id: string
+  db_wechat_secret_set: boolean
+
+  pnvs_ready: boolean
+  pnvs_source: 'db' | 'env' | 'db+env' | 'none'
+  pnvs_effective_ak_id_masked: string
+  pnvs_effective_sign_name: string
+  pnvs_effective_template_code: string
+
+  captcha_ready: boolean
+  captcha_scene_only: boolean
+  captcha_ak_source: string
+  captcha_effective_scene_id: string
+  captcha_effective_prefix: string
+
+  wechat_ready: boolean
+  wechat_source: 'db' | 'env' | 'db+env' | 'none'
+  wechat_effective_app_id: string
+}
+
+export interface UpdateAuthCredentialsPayload {
+  pnvs_access_key_id?: string
+  pnvs_access_key_secret?: string
+  pnvs_sign_name?: string
+  pnvs_template_code?: string
+  pnvs_template_param?: string
+  pnvs_scheme_name?: string
+  captcha_reuse_sms_key?: boolean
+  captcha_access_key_id?: string
+  captcha_access_key_secret?: string
+  captcha_scene_id?: string
+  captcha_prefix?: string
+  captcha_region?: string
+  wechat_app_id?: string
+  wechat_app_secret?: string
+}
+
+export async function getAuthCredentials(): Promise<AuthCredentialsSnapshot> {
+  const { data } = await api.get<ApiEnvelope<AuthCredentialsSnapshot>>(
+    '/api/apiduo/auth/admin/credentials',
+    NO_REFRESH
+  )
+  if (!data?.success || !data.data)
+    {throw new Error(data?.message || 'Failed to load provider credentials')}
+  return data.data
+}
+
+export async function updateAuthCredentials(
+  payload: UpdateAuthCredentialsPayload
+): Promise<AuthCredentialsSnapshot> {
+  const { data } = await api.put<ApiEnvelope<AuthCredentialsSnapshot>>(
+    '/api/apiduo/auth/admin/credentials',
+    payload,
+    NO_REFRESH
+  )
+  if (!data?.success || !data.data)
+    {throw new Error(data?.message || 'Failed to save credentials')}
+  return data.data
+}
+
+export async function adminPrepareTestSMS(
+  phone: string
+): Promise<{ user_id: number; phone_e164: string; phone_masked: string; binding_type: string }> {
+  const { data } = await api.post<
+    ApiEnvelope<{
+      user_id: number
+      phone_e164: string
+      phone_masked: string
+      binding_type: string
+    }>
+  >('/api/apiduo/auth/admin/sms/test/prepare', { phone }, NO_REFRESH)
+  if (!data?.success || !data.data)
+    {throw new Error(data?.message || 'Failed to prepare test SMS')}
+  return data.data
+}
+
+export async function adminSendTestSMS(
+  phone: string,
+  proofToken: string
+): Promise<{ sent: boolean; phone_masked: string; message: string }> {
+  const { data } = await api.post<
+    ApiEnvelope<{ sent: boolean; phone_masked: string; message: string }>
+  >(
+    '/api/apiduo/auth/admin/sms/test',
+    { phone },
+    { ...NO_REFRESH, headers: { 'X-Security-Proof': proofToken } }
+  )
+  if (!data?.success || !data.data)
+    {throw new Error(data?.message || 'Test SMS failed')}
   return data.data
 }
