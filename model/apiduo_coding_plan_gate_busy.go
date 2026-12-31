@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
 )
 
@@ -19,7 +21,7 @@ import (
 // return HTTP 429 coding_gate_busy (Retry-After: 1). Redis outages stay 503.
 
 const (
-	codingAdmissionIntentBudget   = 2 * time.Second
+	codingAdmissionIntentBudget   = 3500 * time.Millisecond
 	codingAdmissionWindowBudget   = 1200 * time.Millisecond
 	codingAdmissionWindowPollBase = 20 * time.Millisecond
 )
@@ -114,3 +116,62 @@ func runCodingWindowSingleFlight(sid int, deadline time.Time) error {
 }
 
 var errCodingWindowFlightWaitExpired = errors.New("coding window flight wait expired")
+
+// advancePendingCodingIntentsInline settles durable positive-settlement intents
+// under the subscription row lock using the exact same locked state machine as
+// SettleCodingPlanReservation (settleLockedCodingReservation), then applies the
+// resulting window events to Redis. Safety properties:
+//   - Row lock on user_subscriptions is acquired FIRST, matching Settle and
+//     admission lock order (no lock-order inversion).
+//   - Each candidate is re-locked and re-checked for settlement_pending and
+//     matching settlement_delta inside the same transaction, so if the original
+//     request's Settle already won, this becomes a no-op (never double-charges).
+//   - Non-positive intents (refunds) are never touched; negative-difference refund
+//     non-blocking guarantees are unchanged.
+func advancePendingCodingIntentsInline(sid int) error {
+	if sid <= 0 {
+		return nil
+	}
+	type candidate struct {
+		RequestId string
+		Delta     int64
+	}
+	var cands []candidate
+	if err := DB.Select("request_id, settlement_delta").Where("user_subscription_id = ? AND settlement_pending = ? AND settled_at = 0", sid, true).
+		Where("(status = ? AND settlement_delta > 0) OR (status = ? AND settlement_delta > -reserved_quota)", CodingReservationStatusReserved, CodingReservationStatusRefunded).
+		Order("id").Limit(8).Find(&cands).Error; err != nil || len(cands) == 0 {
+		return err
+	}
+
+	var events codingGateEvents
+	progressed := false
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var sub UserSubscription
+		if err := lockForUpdate(tx).First(&sub, sid).Error; err != nil {
+			return err
+		}
+		for _, c := range cands {
+			var r CodingPlanReservation
+			q := lockForUpdate(tx).Where("request_id = ? AND user_subscription_id = ? AND settlement_pending = ? AND settled_at = 0", c.RequestId, sid, true).Limit(1).Find(&r)
+			if q.Error != nil {
+				return q.Error
+			}
+			if q.RowsAffected == 0 {
+				continue
+			}
+			if r.Status == CodingReservationStatusSettled || r.Status != CodingReservationStatusReserved && r.Status != CodingReservationStatusRefunded {
+				continue
+			}
+			if err := settleLockedCodingReservation(tx, &sub, &r, r.SettlementDelta, &events); err != nil {
+				return err
+			}
+			progressed = true
+		}
+		return nil
+	})
+	if err != nil || !progressed {
+		return err
+	}
+	events.apply()
+	return nil
+}
