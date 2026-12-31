@@ -340,6 +340,10 @@ export function CredentialsConfigCards({
             <div className='space-y-1.5'>
               <Label>{t('Default SMS provider')}</Label>
               <Select
+                items={[
+                  { value: 'aliyun_pnvs', label: t('Aliyun PNVS SMS verification') },
+                  { value: 'volc', label: t('Volcengine SMS verification') },
+                ]}
                 value={smsProvider}
                 onValueChange={(v) =>
                   setSmsProvider(v === 'volc' ? 'volc' : 'aliyun_pnvs')
@@ -379,6 +383,10 @@ export function CredentialsConfigCards({
               onChange={(e) => setTestPhone(e.target.value)}
             />
             <Select
+              items={[
+                { value: 'aliyun_pnvs', label: t('Aliyun PNVS') },
+                { value: 'volc', label: t('Volcengine SMS') },
+              ]}
               value={testProvider}
               onValueChange={(v) =>
                 setTestProvider(v === 'volc' ? 'volc' : 'aliyun_pnvs')
