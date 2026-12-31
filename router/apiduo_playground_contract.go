@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -138,18 +139,39 @@ func playgroundTargetPathRewrite() gin.HandlerFunc {
 			})
 			return
 		}
+		routingName := contractRoutingNameForPath(target)
 		modelName := requestBodyModel(c)
-		if modelName == "" {
-			c.AbortWithStatusJSON(400, gin.H{
-				"error": gin.H{"code": "model_required", "message": "Request body must include model for contract routing", "type": "invalid_request_error"},
-			})
-			return
-		}
-		if !playgroundContractPathLookup(modelName, method, target) {
-			c.AbortWithStatusJSON(400, gin.H{
-				"error": gin.H{"code": "contract_path_not_declared", "message": "Target path is not declared by this model's operation_contracts", "type": "invalid_request_error"},
-			})
-			return
+		if routingName != "" {
+			// model_selector == "none" (tools.search / tools.fetch): body model is NOT required and
+			// must not be sent to upstream or rejected by ValidateParams (MODEL_FORBIDDEN).
+			// Ownership check looks up the contract on the model that declared it (body model if given,
+			// or the endpoint's routing/billing model e.g. deepseek-search).
+			lookupModel := modelName
+			if lookupModel == "" {
+				lookupModel = routingName
+			}
+			if !playgroundContractPathLookup(lookupModel, method, target) {
+				c.AbortWithStatusJSON(400, gin.H{
+					"error": gin.H{"code": "contract_path_not_declared", "message": "Target path is not declared by this model's operation_contracts", "type": "invalid_request_error"},
+				})
+				return
+			}
+			if modelName != "" {
+				stripModelFromRequestJSONBody(c)
+			}
+		} else {
+			if modelName == "" {
+				c.AbortWithStatusJSON(400, gin.H{
+					"error": gin.H{"code": "model_required", "message": "Request body must include model for contract routing", "type": "invalid_request_error"},
+				})
+				return
+			}
+			if !playgroundContractPathLookup(modelName, method, target) {
+				c.AbortWithStatusJSON(400, gin.H{
+					"error": gin.H{"code": "contract_path_not_declared", "message": "Target path is not declared by this model's operation_contracts", "type": "invalid_request_error"},
+				})
+				return
+			}
 		}
 		c.Request.URL.Path = target
 		c.Request.URL.RawPath = ""
@@ -414,6 +436,46 @@ func stripGroupFromRequestJSONBody(c *gin.Context) {
 		return
 	}
 	delete(m, "group")
+	clean, err := common.Marshal(m)
+	if err != nil {
+		return
+	}
+	if stored, err := common.CreateBodyStorage(clean); err == nil {
+		if reader, rerr := stored.NewReader(); rerr == nil {
+			common.CleanupBodyStorage(c)
+			c.Set(common.KeyBodyStorage, stored)
+			c.Set(common.KeyRequestBody, nil)
+			c.Request.Body = reader
+			c.Request.ContentLength = stored.Size()
+			c.Request.GetBody = stored.NewReader
+			return
+		}
+		_ = stored.Close()
+	}
+}
+
+// contractRoutingNameForPath returns the fixed routing model for model_selector="none" endpoints.
+func contractRoutingNameForPath(path string) string {
+	if spec, ok := endpoint.Match(http.MethodPost, path); ok {
+		return spec.Model
+	}
+	return ""
+}
+
+func stripModelFromRequestJSONBody(c *gin.Context) {
+	storage, err := common.GetBodyStorage(c)
+	if err != nil || storage == nil {
+		return
+	}
+	raw, err := storage.Bytes()
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	var m map[string]any
+	if common.Unmarshal(raw, &m) != nil {
+		return
+	}
+	delete(m, "model")
 	clean, err := common.Marshal(m)
 	if err != nil {
 		return

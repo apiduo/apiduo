@@ -69,9 +69,17 @@ func ValidateParams(eff Effective, body map[string]any, opts ValidateOpts) []Iss
 	for _, name := range slices.Sorted(maps.Keys(eff.Params)) {
 		p := eff.Params[name]
 		v, present := body[name]
-		if !present || v == nil {
-			if p.Required && !present {
+		if !present {
+			if p.Required {
 				issues = append(issues, Issue{"PARAM_REQUIRED", "params." + name, name + " is required.", paramHint(name, p)})
+			}
+			continue
+		}
+		if v == nil {
+			// An explicit JSON null never satisfies a required parameter ({"prompt":null} must not pass).
+			// Optional null is left untouched so clients using null to clear optional fields keep working.
+			if p.Required {
+				issues = append(issues, Issue{"PARAM_INVALID_TYPE", "params." + name, name + " must not be null.", paramHint(name, p)})
 			}
 			continue
 		}

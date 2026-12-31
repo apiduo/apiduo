@@ -167,3 +167,18 @@ func TestSafePathModelNameRejectsSeparatorsAndTraversal(t *testing.T) {
 		assert.True(t, SafePathModelName(ok), "expected %q safe", ok)
 	}
 }
+
+func TestValidateParamsRejectsExplicitNullOnRequiredFields(t *testing.T) {
+	tpl, ok := GetTemplate("chat.completions@1")
+	require.True(t, ok)
+	eff, _, _ := ResolveForModel(tpl, Delta{}, ModelFacts{})
+	iss := ValidateParams(*eff, map[string]any{"model": "m", "messages": nil}, ValidateOpts{})
+	require.NotEmpty(t, iss, "messages:null must fail on required param")
+	assert.Equal(t, "PARAM_INVALID_TYPE", iss[0].Code)
+
+	// Optional param with null remains allowed (clients clearing optional fields).
+	issOpt := ValidateParams(*eff, map[string]any{"model": "m", "messages": []any{}, "temperature": nil}, ValidateOpts{})
+	for _, i := range issOpt {
+		assert.NotEqual(t, "temperature", i.Field)
+	}
+}

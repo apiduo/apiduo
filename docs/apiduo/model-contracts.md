@@ -174,7 +174,7 @@
 | 接口 | PAT | 说明 |
 |---|---|---|
 | POST `/api/apiduo/model-contracts/migrate-preview` | `model:read` | 输入 `{models?: string[]}`（可选模型名或 ID 列表；省略时扫描非别名精确主档并跳过 `clean` 项）；逐项输出 `status`（`clean` / `tighten_available` / `conflict` / `mcp_invalid`）、`current_delta`、`facts_summary`、`mcp_declared`（仅作建议不自动写入）、`suggested_delta` 与 `rollback_payload` |
-| POST `/api/apiduo/model-contracts/migrate-apply` | `model:write` | 输入 `{items: [{model_id, template, delta, expected_revision}]}`（空数组返回 400）；单事务内复核全部乐观锁版本并写入，任一项冲突或校验失败整批回滚（`409` 或 `400` 明细、`applied=[]`）；成功返回 `applied`、`count` 与 `rollback_items`（可直接作为回滚批次的 `items` 载荷，其中原本无契约的项回滚为 `delta={}`）；底层 DB/事务错误返回 `500`（绝不吞成 `200 count=0`） |
+| POST `/api/apiduo/model-contracts/migrate-apply` | `model:write` | 输入 `{items: [{model_id, template, delta, expected_revision}]}`（空数组返回 400）；单事务内复核全部乐观锁版本并写入，任一项冲突或校验失败整批回滚（`409` 或 `400` 明细、`applied=[]`）；成功返回 `applied`、`count` 与 `rollback_items`（可直接作为回滚批次的 `items` 载荷；原本无显式契约的项带 `restore_absent: true`，回滚时在同一事务内按乐观锁将其软删除，精确恢复原「无显式契约、走模板/事实推导」状态，绝不会用 `delta={}` 把它错误钉成 `source=contract`）；底层 DB/事务错误返回 `500`（绝不吞成 `200 count=0`） |
 | GET `/api/apiduo/model-authoring/gaps?view=metadata-health&bucket=...` | `model:read` | 按 `ready` / `needs_facts` / `needs_review` / `misclassified` 四桶统计并分页列出主档（`buckets` 键与 `items[].bucket` 完全同源） |
 
 ### Playground 契约路由 `/pg/contract/*` 与网关灰度校验

@@ -60,6 +60,11 @@ type MetadataMigrationApplyItem struct {
 	Template         string         `json:"template"`
 	Delta            map[string]any `json:"delta"`
 	ExpectedRevision int64          `json:"expected_revision"`
+	// RestoreAbsent is emitted in rollback_items when the model had NO active explicit
+	// contract before Apply. Applying it deletes the contract (tombstones the row) so
+	// the model reverts to its original template/facts derivation instead of staying
+	// pinned with source="contract" and an empty delta {}.
+	RestoreAbsent bool `json:"restore_absent,omitempty"`
 }
 
 func PreviewMetadataMigration(filterModels []string) (*MetadataMigrationPreview, error) {
@@ -154,7 +159,8 @@ func previewOneModelMigration(m *Model, mcp MCPProfileSnapshot) MetadataMigratio
 			return item
 		}
 		item.RollbackPayload = map[string]any{
-			"model_id": m.Id, "expected_revision": 0, "template": templateID, "delta": map[string]any{},
+			"model_id": m.Id, "template": templateID, "delta": map[string]any{}, "restore_absent": true,
+			"note": "Restoring a model with no prior contract uses rollback_items returned by migrate-apply (carries post-apply revision for optimistic-lock tombstoning).",
 		}
 	}
 	item.Template = templateID
@@ -475,14 +481,27 @@ func ApplyMetadataMigration(items []MetadataMigrationApplyItem) (applied []map[s
 				})
 				continue
 			}
-			// Capture pre-batch rollback state (if previous active contract existed, restore it; else empty delta).
+			// Capture pre-batch rollback state. If the model had NO active explicit contract
+			// (nil row or tombstone DeletedAt != 0), restore by tombstoning (RestoreAbsent),
+			// never by writing delta={} which would create an explicit override row.
 			rollbackDelta := map[string]any{}
 			rollbackTpl := it.Template
-			if current != nil && current.Id != 0 && current.activeRevision() != 0 && current.Delta != "" {
-				rollbackDelta = parseRawObject(current.Delta)
+			restoreAbsent := true
+			if current != nil && current.Id != 0 && current.activeRevision() != 0 {
+				restoreAbsent = false
 				rollbackTpl = current.Template
+				if current.Delta != "" {
+					rollbackDelta = parseRawObject(current.Delta)
+				}
 			}
 
+			if it.RestoreAbsent {
+				preparedItems = append(preparedItems, prepared{
+					in:       MetadataMigrationApplyItem{ModelID: it.ModelID, ExpectedRevision: it.ExpectedRevision, RestoreAbsent: true},
+					rollback: MetadataMigrationApplyItem{ModelID: it.ModelID, Template: rollbackTpl, Delta: rollbackDelta, RestoreAbsent: restoreAbsent},
+				})
+				continue
+			}
 			tplID := it.Template
 			if tplID == "" && current != nil {
 				tplID = current.Template
@@ -511,9 +530,9 @@ func ApplyMetadataMigration(items []MetadataMigrationApplyItem) (applied []map[s
 			}
 			canon, _ := d.CanonicalJSON()
 			preparedItems = append(preparedItems, prepared{
-				in:       MetadataMigrationApplyItem{ModelID: it.ModelID, Template: tplID, Delta: it.Delta, ExpectedRevision: it.ExpectedRevision},
+				in:       MetadataMigrationApplyItem{ModelID: it.ModelID, Template: tplID, Delta: it.Delta, ExpectedRevision: it.ExpectedRevision, RestoreAbsent: it.RestoreAbsent},
 				raw:      string(canon),
-				rollback: MetadataMigrationApplyItem{ModelID: it.ModelID, Template: rollbackTpl, Delta: rollbackDelta},
+				rollback: MetadataMigrationApplyItem{ModelID: it.ModelID, Template: rollbackTpl, Delta: rollbackDelta, RestoreAbsent: restoreAbsent},
 			})
 		}
 		if len(conflicts) > 0 || len(validation) > 0 {
@@ -524,6 +543,29 @@ func ApplyMetadataMigration(items []MetadataMigrationApplyItem) (applied []map[s
 		stagedRollback := make([]MetadataMigrationApplyItem, 0, len(preparedItems))
 		for i := range preparedItems {
 			p := &preparedItems[i]
+			if p.in.RestoreAbsent {
+				// ExpectedRevision of a RestoreAbsent item is the post-apply revision to tombstone.
+				if derr := deleteModelContractTx(tx, p.in.ModelID, p.in.ExpectedRevision); derr != nil {
+					var conflictErr *ModelContractConflictError
+					if errors.As(derr, &conflictErr) {
+						conflicts = append(conflicts, map[string]any{
+							"model_id": p.in.ModelID, "expected_revision": p.in.ExpectedRevision, "current_revision": conflictErr.CurrentRevision,
+						})
+						return &metadataBatchPreflightError{}
+					}
+					if errors.Is(derr, ErrModelContractModelNotConcrete) || errors.Is(derr, ErrModelContractModelNotFound) {
+						validation = append(validation, map[string]any{"model_id": p.in.ModelID, "error": derr.Error()})
+						return &metadataBatchPreflightError{}
+					}
+					return derr
+				}
+				stagedApplied = append(stagedApplied, map[string]any{
+					"model_id": p.in.ModelID, "model_name": "", "template": p.in.Template,
+					"previous_revision": p.in.ExpectedRevision, "restored_absent": true,
+				})
+				stagedRollback = append(stagedRollback, p.rollback)
+				continue
+			}
 			saved, serr := saveModelContractTx(tx, p.in.ModelID, p.in.ExpectedRevision, p.in.Template, p.raw)
 			if serr != nil {
 				var conflictErr *ModelContractConflictError

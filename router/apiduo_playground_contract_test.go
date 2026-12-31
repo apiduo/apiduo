@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/endpoint"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -181,4 +182,47 @@ func TestPlaygroundContractSessionGroupAndBodyPreservation(t *testing.T) {
 	rest := make([]byte, bs.Size())
 	n, _ := bs.Read(rest)
 	assert.JSONEq(t, `{"model":"m1","prompt":"hi"}`, string(rest[:n]))
+}
+
+func TestPlaygroundSyncAllowsModelSelectorNoneToolsContract(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	origLookup := playgroundContractPathLookup
+	playgroundContractPathLookup = func(modelName, method, path string) bool {
+		return modelName == endpoint.ToolsSearchModel && path == "/v1/tools/search" && method == "POST"
+	}
+	defer func() { playgroundContractPathLookup = origLookup }()
+
+	r := gin.New()
+	r.POST("/pg/contract/sync", testBodyStorageCleanup(), playgroundTargetPathRewrite(), func(c *gin.Context) {
+		bs, err := common.GetBodyStorage(c)
+		require.NoError(t, err)
+		raw, _ := bs.Bytes()
+		c.JSON(http.StatusOK, gin.H{"path": c.Request.URL.Path, "raw": string(raw)})
+	})
+
+	// tools.search contract has model_selector="none": body {"query":"koi"} must be accepted (not model_required).
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/pg/contract/sync", strings.NewReader(`{"query":"koi"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Apiduo-Contract-Path", "/v1/tools/search")
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"path":"/v1/tools/search"`)
+	assert.NotContains(t, w.Body.String(), `"model"`, "body model must not be injected for model_selector=none")
+
+	// Even if caller supplies model matching routing model, it is stripped from body before upstream.
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPost, "/pg/contract/sync", strings.NewReader(`{"model":"deepseek-search","query":"koi"}`))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("X-Apiduo-Contract-Path", "/v1/tools/search")
+	r.ServeHTTP(w2, req2)
+	require.Equal(t, http.StatusOK, w2.Code)
+	assert.NotContains(t, w2.Body.String(), `"model":`, "model field must be stripped from tools body")
+}
+
+func testBodyStorageCleanup() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		defer common.CleanupBodyStorage(c)
+		c.Next()
+	}
 }

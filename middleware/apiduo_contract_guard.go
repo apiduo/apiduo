@@ -59,14 +59,7 @@ func ContractGuardBeforeRoute(c *gin.Context, modelRequest *ModelRequest) (bool,
 
 	rawPath := c.Request.URL.Path
 	clientPath := clientRequestPath(c)
-	isAsyncSubmit := false
-	if _, ok := endpoint.LookupAsync(clientPath); ok {
-		isAsyncSubmit = true
-	}
-	switch clientPath {
-	case "/pg/contract/async-images", endpoint.AsyncImageSubmitPath, endpoint.AsyncImagePath:
-		isAsyncSubmit = true
-	}
+	isAsyncSubmit := isAsyncImageSubmitRequest(c, clientPath)
 	// Use the rewritten canonical URL.Path for operation lookup on /pg/contract routes;
 	// clientPath only carries the Playground wrapper (/pg/contract/sync or /pg/contract/async-images).
 	guardPath := rawPath
@@ -121,11 +114,6 @@ func ContractGuardBeforeRoute(c *gin.Context, modelRequest *ModelRequest) (bool,
 		return false, 0, "", ""
 	}
 
-	targetPath := guardPath
-	if isAsyncSubmit {
-		// Public async contract path is /async/v1/images/generations (or AsyncImageSubmitPath).
-		targetPath = endpoint.AsyncImagePath
-	}
 	var matched *modelregistry.ContractSummary
 	for _, row := range model.GetPricing() {
 		if row.ModelName != modelName {
@@ -136,9 +124,12 @@ func ContractGuardBeforeRoute(c *gin.Context, modelRequest *ModelRequest) (bool,
 			if cand.Operation != opTarget {
 				continue
 			}
-			if matched == nil ||
-				(cand.Source == "contract" && matched.Source != "contract") ||
-				(cand.Source == matched.Source && strings.TrimRight(cand.Path, "/") == strings.TrimRight(targetPath, "/") && strings.TrimRight(matched.Path, "/") != strings.TrimRight(targetPath, "/")) {
+			// Sync/async execution mode must match the request being served:
+			// an async-only contract (n.max=1, response_format=url) must never block or pass a sync request.
+			if opTarget == "images.generate" && cand.Async != isAsyncSubmit {
+				continue
+			}
+			if matched == nil || (cand.Source == "contract" && matched.Source != "contract") {
 				matched = cand
 			}
 		}
@@ -160,6 +151,10 @@ func ContractGuardBeforeRoute(c *gin.Context, modelRequest *ModelRequest) (bool,
 			if _, hasAR := matched.Params["aspect_ratio"]; !hasAR {
 				if patched, changed := foldAspectRatioIntoSizePreserving(raw, &sizeParam); changed {
 					replaceRequestBodySafely(c, patched)
+					// PrepareTaskPluginEndpoint ran BEFORE Distribute and cached the decoded protocol/route
+					// snapshots in c.Keys. Refresh them from the new storage so plugin protocol bridges
+					// (which read ContextKeyProtocolRequest, not c.Request.Body) send the updated body too.
+					_ = RefreshTaskPluginRequest(c)
 					raw = patched
 					if updated, ok := decodeMap(patched); ok {
 						bodyMap = updated
@@ -257,6 +252,27 @@ func effectiveFromSummary(s modelregistry.ContractSummary) modelregistry.Effecti
 		TemplateID: s.TemplateID, Operation: s.Operation, ModelSelector: s.ModelSelector,
 		Required: s.Required, Params: s.Params,
 	}
+}
+
+// isAsyncImageSubmitRequest reports whether this request is executing the asynchronous image protocol.
+// Covers built-in paths (/async/v1/images/generations, /v1/images/generations/async), the Playground
+// contract wrapper, and operator-declared channel incoming_paths (e.g. /jimeng/v1/images/generations)
+// either before re-entry (clientPath matches) or after re-entry onto AsyncImageSubmitPath.
+func isAsyncImageSubmitRequest(c *gin.Context, clientPath string) bool {
+	if _, ok := endpoint.LookupAsync(clientPath); ok {
+		return true
+	}
+	switch clientPath {
+	case "/pg/contract/async-images", endpoint.AsyncImageSubmitPath, endpoint.AsyncImagePath:
+		return true
+	}
+	// Operator-declared image incoming path rewritten onto the internal image async submit route.
+	if clientPath != "" && endpoint.AsyncImageSubmitPath != "" && c.Request.URL.Path == endpoint.AsyncImageSubmitPath {
+		if proto, ok := model.ApiduoAsyncIncomingProtocol(clientPath); ok && proto == constant.ApiduoAsyncProtocolImages {
+			return true
+		}
+	}
+	return false
 }
 
 func contractTargetForRequest(method, path string) string {

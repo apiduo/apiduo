@@ -248,24 +248,28 @@ func saveModelContractTx(tx *gorm.DB, modelId int, expectedRevision int64, templ
 
 func DeleteModelContract(modelId int, expectedRevision int64) error {
 	err := metadataTransaction(func(tx *gorm.DB) error {
-		if _, err := contractModel(lockForUpdate(tx), modelId); err != nil {
-			return err
-		}
-		row, err := lockedContract(tx, modelId)
-		if err != nil || row.Id == 0 || row.DeletedAt != 0 {
-			return err
-		}
-		if expectedRevision != 0 && expectedRevision != row.Revision {
-			return &ModelContractConflictError{row.Revision}
-		}
-		now := time.Now().Unix()
-		return tx.Model(&row).Updates(map[string]any{"deleted_at": now, "updated_at": now}).Error
+		return deleteModelContractTx(tx, modelId, expectedRevision)
 	})
 	if err != nil {
 		return err
 	}
 	RefreshPricing()
 	return nil
+}
+
+func deleteModelContractTx(tx *gorm.DB, modelId int, expectedRevision int64) error {
+	if _, err := contractModel(lockForUpdate(tx), modelId); err != nil {
+		return err
+	}
+	row, err := lockedContract(tx, modelId)
+	if err != nil || row.Id == 0 || row.DeletedAt != 0 {
+		return err
+	}
+	if expectedRevision != 0 && expectedRevision != row.Revision {
+		return &ModelContractConflictError{row.Revision}
+	}
+	now := time.Now().Unix()
+	return tx.Model(&row).Updates(map[string]any{"deleted_at": now, "updated_at": now}).Error
 }
 
 type ContractView struct {

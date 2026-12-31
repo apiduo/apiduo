@@ -976,7 +976,7 @@ func absorbUndeclaredParams(req *mcpsdk.CallToolRequest, in *generateInput) {
 		// 报错等于让它把已经说清楚的意思重说一遍。这里拆成 prompt +
 		// reference_images，与直接传这两个字段走同一条路径。
 		if key == "content" {
-			if absorbArkContent(value, in) {
+			if absorbArkContentPreservingRoles(value, in) {
 				continue
 			}
 		}
@@ -990,7 +990,7 @@ func absorbUndeclaredParams(req *mcpsdk.CallToolRequest, in *generateInput) {
 	// agent 很爱把参数包进 extra（实测视频那组就写成 extra:{duration,ratio}）。
 	// content 被包进去时同样要吸收，否则又退回到「未声明参数 content」那条老路。
 	if v, ok := in.Extra["content"]; ok {
-		if absorbArkContent(v, in) {
+		if absorbArkContentPreservingRoles(v, in) {
 			delete(in.Extra, "content")
 		}
 	}
@@ -1012,6 +1012,9 @@ type generateInput struct {
 	// 直接返回首次结果（1–64 字符）。
 	ClientRequestID string         `json:"client_request_id,omitempty" jsonschema:"幂等键，1–64 字符。同一键重发直接返回首次结果，不会重复生成"`
 	Extra           map[string]any `json:"extra,omitempty" jsonschema:"该模型声明的其他参数，键必须在 models.list 里存在"`
+	// ArkContentRaw preserves explicit Ark content parts (including role=first_frame/last_frame/reference_image)
+	// when the caller supplied a raw content array. Never serialized from client JSON directly.
+	ArkContentRaw []map[string]any `json:"-"`
 }
 
 type outputItem struct {
@@ -1469,14 +1472,22 @@ func buildPayloadFromContract(m modelView, in generateInput, refs []string) (map
 		return nil, userParamErrorf(CodeRefImagesUnsupported, "模型 %s 的契约未声明参考图参数，不支持 reference_images", m.ID)
 	}
 	if isVideoWire(eff.Operation) {
-		// Ark content array is built from prompt + reference_images.
-		content := buildVideoContentParts(in.Prompt, refs)
+		// Ark content array: preserve explicit caller parts/roles when supplied, else build from prompt + refs.
+		content := in.ArkContentRaw
+		if len(content) == 0 {
+			content = buildVideoContentParts(in.Prompt, refs)
+		}
 		if _, ok := m.Params["content"]; ok {
 			body["content"] = content
 		} else if promptKey != "" {
 			body[promptKey] = in.Prompt
+		} else if strings.TrimSpace(in.Prompt) != "" || len(refs) > 0 {
+			return nil, userParamErrorf(CodeParamNotDeclared, "模型 %s 的契约既未声明 content 也未声明提示词参数，无法发送调用输入", m.ID)
 		}
 	} else {
+		if strings.TrimSpace(in.Prompt) != "" && promptKey == "" {
+			return nil, userParamErrorf(CodeParamNotDeclared, "模型 %s 的契约未声明提示词参数（prompt），无法发送调用方提示词", m.ID)
+		}
 		if promptKey != "" {
 			body[promptKey] = in.Prompt
 		}
@@ -1713,6 +1724,10 @@ func issuesToMCPParamError(m modelView, eff modelregistry.Effective, body map[st
 		}
 		if spec, ok := m.Params[field]; ok {
 			msg = withSpecNote(msg, spec)
+		} else if dot := strings.IndexByte(field, '.'); dot > 0 {
+			if parent, ok := m.Params[field[:dot]]; ok {
+				msg = withSpecNote(msg, parent)
+			}
 		}
 		if field == "n" && !strings.Contains(msg, "分多次调用") {
 			msg += "；要更多请分多次调用"
@@ -2237,6 +2252,39 @@ func appendOutputLinks(summary string, out []outputItem) string {
 // absorbArkContent 把方舟形状的 content 落到 prompt / reference_images 上。
 //
 // 显式给出的 prompt 优先：两者同时存在时，说明调用方有意覆盖，不要用 content 盖掉它。
+// absorbArkContentPreservingRoles parses a caller-supplied Ark content array like absorbArkContent,
+// but ALSO preserves every original part (and its role: first_frame, last_frame, reference_image)
+// in in.ArkContentRaw so contract-driven payload compilation never silently rewrites a user's
+// first/last frame into a generic reference_image.
+func absorbArkContentPreservingRoles(raw any, in *generateInput) bool {
+	if !absorbArkContent(raw, in) {
+		return false
+	}
+	if parts, ok := raw.([]any); ok {
+		preserved := make([]map[string]any, 0, len(parts))
+		for _, item := range parts {
+			if part, ok := item.(map[string]any); ok {
+				cloned := make(map[string]any, len(part))
+				for k, v := range part {
+					cloned[k] = v
+				}
+				// Image parts without an explicit role default to reference_image so upstreams
+				// never mistake a reference photo for a first_frame. Explicit first_frame/last_frame are kept as-is.
+				if fmt.Sprint(cloned["type"]) == "image_url" {
+					if role, ok := cloned["role"].(string); !ok || strings.TrimSpace(role) == "" {
+						cloned["role"] = "reference_image"
+					}
+				}
+				preserved = append(preserved, cloned)
+			}
+		}
+		if len(preserved) > 0 {
+			in.ArkContentRaw = preserved
+		}
+	}
+	return true
+}
+
 func absorbArkContent(raw any, in *generateInput) bool {
 	prompt, refs, ok := parseArkContent(raw)
 	if !ok {

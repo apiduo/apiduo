@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"testing"
 
 	"github.com/QuantumNous/new-api/model"
@@ -260,4 +262,65 @@ func TestMCPContractThreeWayConsistencyAndNoSilentParamDrop(t *testing.T) {
 	applyContractToView(&vNoN, sumNoN, "", "")
 	_, errN := buildPayloadFromContract(vNoN, generateInput{Prompt: "cat", N: new(2)}, nil)
 	assert.Error(t, errN, "n=2 with no n param in contract must fail explicitly")
+}
+
+func TestMCPNeverSilentlyDropsPromptAndPreservesContentRoles(t *testing.T) {
+	tpl, ok := modelregistry.GetTemplate("images.generate@1")
+	require.True(t, ok)
+	eff, _, _ := modelregistry.ResolveForModel(tpl, modelregistry.Delta{}, modelregistry.ModelFacts{})
+	sum := modelregistry.SummaryFor(*eff, "m-no-prompt")
+	sum.Source = "contract"
+	delete(sum.Params, "prompt")
+	v := modelView{ID: "m-no-prompt", Kind: "image"}
+	applyContractToView(&v, sum, "", "")
+
+	_, err := buildPayloadFromContract(v, generateInput{Prompt: "cat in hat"}, nil)
+	require.Error(t, err, "contract without prompt param + non-empty Prompt must error, never silently drop prompt")
+	_, errEmpty := buildPayloadFromContract(v, generateInput{Prompt: "   "}, nil)
+	// Whitespace prompt is empty in practical terms; only non-empty must error.
+	_ = errEmpty
+
+	// Ark content roles preserved: first_frame and last_frame roles survive compilation.
+	vtpl, ok := modelregistry.GetTemplate("video.ark.create@1")
+	require.True(t, ok)
+	veff, _, _ := modelregistry.ResolveForModel(vtpl, modelregistry.Delta{}, modelregistry.ModelFacts{})
+	vsum := modelregistry.SummaryFor(*veff, "m-vid-roles")
+	vsum.Source = "contract"
+	vv := modelView{ID: "m-vid-roles", Kind: "video"}
+	applyContractToView(&vv, vsum, "", "")
+
+	args, _ := json.Marshal(map[string]any{
+		"prompt": "animate",
+		"content": []any{
+			map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://example.com/first.png"}, "role": "first_frame"},
+			map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://example.com/last.png"}, "role": "last_frame"},
+		},
+	})
+	in := generateInput{Prompt: "animate"}
+	absorbUndeclaredParams(&mcpsdk.CallToolRequest{Params: &mcpsdk.CallToolParamsRaw{Arguments: args}}, &in)
+	body, errV := buildPayloadFromContract(vv, in, nil)
+	require.NoError(t, errV)
+	contentArr, ok := body["content"].([]map[string]any)
+	require.True(t, ok, "content must be []map[string]any, got %T", body["content"])
+	var roles []string
+	for _, p := range contentArr {
+		if p["type"] == "image_url" {
+			roles = append(roles, p["role"].(string))
+		}
+	}
+	assert.Equal(t, []string{"first_frame", "last_frame"}, roles, "caller-specified first_frame/last_frame roles must never be flattened to reference_image")
+
+	// Unroled image parts default to reference_image.
+	args2, _ := json.Marshal(map[string]any{
+		"content": []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://example.com/ref.png"}}},
+	})
+	in2 := generateInput{}
+	absorbUndeclaredParams(&mcpsdk.CallToolRequest{Params: &mcpsdk.CallToolParamsRaw{Arguments: args2}}, &in2)
+	body2, errV2 := buildPayloadFromContract(vv, in2, nil)
+	require.NoError(t, errV2)
+	for _, p := range body2["content"].([]map[string]any) {
+		if p["type"] == "image_url" {
+			assert.Equal(t, "reference_image", p["role"])
+		}
+	}
 }

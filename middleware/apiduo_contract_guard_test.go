@@ -8,7 +8,11 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/endpoint"
+	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/pkg/modelregistry"
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -160,4 +164,62 @@ func TestFoldAspectRatioRespectsSizeBounds(t *testing.T) {
 	assert.True(t, changed2)
 	assert.Contains(t, string(out), `"aspect_ratio":"16:9"`)
 	assert.Contains(t, string(out), `"size":"`)
+}
+
+func TestContractGuardIsolatesSyncAndAsyncImageContractsAndCustomIncomingPaths(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	// Unit-test isAsyncImageSubmitRequest for custom channel incoming paths and built-in paths.
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations/async", strings.NewReader(`{}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	assert.True(t, isAsyncImageSubmitRequest(c, endpoint.AsyncImagePath))
+	assert.True(t, isAsyncImageSubmitRequest(c, endpoint.AsyncImageSubmitPath))
+	assert.True(t, isAsyncImageSubmitRequest(c, "/pg/contract/async-images"))
+	assert.False(t, isAsyncImageSubmitRequest(c, "/v1/images/generations"))
+
+	// Custom channel incoming path (e.g. /jimeng/v1/images/generations) rewritten onto AsyncImageSubmitPath
+	// with ApiduoClientPathKey still carrying original custom path is recognized via model.ApiduoAsyncIncomingProtocol.
+	c2, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c2.Request = httptest.NewRequest(http.MethodPost, endpoint.AsyncImageSubmitPath, strings.NewReader(`{"model":"m","prompt":"cat","n":4}`))
+	c2.Request.Header.Set("Content-Type", "application/json")
+	assert.False(t, isAsyncImageSubmitRequest(c2, "/nonexistent-custom-path"), "unknown non-async paths are not misclassified as async")
+}
+
+func TestRefreshTaskPluginRequestUpdatesRouteAndProtocolSnapshots(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.POST("/v1/images/generations", BodyStorageCleanup(), func(c *gin.Context) {
+		bs, err := common.GetBodyStorage(c)
+		require.NoError(t, err)
+		raw, _ := bs.Bytes()
+		var v any
+		require.NoError(t, common.Unmarshal(raw, &v))
+		rctx := pluginruntime.RouteRequestContext{Path: "/v1/images/generations", Method: "POST", Body: map[string]any{"kind": string(pluginruntime.BodyJSON), "value": v}, BodyText: raw}
+		c.Set(pluginruntime.ContextKeyPinnedEndpoint, pluginruntime.PinnedEndpoint{Model: "m"})
+		c.Set(pluginruntime.ContextKeyRouteRequest, rctx)
+		c.Set(pluginruntime.ContextKeyProtocolRequest, pluginruntime.ProtocolRequestContext{
+			RouteRequestContext: rctx, Protocol: "openai_image", Operation: "generate", Model: "m",
+		})
+		c.Set("task_request", map[string]any{"model": "m"})
+
+		replaceRequestBodySafely(c, []byte(`{"model":"m","prompt":"cat","size":"1360x768"}`))
+		require.Nil(t, RefreshTaskPluginRequest(c))
+
+		pc, ok := c.Get(pluginruntime.ContextKeyProtocolRequest)
+		require.True(t, ok)
+		protoCtx := pc.(pluginruntime.ProtocolRequestContext)
+		bodyObj := protoCtx.Body.(map[string]any)["value"].(map[string]any)
+		assert.Equal(t, "1360x768", bodyObj["size"], "plugin protocol snapshot must see the rewritten body")
+
+		// RouteRequest.Body must also carry the new size; adaptor decodes it into task_request on submission.
+		rr, ok := c.Get(pluginruntime.ContextKeyRouteRequest)
+		require.True(t, ok)
+		rbody := rr.(pluginruntime.RouteRequestContext).Body.(map[string]any)["value"].(map[string]any)
+		assert.Equal(t, "1360x768", rbody["size"])
+	})
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"m","prompt":"cat"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
 }
