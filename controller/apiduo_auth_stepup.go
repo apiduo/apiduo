@@ -27,7 +27,7 @@ type stepUpGrantPayload struct {
 var validStepUpActions = map[string]bool{
 	"phone.bind":           true,
 	"phone.rebind":         true,
-	"phone.unbind":         true,
+	"wechat.bind":          true,
 	"wechat.unbind":        true,
 	"password.set_initial": true,
 }
@@ -109,7 +109,11 @@ func ApiduoAuthStepUpSMSSend(c *gin.Context) {
 			return
 		}
 	}
-	uai, err := model.GetUserAuthIdentityByUser(identity.UserID, model.AuthIdentityProviderMobile)
+	if !validStepUpActions[req.Action] {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid action"))
+		return
+	}
+	uai, err := model.GetUserMobileIdentity(identity.UserID)
 	if err != nil || uai == nil {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("No phone number bound"))
 		return
@@ -118,7 +122,12 @@ func ApiduoAuthStepUpSMSSend(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(model.ErrPhoneNewlyBoundCooldown.Error()))
 		return
 	}
-	cookieID, _, err := sendSMSFlowForScene(c, uai.Subject, model.PhoneSceneStepUp, "__Host-st_sms_", smsFlowPayload{
+	phoneE164, err := model.IdentityPhoneE164(uai)
+	if err != nil || phoneE164 == "" {
+		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Bound phone cannot be read"))
+		return
+	}
+	cookieID, _, err := sendSMSFlowForScene(c, phoneE164, model.PhoneSceneStepUp, "__Host-st_sms_", smsFlowPayload{
 		RequesterUserID:  identity.UserID,
 		RequesterSession: identity.SessionID,
 	})
@@ -128,10 +137,10 @@ func ApiduoAuthStepUpSMSSend(c *gin.Context) {
 	}
 	resp := gin.H{
 		"flow_id":      cookieID,
-		"phone_masked": model.MaskPhoneE164(uai.Subject),
+		"phone_masked": uai.SubjectMasked,
 		"resend_after": smsResendCooldownSeconds(),
 	}
-	for k, v := range sandboxDebugFields(c, uai.Subject, service.PhoneSchemeStepUp) {
+	for k, v := range sandboxDebugFields(c, phoneE164, service.PhoneSchemeStepUp) {
 		resp[k] = v
 	}
 	writeAuthFlowSuccess(c, resp)
@@ -203,7 +212,11 @@ func ApiduoAuthStepUpVerify(c *gin.Context) {
 		return
 	}
 	passkeyEnabled := system_setting.PasskeySettingsSnapshot().Enabled
-	hasMobileUAI, _ := model.GetUserAuthIdentityByUser(identity.UserID, model.AuthIdentityProviderMobile)
+	hasMobileUAI, mErr := model.GetUserMobileIdentity(identity.UserID)
+	if mErr != nil {
+		common.ApiError(c, mErr)
+		return
+	}
 	hasMobile := hasMobileUAI != nil
 
 	allow := false
@@ -280,9 +293,14 @@ func ApiduoAuthStepUpVerify(c *gin.Context) {
 			writeAuthFlowError(c, errAuthFlowBad)
 			return
 		}
-		var p smsFlowPayload
-		if common.Unmarshal([]byte(flow.Payload), &p) != nil || p.CookieID != flowID || p.RequesterUserID != identity.UserID || p.RequesterSession != identity.SessionID || p.FailedAttempts >= 5 {
+		p, pErr := decodeSMSFlowPayload(flow.Payload)
+		if pErr != nil || p.CookieID != flowID || p.RequesterUserID != identity.UserID || p.RequesterSession != identity.SessionID || p.FailedAttempts >= 5 {
 			writeAuthFlowError(c, errAuthFlowBad)
+			return
+		}
+		boundNow, bErr := model.GetUserMobileIdentity(identity.UserID)
+		if bErr != nil || boundNow == nil || boundNow.SubjectHash != model.MobileSubjectHash(p.PhoneE164) {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Bound phone has changed; request a new code"))
 			return
 		}
 		// Consume flow ONLY after cloud PASS in a transaction that also creates the grant.
@@ -512,13 +530,20 @@ func ApiduoAuthDeviceSMSSend(c *gin.Context) {
 	if !strictAuthJSON(c, &req) {
 		return
 	}
-	_, chFlow, _, ok := getStepChallengeFromRequest(c, req.DeviceID)
-	if !ok {
+	_, chFlow, chp, ok := getStepChallengeFromRequest(c, req.DeviceID)
+	// Only device_sms (new-device WeChat confirmation) may trigger a phone SMS;
+	// dormant challenges MUST use an independent factor, never the same phone again.
+	if !ok || chFlow.Intent != model.PhoneSceneDeviceSMS || chp.Kind != model.PhoneSceneDeviceSMS {
 		writeAuthFlowError(c, errAuthFlowBad)
 		return
 	}
-	m, _ := model.GetUserAuthIdentityByUser(chFlow.UserId, model.AuthIdentityProviderMobile)
-	if m == nil {
+	m, err := model.GetUserMobileIdentity(chFlow.UserId)
+	if err != nil || m == nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("No bound phone number available"))
+		return
+	}
+	phoneE164, err := model.IdentityPhoneE164(m)
+	if err != nil || phoneE164 == "" {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("No bound phone number available"))
 		return
 	}
@@ -526,7 +551,7 @@ func ApiduoAuthDeviceSMSSend(c *gin.Context) {
 		writeAuthFlowError(c, err)
 		return
 	}
-	_, token, err := sendSMSFlowForScene(c, m.Subject, model.PhoneSceneDeviceSMS, "", smsFlowPayload{
+	_, token, err := sendSMSFlowForScene(c, phoneE164, model.PhoneSceneDeviceSMS, "", smsFlowPayload{
 		ParentDeviceID:  req.DeviceID,
 		RequesterUserID: chFlow.UserId,
 	})
@@ -535,8 +560,8 @@ func ApiduoAuthDeviceSMSSend(c *gin.Context) {
 		return
 	}
 	setApiduoAuthCookie(c, "__Host-dev_sms_"+req.DeviceID, token, 300, true)
-	resp := gin.H{"resend_after": smsResendCooldownSeconds(), "phone_masked": model.MaskPhoneE164(m.Subject)}
-	for k, v := range sandboxDebugFields(c, m.Subject, service.PhoneSchemeDevice) {
+	resp := gin.H{"resend_after": smsResendCooldownSeconds(), "phone_masked": m.SubjectMasked}
+	for k, v := range sandboxDebugFields(c, phoneE164, service.PhoneSchemeDevice) {
 		resp[k] = v
 	}
 	writeAuthFlowSuccess(c, resp)
@@ -569,9 +594,15 @@ func ApiduoAuthDeviceVerify(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusTooManyRequests, common.NewMessage("Too many failed attempts. Please try again later."))
 		return
 	}
+	isDormant := chFlow.Intent == "dormant" && chp.Kind == "dormant"
+	isDeviceSMS := chFlow.Intent == model.PhoneSceneDeviceSMS && chp.Kind == model.PhoneSceneDeviceSMS
+	if !isDormant && !isDeviceSMS {
+		writeAuthFlowError(c, errAuthFlowBad)
+		return
+	}
 
 	var specs []model.AuthFlowConsumeSpec
-	specs = append(specs, model.AuthFlowConsumeSpec{Token: chToken, Match: model.AuthFlowMatch{Purpose: model.AuthFlowPurposeStepChallenge}})
+	specs = append(specs, model.AuthFlowConsumeSpec{Token: chToken, Match: model.AuthFlowMatch{Purpose: model.AuthFlowPurposeStepChallenge, Intent: chFlow.Intent}})
 
 	switch req.Method {
 	case "password":
@@ -588,6 +619,10 @@ func ApiduoAuthDeviceVerify(c *gin.Context) {
 			return
 		}
 	case "sms":
+		if !isDeviceSMS {
+			common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("SMS verification is not allowed for dormant account recovery"))
+			return
+		}
 		smsToken := readApiduoCookie(c, "__Host-dev_sms_"+req.DeviceID)
 		if smsToken == "" {
 			writeAuthFlowError(c, errAuthFlowBad)
@@ -599,8 +634,8 @@ func ApiduoAuthDeviceVerify(c *gin.Context) {
 			writeAuthFlowError(c, errAuthFlowBad)
 			return
 		}
-		var p smsFlowPayload
-		if common.Unmarshal([]byte(smsFlow.Payload), &p) != nil || p.ParentDeviceID != req.DeviceID {
+		p, pErr := decodeSMSFlowPayload(smsFlow.Payload)
+		if pErr != nil || p.ParentDeviceID != req.DeviceID {
 			writeAuthFlowError(c, errAuthFlowBad)
 			return
 		}
@@ -648,11 +683,8 @@ func ApiduoAuthDeviceVerify(c *gin.Context) {
 	setApiduoAuthCookie(c, "__Host-device_"+req.DeviceID, "", -1, true)
 	setApiduoAuthCookie(c, "__Host-dev_sms_"+req.DeviceID, "", -1, true)
 	setApiduoAuthCookie(c, "__Host-known_dev", service.SignTrustedDeviceCookie(u.Id), 180*24*3600, true)
-	if chp.ResumePendingID != "" {
-		setApiduoAuthCookie(c, "wx_resume_pid", chp.ResumePendingID, 600, false)
-	}
 	service.ClearStepChallengeBackoff(u.Id)
 	_ = model.PublishUserAuthCache(u.Id)
-	c.Set("login_method", "sms")
+	c.Set("login_method", req.Method)
 	setupLogin(u, nil, c)
 }

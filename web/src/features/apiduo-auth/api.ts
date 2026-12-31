@@ -259,14 +259,14 @@ export async function cancelWechatPendingBind(pendingId: string) {
   )
 }
 
-export async function startSelfWechatBind(): Promise<{
+export async function startSelfWechatBind(grantToken: string): Promise<{
   auth_url: string
   pending_id: string
   wx_cid: string
 }> {
   const { data } = await api.post<
     ApiEnvelope<{ auth_url: string; pending_id: string; wx_cid: string }>
-  >('/api/apiduo/auth/wechat/bind/start', {}, NO_REFRESH)
+  >('/api/apiduo/auth/wechat/bind/start', { grant_token: grantToken }, NO_REFRESH)
   if (!data?.success || !data.data)
     {throw new Error(data?.message || 'Bind start failed')}
   return data.data
@@ -449,20 +449,11 @@ export async function rebindPhone(
   return data
 }
 
-export async function unbindPhone(grantToken: string) {
-  const { data } = await api.post<ApiEnvelope>(
-    '/api/apiduo/auth/phone/unbind',
-    { grant_token: grantToken },
-    NO_REFRESH
-  )
-  if (!data?.success) throw new Error(data?.message || 'Unbind failed')
-  return data
-}
 
-export async function unbindWechat(grantToken: string) {
+export async function unbindWechat(grantToken: string, identityId?: number) {
   const { data } = await api.post<ApiEnvelope>(
     '/api/apiduo/auth/wechat/unbind',
-    { grant_token: grantToken },
+    { grant_token: grantToken, ...(identityId ? { identity_id: identityId } : {}) },
     NO_REFRESH
   )
   if (!data?.success) throw new Error(data?.message || 'Unbind failed')
@@ -533,5 +524,119 @@ export async function updatePhoneAuthAdminConfig(
   )
   if (!data?.success || !data.data)
     {throw new Error(data?.message || 'Failed to save phone auth config')}
+  return data.data
+}
+
+// ── Super admin identity management (Root browser session + X-Security-Proof) ──
+
+export interface AdminUserIdentityItem {
+  id: number
+  provider: string
+  namespace: string
+  masked: string
+  verified_at: number
+  last_verified_at: number
+}
+
+export async function adminListUserIdentities(userId: number): Promise<{
+  user: { id: number; username: string; display_name: string; status: number; has_password: boolean }
+  identities: AdminUserIdentityItem[]
+}> {
+  const { data } = await api.get<
+    ApiEnvelope<{
+      user: { id: number; username: string; display_name: string; status: number; has_password: boolean }
+      identities: AdminUserIdentityItem[]
+    }>
+  >(`/api/apiduo/auth/admin/users/${userId}/identities`, NO_REFRESH)
+  if (!data?.success || !data.data)
+    {throw new Error(data?.message || 'Failed to load user identities')}
+  return data.data
+}
+
+export async function adminLookupUserByMobile(phone: string) {
+  const { data } = await api.post<
+    ApiEnvelope<{
+      found: boolean
+      user_id?: number
+      username?: string
+      display_name?: string
+      phone_masked?: string
+      identity_id?: number
+    }>
+  >('/api/apiduo/auth/admin/users/by-phone', { phone }, NO_REFRESH)
+  if (!data?.success || !data.data)
+    {throw new Error(data?.message || 'Lookup failed')}
+  return data.data
+}
+
+export async function adminPreparePhoneBindingContext(
+  userId: number,
+  phone: string
+): Promise<{ user_id: number; binding_type: string; phone_e164: string; phone_masked: string }> {
+  const { data } = await api.post<
+    ApiEnvelope<{
+      user_id: number
+      binding_type: string
+      phone_e164: string
+      phone_masked: string
+    }>
+  >(
+    `/api/apiduo/auth/admin/users/${userId}/phone/prepare`,
+    { phone },
+    NO_REFRESH
+  )
+  if (!data?.success || !data.data)
+    {throw new Error(data?.message || 'Failed to prepare phone change')}
+  return data.data
+}
+
+export async function adminRebindUserPhone(
+  userId: number,
+  phone: string,
+  proofToken: string
+) {
+  const { data } = await api.put<
+    ApiEnvelope<{ next_step: string; phone_masked: string; replaced: boolean }>
+  >(
+    `/api/apiduo/auth/admin/users/${userId}/phone`,
+    { phone },
+    {
+      ...NO_REFRESH,
+      headers: { 'X-Security-Proof': proofToken },
+    }
+  )
+  if (!data?.success) throw new Error(data?.message || 'Phone change failed')
+  return data.data
+}
+
+export async function adminPrepareIdentityUnbind(
+  identityId: number
+): Promise<{ user_id: number; identity_id: number; provider: string; masked: string; binding_type: string }> {
+  const { data } = await api.get<
+    ApiEnvelope<{
+      user_id: number
+      identity_id: number
+      provider: string
+      masked: string
+      binding_type: string
+    }>
+  >(`/api/apiduo/auth/admin/identities/${identityId}/prepare-unbind`, NO_REFRESH)
+  if (!data?.success || !data.data)
+    {throw new Error(data?.message || 'Failed to prepare unbind')}
+  return data.data
+}
+
+export async function adminUnbindUserIdentity(
+  identityId: number,
+  proofToken: string
+) {
+  const { data } = await api.delete<ApiEnvelope>(
+    `/api/apiduo/auth/admin/identities/${identityId}`,
+    {
+      ...NO_REFRESH,
+      headers: { 'X-Security-Proof': proofToken },
+    }
+  )
+  if (!data?.success) throw new Error(data?.message || 'Unbind failed')
   return data.data
 }

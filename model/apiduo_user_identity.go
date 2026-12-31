@@ -1,17 +1,23 @@
 package model
 
 import (
-	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
 	"errors"
 	"fmt"
-	"sort"
+	"io"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/system_setting"
+	"golang.org/x/crypto/hkdf"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -19,9 +25,6 @@ import (
 const (
 	AuthIdentityProviderMobile     = "mobile"
 	AuthIdentityProviderWechatOpen = "wechat_open"
-
-	externalClaimProviderMobile     = "ap_mobile"
-	externalClaimProviderWechatOpen = "ap_wx_open"
 
 	PhoneSceneLogin       = "login"
 	PhoneSceneBind        = "bind"
@@ -41,6 +44,9 @@ const (
 	AuthFlowPurposeWechatPending  = "wechat_pending"
 	AuthFlowPurposeStepChallenge  = "step_challenge"
 	AuthFlowPurposePoWChallenge   = "auth_pow"
+
+	identityBlindKeyVersion = 1
+	identityCipherKeyVer    = 1
 )
 
 var (
@@ -50,35 +56,500 @@ var (
 	ErrPhoneNewlyBoundCooldown = errors.New("phone number must be bound for 24 hours before this action")
 	ErrLastLoginMethodRemain   = errors.New("add another login method before removing this one")
 	ErrInvalidPhoneNumber      = errors.New("invalid phone number")
+	ErrPhoneUnbindDisabled     = errors.New("Self-service phone unbinding is disabled. You can change your phone number instead.")
+	ErrIdentityCryptoNotConfig = errors.New("APIDUO_PHONE_PEPPER is required for identity storage")
 )
 
-// UserAuthIdentity stores display/verification metadata for phone and WeChat identities.
-// Single-owner uniqueness is enforced in external_identity_claims via ClaimExternalIdentityWithTx,
-// which upstream HardDelete releases automatically.
-type UserAuthIdentity struct {
+// UserIdentity is the single source of truth for apiduo-owned login identities
+// (phone, multi-AppID WeChat open platform, and future OAuth/Passport identities).
+// Ownership is enforced directly by its two unique indexes; it does NOT dual-write
+// upstream external_identity_claims (whose UNIQUE(provider, user_id) blocks binding
+// multiple WeChat AppIDs to one account).
+//
+// Subject is stored as an HMAC-SHA256 blind index for exact lookup, AES-256-GCM
+// ciphertext for server-side SMS delivery, and a masked string for UI display.
+type UserIdentity struct {
 	Id             int64     `json:"id" gorm:"primaryKey"`
-	UserId         int       `json:"user_id" gorm:"not null;uniqueIndex:idx_uai_user_provider,priority:1"`
-	Provider       string    `json:"provider" gorm:"type:varchar(32);not null;uniqueIndex:idx_uai_user_provider,priority:2;uniqueIndex:uk_uai_provider_subject,priority:1"`
-	AppId          string    `json:"app_id" gorm:"type:varchar(32);not null;default:''"`
-	Subject        string    `json:"-" gorm:"type:varchar(128);not null"`
-	SubjectHash    string    `json:"-" gorm:"type:char(64);not null;uniqueIndex:uk_uai_provider_subject,priority:2"`
-	UnionId        string    `json:"-" gorm:"type:varchar(64);not null;default:''"`
+	UserId         int       `json:"user_id" gorm:"not null;uniqueIndex:uk_uid_user_slot,priority:1"`
+	Provider       string    `json:"provider" gorm:"type:varchar(32);not null;uniqueIndex:uk_uid_subject,priority:1;uniqueIndex:uk_uid_user_slot,priority:2"`
+	Namespace      string    `json:"namespace" gorm:"type:varchar(64);not null;default:'';uniqueIndex:uk_uid_subject,priority:2;uniqueIndex:uk_uid_user_slot,priority:3"`
+	SubjectHash    string    `json:"-" gorm:"type:char(64);not null;uniqueIndex:uk_uid_subject,priority:3"`
+	SubjectCipher  string    `json:"-" gorm:"type:varchar(512);not null;default:''"`
+	SubjectMasked  string    `json:"-" gorm:"type:varchar(64);not null;default:''"`
+	KeyVersion     int       `json:"-" gorm:"not null;default:1"`
+	UnionIdHash    string    `json:"-" gorm:"type:char(64);not null;default:'';index:idx_uid_union"`
 	VerifiedAt     int64     `json:"verified_at" gorm:"not null;default:0"`
 	LastVerifiedAt int64     `json:"last_verified_at" gorm:"not null;default:0"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
-func (UserAuthIdentity) TableName() string {
+func (UserIdentity) TableName() string {
+	return "user_identities"
+}
+
+type legacyUserAuthIdentity struct {
+	Id             int64
+	UserId         int
+	Provider       string
+	AppId          string
+	Subject        string
+	SubjectHash    string
+	UnionId        string
+	VerifiedAt     int64
+	LastVerifiedAt int64
+}
+
+func (legacyUserAuthIdentity) TableName() string {
 	return "user_auth_identities"
 }
 
-// MigrateApiduoAuthTables runs on master node only (called from migrateDB).
+var apiduoIdentityJanitorOnce sync.Once
+
+// MigrateApiduoAuthTables runs on master node only (called via EnsureCodingPlanSchema).
+// It creates user_identities, registers the hard-delete cascade callback on this DB
+// handle, backfills any legacy user_auth_identities rows idempotently, and starts a
+// low-frequency janitor for orphan rows left by raw SQL deletes.
 func MigrateApiduoAuthTables() error {
-	return DB.AutoMigrate(&UserAuthIdentity{})
+	if commonKeyCol == "" {
+		initCol()
+	}
+	if err := DB.AutoMigrate(&UserIdentity{}, &legacyUserAuthIdentity{}); err != nil {
+		return err
+	}
+	EnsureUserIdentityHardDeleteHook(DB)
+	if err := migrateLegacyUserIdentities(); err != nil {
+		return err
+	}
+	_, _ = CleanupOrphanUserIdentities()
+	apiduoIdentityJanitorOnce.Do(func() {
+		go func() {
+			ticker := time.NewTicker(10 * time.Minute)
+			defer ticker.Stop()
+			for range ticker.C {
+				if common.IsMasterNode && DB != nil {
+					_, _ = CleanupOrphanUserIdentities()
+				}
+			}
+		}()
+	})
+	return nil
 }
 
-// NormalizePhoneE164 normalizes a mainland China mobile number to +86E164 form.
+// EnsureUserIdentityHardDeleteHook registers the hard-delete callback on a specific
+// *gorm.DB handle (also called by tests that replace model.DB).
+func EnsureUserIdentityHardDeleteHook(db *gorm.DB) {
+	if db != nil {
+		if commonKeyCol == "" {
+			initCol()
+		}
+		registerUserIdentityHardDeleteCleanup(db)
+	}
+}
+
+func registerUserIdentityHardDeleteCleanup(db *gorm.DB) {
+	// Runs AFTER users DELETE inside the SAME GORM transaction (so rolling back users
+	// rolls back identity cleanup too). Unscoped == true distinguishes hard delete
+	// (tx.Unscoped().Delete) from GORM soft delete (which updates deleted_at only).
+	// GORM populates primary-key WHERE inside gorm:delete, so reading clauses here
+	// also captures the exact primary keys that were just deleted.
+	_ = db.Callback().Delete().After("gorm:delete").Register("apiduo:user_identity_hard_delete", func(tx *gorm.DB) {
+		if tx.Statement == nil || !tx.Statement.Unscoped || tx.Statement.Schema == nil || tx.Statement.Schema.Table != "users" {
+			return
+		}
+		if tx.Error != nil {
+			return
+		}
+		ids := userIDsFromStatement(tx)
+		if len(ids) == 0 {
+			// Fallback: Dest primary key struct (covers custom WHERE like username=... without ids).
+			var fallbackIDs []int
+			if destIDs, ok := idsFromDest(tx.Statement.Dest); ok {
+				fallbackIDs = destIDs
+			}
+			if len(fallbackIDs) == 0 {
+				// Unconditioned or non-ID condition: clean any orphans left behind safely.
+				_ = tx.Exec("DELETE FROM user_identities WHERE user_id NOT IN (SELECT id FROM users)").Error
+				return
+			}
+			ids = fallbackIDs
+		}
+		_ = tx.Session(&gorm.Session{NewDB: true}).Unscoped().
+			Where("user_id IN ?", ids).
+			Delete(&UserIdentity{}).Error
+	})
+}
+
+func idsFromDest(dest any) ([]int, bool) {
+	switch v := dest.(type) {
+	case *User:
+		if v != nil && v.Id > 0 {
+			return []int{v.Id}, true
+		}
+	case User:
+		if v.Id > 0 {
+			return []int{v.Id}, true
+		}
+	}
+	return nil, false
+}
+
+func userIDsFromStatement(tx *gorm.DB) []int {
+	var ids []int
+	wc, ok := tx.Statement.Clauses["WHERE"]
+	if !ok {
+		return nil
+	}
+	where, ok := wc.Expression.(clause.Where)
+	if !ok {
+		return nil
+	}
+	for _, expr := range where.Exprs {
+		collectIDsFromExpr(expr, &ids)
+	}
+	return ids
+}
+
+func collectIDsFromExpr(expr clause.Expression, out *[]int) {
+	switch e := expr.(type) {
+	case clause.Eq:
+		if columnName(e.Column) != "id" {
+			return
+		}
+		if n, ok := toInt(e.Value); ok {
+			*out = append(*out, n)
+		}
+	case clause.IN:
+		if columnName(e.Column) != "id" {
+			return
+		}
+		for _, v := range e.Values {
+			if n, ok := toInt(v); ok {
+				*out = append(*out, n)
+			}
+		}
+	case clause.AndConditions:
+		for _, sub := range e.Exprs {
+			collectIDsFromExpr(sub, out)
+		}
+	}
+}
+
+func columnName(c any) string {
+	switch v := c.(type) {
+	case clause.Column:
+		return v.Name
+	case string:
+		return v
+	}
+	return ""
+}
+
+func toInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case int32:
+		return int(n), true
+	case uint:
+		return int(n), true
+	}
+	return 0, false
+}
+
+func migrateLegacyUserIdentities() error {
+	var rows []legacyUserAuthIdentity
+	if err := DB.Table("user_auth_identities").Order("id asc").Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, r := range rows {
+		subject := r.Subject
+		namespace := ""
+		switch r.Provider {
+		case AuthIdentityProviderMobile:
+			var err error
+			subject, err = NormalizePhoneE164(r.Subject)
+			if err != nil {
+				return fmt.Errorf("invalid legacy mobile identity id %d", r.Id)
+			}
+		case AuthIdentityProviderWechatOpen:
+			namespace = strings.TrimSpace(r.AppId)
+			if namespace == "" {
+				namespace = strings.TrimSpace(os.Getenv("WECHAT_OPEN_APP_ID"))
+			}
+			if namespace == "" || subject == "" {
+				continue
+			}
+		default:
+			continue
+		}
+		var cnt int64
+		if err := DB.Unscoped().Model(&User{}).Where("id = ?", r.UserId).Count(&cnt).Error; err != nil {
+			return err
+		}
+		if cnt == 0 {
+			continue
+		}
+		err := DB.Transaction(func(tx *gorm.DB) error {
+			row, err := buildNewUserIdentity(r.UserId, r.Provider, namespace, subject, r.UnionId)
+			if err != nil {
+				return err
+			}
+			if r.VerifiedAt > 0 {
+				row.VerifiedAt = r.VerifiedAt
+			}
+			if r.LastVerifiedAt > 0 {
+				row.LastVerifiedAt = r.LastVerifiedAt
+			}
+			var exists int64
+			if err := tx.Model(&UserIdentity{}).
+				Where("user_id = ? AND provider = ? AND namespace = ?", row.UserId, row.Provider, row.Namespace).
+				Count(&exists).Error; err != nil {
+				return err
+			}
+			if exists == 0 {
+				if err := tx.Create(row).Error; err != nil {
+					if errors.Is(err, gorm.ErrDuplicatedKey) {
+						return fmt.Errorf("legacy identity conflicts with existing owner (provider=%s)", r.Provider)
+					}
+					return err
+				}
+			}
+			return tx.Where("user_id = ?", r.UserId).Where("provider IN ?", []string{"ap_mobile", "ap_wx_open"}).
+				Delete(&ExternalIdentityClaim{}).Error
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return DB.Where("provider IN ?", []string{"ap_mobile", "ap_wx_open"}).Delete(&ExternalIdentityClaim{}).Error
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Identity cryptography: HMAC blind index (separate domain from rate limiting) + AES-256-GCM
+// ─────────────────────────────────────────────────────────────────────────────
+
+func deriveIdentitySubKey(purpose string) ([]byte, error) {
+	pepper := strings.TrimSpace(os.Getenv("APIDUO_PHONE_PEPPER"))
+	if pepper == "" {
+		return nil, ErrIdentityCryptoNotConfig
+	}
+	r := hkdf.New(sha256.New, []byte(pepper), []byte("apiduo-identity-kdf-salt-v1"), []byte("apiduo-identity:"+purpose))
+	out := make([]byte, 32)
+	if _, err := io.ReadFull(r, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// IdentitySubjectHash computes HMAC-SHA256(K_blind, version|provider|namespace|subject).
+// Requires APIDUO_PHONE_PEPPER; returns empty string when unconfigured (never uses
+// an unkeyed hash of a low-entropy phone number).
+func IdentitySubjectHash(provider, namespace, subject string) string {
+	key, err := deriveIdentitySubKey("blind-index")
+	if err != nil {
+		return ""
+	}
+	msg := fmt.Sprintf("v%d\x00%s\x00%s\x00%s", identityBlindKeyVersion, provider, namespace, subject)
+	return common.GenerateHMACWithKey(key, msg)
+}
+
+func MobileSubjectHash(e164 string) string {
+	return IdentitySubjectHash(AuthIdentityProviderMobile, "", e164)
+}
+
+func WechatSubjectHash(appID, openID string) string {
+	return IdentitySubjectHash(AuthIdentityProviderWechatOpen, appID, openID)
+}
+
+func wechatUnionHash(appID, unionID string) string {
+	if unionID == "" {
+		return ""
+	}
+	key, err := deriveIdentitySubKey("union-index")
+	if err != nil {
+		return ""
+	}
+	return common.GenerateHMACWithKey(key, "u1\x00"+appID+"\x00"+unionID)
+}
+
+func encryptIdentitySubject(provider, namespace string, subject string) (string, error) {
+	key, err := deriveIdentitySubKey("aes-gcm")
+	if err != nil {
+		return "", err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return "", err
+	}
+	aad := []byte("v1|" + provider + "|" + namespace + "|")
+	sealed := gcm.Seal(nonce, nonce, []byte(subject), aad)
+	return base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+// DecryptIdentitySubject returns plaintext for authorized server-side operations
+// (sending SMS to a bound phone). Never log or serialize the result.
+func DecryptIdentitySubject(row *UserIdentity) (string, error) {
+	if row == nil || row.SubjectCipher == "" {
+		return "", errors.New("identity ciphertext is empty")
+	}
+	key, err := deriveIdentitySubKey("aes-gcm")
+	if err != nil {
+		return "", err
+	}
+	raw, err := base64.StdEncoding.DecodeString(row.SubjectCipher)
+	if err != nil {
+		return "", err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	if len(raw) < gcm.NonceSize() {
+		return "", errors.New("identity ciphertext too short")
+	}
+	nonce, ct := raw[:gcm.NonceSize()], raw[gcm.NonceSize():]
+	aad := []byte("v1|" + row.Provider + "|" + row.Namespace + "|")
+	pt, err := gcm.Open(nil, nonce, ct, aad)
+	if err != nil {
+		return "", err
+	}
+	return string(pt), nil
+}
+
+// EncryptAuthFlowSecret encrypts a transient secret (e.g. SMS flow phone) for auth_flows.payload.
+func EncryptAuthFlowSecret(plaintext string) (string, error) {
+	if strings.TrimSpace(plaintext) == "" {
+		return "", nil
+	}
+	return encryptIdentitySecretWithAAD("flow-secret", plaintext)
+}
+
+func DecryptAuthFlowSecret(ciphertext string) (string, error) {
+	if ciphertext == "" {
+		return "", nil
+	}
+	return decryptIdentitySecretWithAAD("flow-secret", ciphertext)
+}
+
+func encryptIdentitySecretWithAAD(aadTag, plaintext string) (string, error) {
+	key, err := deriveIdentitySubKey("aes-gcm")
+	if err != nil {
+		return "", err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte(plaintext), []byte("v1|"+aadTag+"|"))), nil
+}
+
+func decryptIdentitySecretWithAAD(aadTag, ciphertext string) (string, error) {
+	key, err := deriveIdentitySubKey("aes-gcm")
+	if err != nil {
+		return "", err
+	}
+	raw, err := base64.StdEncoding.DecodeString(ciphertext)
+	if err != nil {
+		return "", err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	if len(raw) < gcm.NonceSize() {
+		return "", errors.New("ciphertext too short")
+	}
+	nonce, ct := raw[:gcm.NonceSize()], raw[gcm.NonceSize():]
+	pt, err := gcm.Open(nil, nonce, ct, []byte("v1|"+aadTag+"|"))
+	if err != nil {
+		return "", err
+	}
+	return string(pt), nil
+}
+
+func IdentityPhoneE164(row *UserIdentity) (string, error) {
+	if row == nil {
+		return "", ErrPhoneIdentityNotFound
+	}
+	pt, err := DecryptIdentitySubject(row)
+	if err != nil {
+		return "", err
+	}
+	return NormalizePhoneE164(pt)
+}
+
+func maskIdentitySubject(provider, subject string) string {
+	if provider == AuthIdentityProviderMobile {
+		return MaskPhoneE164(subject)
+	}
+	if len(subject) <= 4 {
+		return "****"
+	}
+	return "****" + subject[len(subject)-4:]
+}
+
+func buildNewUserIdentity(userID int, provider, namespace, subject, unionID string) (*UserIdentity, error) {
+	if subject == "" || userID <= 0 {
+		return nil, errors.New("invalid identity subject")
+	}
+	cipherText, err := encryptIdentitySubject(provider, namespace, subject)
+	if err != nil {
+		return nil, err
+	}
+	h := IdentitySubjectHash(provider, namespace, subject)
+	if h == "" {
+		return nil, ErrIdentityCryptoNotConfig
+	}
+	now := time.Now().Unix()
+	uh := ""
+	if provider == AuthIdentityProviderWechatOpen && unionID != "" {
+		uh = wechatUnionHash(namespace, unionID)
+	}
+	return &UserIdentity{
+		UserId:         userID,
+		Provider:       provider,
+		Namespace:      namespace,
+		SubjectHash:    h,
+		SubjectCipher:  cipherText,
+		SubjectMasked:  maskIdentitySubject(provider, subject),
+		KeyVersion:     identityCipherKeyVer,
+		UnionIdHash:    uh,
+		VerifiedAt:     now,
+		LastVerifiedAt: now,
+	}, nil
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Normalization & masking
+// ─────────────────────────────────────────────────────────────────────────────
+
 func NormalizePhoneE164(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	s = strings.ReplaceAll(s, " ", "")
@@ -101,7 +572,6 @@ func NormalizePhoneE164(raw string) (string, error) {
 	return "+86" + s, nil
 }
 
-// MaskPhoneE164 renders +86138****8000 for safe display and audit logs.
 func MaskPhoneE164(e164 string) string {
 	if strings.HasPrefix(e164, "+86") && len(e164) == 14 {
 		return "+86" + e164[3:6] + "****" + e164[10:]
@@ -112,190 +582,41 @@ func MaskPhoneE164(e164 string) string {
 	return "****"
 }
 
-func MobileSubjectHash(e164 string) string {
-	sum := sha256.Sum256([]byte("mobile-subject-v1:" + e164))
-	return hex.EncodeToString(sum[:])
-}
+// ─────────────────────────────────────────────────────────────────────────────
+// Identity queries & mutations
+// ─────────────────────────────────────────────────────────────────────────────
 
-func WechatSubjectHash(appID, openID string) string {
-	sum := sha256.Sum256([]byte("wxopen-subject-v1:" + appID + ":" + openID))
-	return hex.EncodeToString(sum[:])
-}
-
-func externalClaimProviderForIdentity(provider string) string {
-	if provider == AuthIdentityProviderMobile {
-		return externalClaimProviderMobile
-	}
-	return externalClaimProviderWechatOpen
-}
-
-// AuthFlowConsumeSpec identifies a flow token and its SQL match conditions.
-type AuthFlowConsumeSpec struct {
-	Token string
-	Match AuthFlowMatch
-}
-
-// ConsumeAuthFlowRowsWithTx atomically marks flows consumed in ascending token_hash order
-// inside the caller's transaction, without calling Redis or external services.
-func ConsumeAuthFlowRowsWithTx(tx *gorm.DB, specs []AuthFlowConsumeSpec) error {
-	type item struct {
-		hash  string
-		match AuthFlowMatch
-	}
-	items := make([]item, 0, len(specs))
-	seen := make(map[string]bool, len(specs))
-	for _, s := range specs {
-		if strings.TrimSpace(s.Token) == "" || strings.TrimSpace(s.Match.Purpose) == "" {
-			return ErrAuthFlowInvalid
-		}
-		h := authFlowTokenHash(s.Token)
-		if seen[h] {
-			return ErrAuthFlowInvalid
-		}
-		seen[h] = true
-		items = append(items, item{hash: h, match: s.Match})
-	}
-	sort.Slice(items, func(i, j int) bool { return items[i].hash < items[j].hash })
-	now := time.Now()
-	for _, it := range items {
-		q := tx.Model(&AuthFlow{}).
-			Where("token_hash = ? AND purpose = ?", it.hash, it.match.Purpose).
-			Where("consumed_at IS NULL AND expires_at > ?", now)
-		if it.match.Provider != "" {
-			q = q.Where("provider = ?", it.match.Provider)
-		}
-		if it.match.Intent != "" {
-			q = q.Where("intent = ?", it.match.Intent)
-		}
-		if it.match.UserId != 0 {
-			q = q.Where("user_id = ?", it.match.UserId)
-		}
-		if it.match.SessionId != "" {
-			q = q.Where("session_id = ?", it.match.SessionId)
-		}
-		res := q.Update("consumed_at", now)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected != 1 {
-			return ErrAuthFlowInvalid
-		}
-	}
-	return nil
-}
-
-// UpdateAuthFlowCASWithTx atomically updates payload and optionally expires_at / user_id
-// when the existing payload still matches expectedPayload.
-func UpdateAuthFlowCASWithTx(tx *gorm.DB, token string, match AuthFlowMatch, expectedPayload, newPayload string, newExpiresAt *time.Time, newUserID *int) (bool, error) {
-	if token == "" || newPayload == expectedPayload && newExpiresAt == nil && newUserID == nil {
-		return false, ErrAuthFlowInvalid
-	}
-	updates := map[string]any{"payload": newPayload}
-	if newExpiresAt != nil {
-		updates["expires_at"] = *newExpiresAt
-	}
-	if newUserID != nil {
-		updates["user_id"] = *newUserID
-	}
-	q := applyAuthFlowMatch(tx.Model(&AuthFlow{}), token, match).
-		Where("consumed_at IS NULL AND expires_at > ? AND payload = ?", time.Now(), expectedPayload)
-	res := q.Updates(updates)
-	if res.Error != nil {
-		return false, res.Error
-	}
-	return res.RowsAffected == 1, nil
-}
-
-// MarkAuthFlowConsumedBestEffort invalidates a local flow after an irreversible upstream step
-// (such as PNVS PASS) when the follow-up DB transaction rolls back.
-func MarkAuthFlowConsumedBestEffort(token, purpose string) {
-	if token == "" || purpose == "" {
-		return
-	}
-	now := time.Now()
-	DB.Model(&AuthFlow{}).Where("token_hash = ? AND purpose = ? AND consumed_at IS NULL", authFlowTokenHash(token), purpose).
-		Update("consumed_at", now)
-}
-
-// RecoverUserAuthFence clears pending Redis auth_version fences left behind by a rolled-back
-// transaction. It delegates to upstream publishCommittedUserAuthVersion (same package) so only
-// fences <= the durable committed auth_version are removed, never newer concurrent fences.
-func RecoverUserAuthFence(userId int) {
-	if userId <= 0 || !common.RedisEnabled || common.RDB == nil {
-		return
-	}
-	// 1. Read durable committed auth_version straight from DB (outside any transaction).
-	var ver int64
-	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
-		_ = DB.Unscoped().Model(&User{}).Where("id = ?", userId).Pluck("auth_version", &ver).Error
-	} else {
-		// Shared row lock waits for any concurrent uncommitted IncrementUserAuthVersionWithTx
-		// transaction to commit or roll back before we read auth_version, eliminating the race
-		// of clearing another in-flight transaction's fence.
-		_ = DB.Unscoped().Clauses(clause.Locking{Strength: "SHARE"}).Model(&User{}).
-			Where("id = ?", userId).Select("auth_version").Row().Scan(&ver)
-	}
-	if ver <= 0 {
-		return
-	}
-	// 2. Lua script atomically deletes ONLY a pending fence whose value is strictly greater than
-	//    the durable committed auth_version we just read from DB AND whose Redis committed floor is
-	//    still <= that durable value. This never touches a fence that belongs to a concurrently
-	//    committed higher version (because DB would then already reflect >= that version).
-	const rollbackFenceScript = `
-local committedFloor = tonumber(redis.call('GET', KEYS[2]) or '0')
-if committedFloor > tonumber(ARGV[1]) then
-  return 0
-end
-local pending = tonumber(redis.call('GET', KEYS[1]) or '0')
-if pending > tonumber(ARGV[1]) then
-  redis.call('DEL', KEYS[1])
-  return 1
-end
-return 0`
-	_ = common.RDB.Eval(context.Background(), rollbackFenceScript,
-		[]string{getUserAuthFenceKey(userId), getUserAuthVersionKey(userId)}, ver,
-	).Err()
-	_ = PublishUserAuthCache(userId)
-}
-
-// RunAuthTxWithFenceRecovery wraps a transaction that may bump user auth_version and repairs
-// Redis pending fences on rollback.
-func RunAuthTxWithFenceRecovery(userId int, fn func(tx *gorm.DB) error) error {
-	err := DB.Transaction(fn)
-	if err != nil {
-		RecoverUserAuthFence(userId)
-	}
-	return err
-}
-
-// FindUserAuthIdentityBySubject looks up an active identity joined with a non-deleted user.
-func FindUserAuthIdentityBySubject(provider, subjectHash, appID string) (*UserAuthIdentity, error) {
-	var rows []UserAuthIdentity
-	q := DB.Table("user_auth_identities AS uai").
-		Select("uai.*").
-		Joins("JOIN users ON users.id = uai.user_id AND users.deleted_at IS NULL").
-		Where("uai.provider = ? AND uai.subject_hash = ?", provider, subjectHash).
-		Limit(2)
-	if appID != "" {
-		q = q.Where("uai.app_id = ?", appID)
-	}
-	if err := q.Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	if len(rows) == 0 {
+func FindUserIdentityBySubject(provider, namespace, subjectHash string) (*UserIdentity, error) {
+	if subjectHash == "" {
 		return nil, nil
 	}
-	return &rows[0], nil
+	var row UserIdentity
+	q := DB.Table("user_identities AS ui").
+		Select("ui.*").
+		Joins("JOIN users ON users.id = ui.user_id AND users.deleted_at IS NULL").
+		Where("ui.provider = ? AND ui.namespace = ? AND ui.subject_hash = ?", provider, namespace, subjectHash).
+		Limit(1)
+	err := q.Find(&row).Error
+	if err != nil {
+		return nil, err
+	}
+	if row.Id == 0 {
+		return nil, nil
+	}
+	return &row, nil
 }
 
-func GetUserAuthIdentityByUser(userID int, provider string) (*UserAuthIdentity, error) {
-	return getUserAuthIdentityByUserTx(DB, userID, provider)
+func GetUserMobileIdentity(userID int) (*UserIdentity, error) {
+	return getUserIdentitySlotTx(DB, userID, AuthIdentityProviderMobile, "")
 }
 
-func getUserAuthIdentityByUserTx(tx *gorm.DB, userID int, provider string) (*UserAuthIdentity, error) {
-	var row UserAuthIdentity
-	err := tx.Where("user_id = ? AND provider = ?", userID, provider).First(&row).Error
+func GetUserMobileIdentityWithTx(tx *gorm.DB, userID int) (*UserIdentity, error) {
+	return getUserIdentitySlotTx(tx, userID, AuthIdentityProviderMobile, "")
+}
+
+func getUserIdentitySlotTx(tx *gorm.DB, userID int, provider, namespace string) (*UserIdentity, error) {
+	var row UserIdentity
+	err := tx.Where("user_id = ? AND provider = ? AND namespace = ?", userID, provider, namespace).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -305,119 +626,181 @@ func getUserAuthIdentityByUserTx(tx *gorm.DB, userID int, provider string) (*Use
 	return &row, nil
 }
 
-func ListUserAuthIdentities(userID int) ([]UserAuthIdentity, error) {
-	var rows []UserAuthIdentity
+func ListUserIdentities(userID int) ([]UserIdentity, error) {
+	var rows []UserIdentity
 	err := DB.Where("user_id = ?", userID).Order("id asc").Find(&rows).Error
 	return rows, err
 }
 
-// HasActiveExternalClaim verifies the upstream claim row matches ownership.
-func HasActiveExternalClaim(tx *gorm.DB, provider, subjectHash string, userID int) (bool, error) {
-	var count int64
-	err := tx.Model(&ExternalIdentityClaim{}).
-		Where("provider = ? AND subject = ? AND user_id = ?", provider, subjectHash, userID).
-		Count(&count).Error
-	return count > 0, err
+func ListUserIdentitiesByProvider(userID int, provider string) ([]UserIdentity, error) {
+	var rows []UserIdentity
+	err := DB.Where("user_id = ? AND provider = ?", userID, provider).Order("id asc").Find(&rows).Error
+	return rows, err
 }
 
-// UserHasAnyExternalClaim checks whether external_identity_claims holds a row for the identity,
-// protecting against rebinding a claim that points to a soft-deleted user.
-func GetExternalClaimOwner(provider, subjectHash string) (int, error) {
-	var claim ExternalIdentityClaim
-	err := DB.Where("provider = ? AND subject = ?", provider, subjectHash).First(&claim).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	return claim.UserId, nil
-}
-
-// PutUserAuthIdentityWithTx inserts a new identity row and claims external_identity_claims
-// in the same transaction.
-func PutUserAuthIdentityWithTx(tx *gorm.DB, row *UserAuthIdentity) error {
-	if row.UserId <= 0 || row.SubjectHash == "" {
-		return errors.New("invalid identity row")
-	}
-	claimProvider := externalClaimProviderForIdentity(row.Provider)
-	if err := ClaimExternalIdentityWithTx(tx, claimProvider, row.SubjectHash, row.UserId); err != nil {
-		if errors.Is(err, ErrExternalIdentityAlreadyClaimed) {
-			if row.Provider == AuthIdentityProviderMobile {
-				return ErrMobileAlreadyBound
-			}
-			return ErrWechatAlreadyBound
+func FindUserIdentityByID(id int64) (*UserIdentity, error) {
+	var row UserIdentity
+	if err := DB.First(&row, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
-	now := time.Now()
-	if row.VerifiedAt == 0 {
-		row.VerifiedAt = now.Unix()
+	return &row, nil
+}
+
+// PutUserIdentityWithTx inserts or updates a binding slot in user_identities ONLY
+// (never writes upstream external_identity_claims). Single authority = this table's
+// unique indexes (provider, namespace, subject_hash) and (user_id, provider, namespace).
+func PutUserIdentityWithTx(tx *gorm.DB, userID int, provider, namespace, subject, unionID string) (*UserIdentity, error) {
+	if userID <= 0 || provider == "" || subject == "" {
+		return nil, errors.New("invalid identity parameters")
 	}
-	if row.LastVerifiedAt == 0 {
-		row.LastVerifiedAt = row.VerifiedAt
+	if provider == AuthIdentityProviderMobile {
+		norm, err := NormalizePhoneE164(subject)
+		if err != nil {
+			return nil, err
+		}
+		subject = norm
+		namespace = ""
+	}
+	existingSlot, err := getUserIdentitySlotTx(tx, userID, provider, namespace)
+	if err != nil {
+		return nil, err
+	}
+	row, err := buildNewUserIdentity(userID, provider, namespace, subject, unionID)
+	if err != nil {
+		return nil, err
+	}
+	if existingSlot != nil {
+		row.VerifiedAt = time.Now().Unix()
+		res := tx.Model(&UserIdentity{}).Where("id = ? AND user_id = ?", existingSlot.Id, userID).Updates(map[string]any{
+			"subject_hash":     row.SubjectHash,
+			"subject_cipher":   row.SubjectCipher,
+			"subject_masked":   row.SubjectMasked,
+			"key_version":      row.KeyVersion,
+			"union_id_hash":    row.UnionIdHash,
+			"verified_at":      row.VerifiedAt,
+			"last_verified_at": row.LastVerifiedAt,
+		})
+		if res.Error != nil {
+			return nil, mapIdentityUniqueErr(res.Error, provider)
+		}
+		row.Id = existingSlot.Id
+		return row, nil
 	}
 	if err := tx.Create(row).Error; err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(err.Error(), "1062") || strings.Contains(err.Error(), "23505") {
-			if row.Provider == AuthIdentityProviderMobile {
-				return ErrMobileAlreadyBound
-			}
+		return nil, mapIdentityUniqueErr(err, provider)
+	}
+	return row, nil
+}
+
+func mapIdentityUniqueErr(err error, provider string) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		if provider == AuthIdentityProviderWechatOpen {
 			return ErrWechatAlreadyBound
 		}
-		return err
+		return ErrMobileAlreadyBound
 	}
-	return nil
+	return err
 }
 
-func DeleteUserAuthIdentityWithTx(tx *gorm.DB, userID int, provider string) error {
-	claimProvider := externalClaimProviderForIdentity(provider)
-	if err := tx.Where("user_id = ? AND provider = ?", userID, provider).Delete(&UserAuthIdentity{}).Error; err != nil {
-		return err
-	}
-	return tx.Where("user_id = ? AND provider = ?", userID, claimProvider).Delete(&ExternalIdentityClaim{}).Error
+func DeleteUserIdentityByIDWithTx(tx *gorm.DB, userID int, id int64) error {
+	return tx.Where("id = ? AND user_id = ?", id, userID).Delete(&UserIdentity{}).Error
 }
 
-// HasAnyOtherLoginMethod checks if the user retains at least one way to sign in after removing
-// excludeProvider. Considers password, our bound identities, and legacy OAuth identity columns.
-func HasAnyOtherLoginMethod(tx *gorm.DB, userID int, excludeProvider string) (bool, error) {
+// HasOtherLoginMethodExcluding reports whether the user retains an enabled, independent
+// sign-in method after excluding identity row excludeIdentityID.
+// P1 rule: WeChat alone never counts as the sole remaining method (new-device WeChat
+// verification depends on phone SMS). DB errors are returned (fail-closed).
+func HasOtherLoginMethodExcluding(tx *gorm.DB, userID int, excludeIdentityID int64, enabled AccountLoginMethods) (bool, error) {
 	var user User
-	if err := tx.Select("id", "password", "github_id", "discord_id", "oidc_id", "wechat_id", "telegram_id", "linux_do_id").First(&user, userID).Error; err != nil {
+	if err := tx.Unscoped().Select("id", "password", "github_id", "discord_id", "oidc_id", "wechat_id", "telegram_id", "linux_do_id", "deleted_at").First(&user, userID).Error; err != nil {
 		return false, err
 	}
-	if user.Password != "" && common.PasswordLoginEnabled {
+	if enabled.Password && user.Password != "" {
 		return true, nil
 	}
-	var pkCount int64
-	if err := tx.Model(&PasskeyCredential{}).Where("user_id = ?", userID).Count(&pkCount).Error; err == nil && pkCount > 0 {
+	if enabled.Passkey {
+		var pkCount int64
+		if err := tx.Model(&PasskeyCredential{}).Where("user_id = ?", userID).Count(&pkCount).Error; err != nil {
+			return false, err
+		}
+		if pkCount > 0 {
+			return true, nil
+		}
+	}
+	if enabled.WeChat && user.WeChatId != "" {
 		return true, nil
 	}
-	if excludeProvider != AuthIdentityProviderMobile {
+	columns := map[string]string{
+		"github_id": user.GitHubId, "discord_id": user.DiscordId,
+		"oidc_id": user.OidcId, "linux_do_id": user.LinuxDOId, "telegram_id": user.TelegramId,
+	}
+	for _, col := range enabled.OAuthColumns {
+		if columns[col] != "" {
+			return true, nil
+		}
+	}
+	if len(enabled.CustomProviderIDs) > 0 {
 		var c int64
-		if err := tx.Model(&UserAuthIdentity{}).Where("user_id = ? AND provider = ?", userID, AuthIdentityProviderMobile).Count(&c).Error; err != nil {
+		if err := tx.Model(&UserOAuthBinding{}).Where("user_id = ? AND provider_id IN ?", userID, enabled.CustomProviderIDs).Count(&c).Error; err != nil {
 			return false, err
 		}
 		if c > 0 {
 			return true, nil
 		}
 	}
-	if excludeProvider != AuthIdentityProviderWechatOpen {
-		var c int64
-		if err := tx.Model(&UserAuthIdentity{}).Where("user_id = ? AND provider = ?", userID, AuthIdentityProviderWechatOpen).Count(&c).Error; err != nil {
-			return false, err
-		}
-		if c > 0 {
+
+	var rows []UserIdentity
+	q := tx.Where("user_id = ?", userID)
+	if excludeIdentityID > 0 {
+		q = q.Where("id <> ?", excludeIdentityID)
+	}
+	if err := q.Find(&rows).Error; err != nil {
+		return false, err
+	}
+	smsOn := common.GetPhoneAuthSettings().SMSEnabled || common.AuthSandboxEnabled()
+	for _, r := range rows {
+		if r.Provider == AuthIdentityProviderMobile && smsOn {
 			return true, nil
 		}
-	}
-	// Legacy OAuth bindings on user_oauth_bindings (custom providers).
-	var bindingCount int64
-	if err := tx.Table("user_oauth_bindings").Where("user_id = ?", userID).Count(&bindingCount).Error; err == nil && bindingCount > 0 {
-		return true, nil
-	}
-	if user.GitHubId != "" || user.OidcId != "" || user.LinuxDOId != "" || user.DiscordId != "" || user.TelegramId != "" || user.WeChatId != "" {
-		return true, nil
 	}
 	return false, nil
+}
+
+// EnabledLoginMethodsSnapshot returns enabled upstream login mechanisms without
+// touching oauth package (avoids model -> oauth import cycle).
+func EnabledLoginMethodsSnapshot() AccountLoginMethods {
+	m := AccountLoginMethods{
+		Password: common.PasswordLoginEnabled,
+		Passkey:  system_setting.PasskeySettingsSnapshot().Enabled,
+		WeChat:   common.WeChatAuthEnabled,
+	}
+	if common.GitHubOAuthEnabled {
+		m.OAuthColumns = append(m.OAuthColumns, "github_id")
+	}
+	if common.LinuxDOOAuthEnabled {
+		m.OAuthColumns = append(m.OAuthColumns, "linux_do_id")
+	}
+	if common.TelegramOAuthEnabled {
+		m.OAuthColumns = append(m.OAuthColumns, "telegram_id")
+	}
+	if system_setting.GetDiscordSettings().Enabled {
+		m.OAuthColumns = append(m.OAuthColumns, "discord_id")
+	}
+	if system_setting.GetOIDCSettings().Enabled {
+		m.OAuthColumns = append(m.OAuthColumns, "oidc_id")
+	}
+	if enabled, err := GetEnabledCustomOAuthProviders(); err == nil {
+		for _, p := range enabled {
+			m.CustomProviderIDs = append(m.CustomProviderIDs, p.Id)
+		}
+	}
+	return m
 }
 
 func generateUniqueUsernameTx(tx *gorm.DB) (string, error) {
@@ -450,7 +833,11 @@ func generateUniqueAffCodeTx(tx *gorm.DB) (string, error) {
 
 // CreatePhoneUserWithTx creates a password-less phone-anchored user without calling upstream
 // InsertWithTx (which overwrites AffCode with 4 characters). Caller must run FinishInsert after commit.
+// username is an opaque random alias; display_name does not embed phone digits.
 func CreatePhoneUserWithTx(tx *gorm.DB, phoneE164 string) (*User, error) {
+	if _, err := NormalizePhoneE164(phoneE164); err != nil {
+		return nil, err
+	}
 	username, err := generateUniqueUsernameTx(tx)
 	if err != nil {
 		return nil, err
@@ -459,11 +846,7 @@ func CreatePhoneUserWithTx(tx *gorm.DB, phoneE164 string) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
-	phoneMaskedTail := phoneE164
-	if len(phoneE164) >= 4 {
-		phoneMaskedTail = phoneE164[len(phoneE164)-4:]
-	}
-	displayName := "User " + phoneMaskedTail
+	displayName := "User " + strings.ToUpper(common.GetRandomString(4))
 	if len(displayName) > 20 {
 		displayName = displayName[:20]
 	}
@@ -486,149 +869,118 @@ func CreatePhoneUserWithTx(tx *gorm.DB, phoneE164 string) (*User, error) {
 }
 
 // UserHasAssets reports whether the user holds quota, an active subscription, or an enabled API token.
-// Used by the 90-day dormant-account protection gate.
-func UserHasAssets(userID int) bool {
+// Database errors are returned so risk checks never fail-open on DB faults.
+func UserHasAssets(userID int) (bool, error) {
 	var user User
 	if err := DB.Select("id", "quota").First(&user, userID).Error; err != nil {
-		return false
+		return false, err
 	}
 	if user.Quota > 0 {
-		return true
+		return true, nil
 	}
 	var subCount int64
 	if err := DB.Model(&UserSubscription{}).
 		Where("user_id = ? AND status = ? AND end_time > ?", userID, "active", time.Now().Unix()).
-		Count(&subCount).Error; err == nil && subCount > 0 {
-		return true
+		Count(&subCount).Error; err != nil {
+		return false, err
+	}
+	if subCount > 0 {
+		return true, nil
 	}
 	var tokenCount int64
 	if err := DB.Model(&Token{}).
 		Where("user_id = ? AND status = ?", userID, common.TokenStatusEnabled).
-		Count(&tokenCount).Error; err == nil && tokenCount > 0 {
-		return true
+		Count(&tokenCount).Error; err != nil {
+		return false, err
 	}
-	return false
+	return tokenCount > 0, nil
 }
 
-// TouchMobileLastVerified updates LastVerifiedAt on the user's phone identity inside tx.
 func TouchMobileLastVerified(tx *gorm.DB, userID int, nowUnix int64) error {
-	return tx.Model(&UserAuthIdentity{}).
+	return tx.Model(&UserIdentity{}).
 		Where("user_id = ? AND provider = ?", userID, AuthIdentityProviderMobile).
 		Update("last_verified_at", nowUnix).Error
 }
 
-func TouchIdentityLastVerified(tx *gorm.DB, userID int, provider string, nowUnix int64) error {
-	return tx.Model(&UserAuthIdentity{}).
-		Where("user_id = ? AND provider = ?", userID, provider).
-		Update("last_verified_at", nowUnix).Error
+func TouchUserIdentityLastVerified(tx *gorm.DB, id int64, nowUnix int64) error {
+	return tx.Model(&UserIdentity{}).Where("id = ?", id).Update("last_verified_at", nowUnix).Error
 }
 
-// CleanupOrphanUserAuthIdentities removes rows whose users no longer exist at all (Unscoped).
-func CleanupOrphanUserAuthIdentities() (int64, error) {
-	res := DB.Exec("DELETE FROM user_auth_identities WHERE user_id NOT IN (SELECT id FROM users)")
-	return res.RowsAffected, res.Error
-}
-
-// BindPhoneToUserWithTx replaces or creates a mobile identity and increments auth_version last.
-func BindOrReplaceMobileWithTx(tx *gorm.DB, identity AuthSessionIdentity, phoneE164 string, allowReplace bool) error {
-	if err := ValidateAuthSessionWithTx(tx, identity); err != nil {
-		return err
-	}
-	existing, err := getUserAuthIdentityByUserTx(tx, identity.UserID, AuthIdentityProviderMobile)
+func BindOrReplaceMobileWithTx(tx *gorm.DB, userID int, phoneE164 string, allowReplace bool) error {
+	existing, err := getUserIdentitySlotTx(tx, userID, AuthIdentityProviderMobile, "")
 	if err != nil {
 		return err
 	}
-	hash := MobileSubjectHash(phoneE164)
 	if existing != nil && !allowReplace {
 		return ErrMobileAlreadyBound
 	}
-	if existing != nil {
-		// Remove old claim then claim new one inside the same transaction.
-		if err := tx.Where("user_id = ? AND provider = ?", identity.UserID, externalClaimProviderMobile).
-			Delete(&ExternalIdentityClaim{}).Error; err != nil {
-			return err
-		}
-		if err := ClaimExternalIdentityWithTx(tx, externalClaimProviderMobile, hash, identity.UserID); err != nil {
-			if errors.Is(err, ErrExternalIdentityAlreadyClaimed) {
-				return ErrMobileAlreadyBound
-			}
-			return err
-		}
-		now := time.Now().Unix()
-		if err := tx.Model(&UserAuthIdentity{}).Where("id = ?", existing.Id).Updates(map[string]any{
-			"subject":          phoneE164,
-			"subject_hash":     hash,
-			"verified_at":      now,
-			"last_verified_at": now,
-		}).Error; err != nil {
-			return fmt.Errorf("update mobile identity: %w", err)
-		}
-	} else {
-		row := &UserAuthIdentity{
-			UserId:      identity.UserID,
-			Provider:    AuthIdentityProviderMobile,
-			Subject:     phoneE164,
-			SubjectHash: hash,
-		}
-		if err := PutUserAuthIdentityWithTx(tx, row); err != nil {
-			return err
-		}
+	if _, err := PutUserIdentityWithTx(tx, userID, AuthIdentityProviderMobile, "", phoneE164, ""); err != nil {
+		return err
 	}
-	_, err = IncrementUserAuthVersionWithTx(tx, identity.UserID)
+	_, err = IncrementUserAuthVersionWithTx(tx, userID)
 	return err
 }
 
-// AuthFlowTokenHashForToken exposes the HMAC token hash for internal session-scoped listing.
-func AuthFlowTokenHashForToken(token string) string {
-	return authFlowTokenHash(token)
+// PutAdminMobileWithTx sets or replaces a user's mobile for super admin, increments auth_version.
+func PutAdminMobileWithTx(tx *gorm.DB, targetUserID int, phoneE164 string) (bool, error) {
+	existing, err := getUserIdentitySlotTx(tx, targetUserID, AuthIdentityProviderMobile, "")
+	if err != nil {
+		return false, err
+	}
+	now := time.Now().Unix()
+	row, err := PutUserIdentityWithTx(tx, targetUserID, AuthIdentityProviderMobile, "", phoneE164, "")
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Model(&UserIdentity{}).Where("id = ?", row.Id).Updates(map[string]any{
+		"verified_at": now, "last_verified_at": now,
+	}).Error; err != nil {
+		return false, err
+	}
+	if _, err := IncrementUserAuthVersionWithTx(tx, targetUserID); err != nil {
+		return false, err
+	}
+	return existing != nil, nil
 }
 
-// ListActiveSessionFlows returns unconsumed, unexpired flows for a user+session+purpose.
-func ListActiveSessionFlows(userID int, sessionID, purpose string) ([]AuthFlow, error) {
-	var rows []AuthFlow
-	err := DB.Where("user_id = ? AND session_id = ? AND purpose = ? AND consumed_at IS NULL AND expires_at > ?",
-		userID, sessionID, purpose, time.Now()).Order("id desc").Limit(32).Find(&rows).Error
-	return rows, err
-}
-
-// LockUserForUpdateTx locks the users row FOR UPDATE in the caller's transaction.
-func LockUserForUpdateTx(tx *gorm.DB, userID int) (*User, error) {
-	var user User
-	if err := lockForUpdate(tx).First(&user, userID).Error; err != nil {
+func FindUserByMobileExact(phoneE164 string) (*UserIdentity, error) {
+	norm, err := NormalizePhoneE164(trimDigitsOnly(phoneE164))
+	if err != nil {
 		return nil, err
 	}
-	return &user, nil
+	return FindUserIdentityBySubject(AuthIdentityProviderMobile, "", MobileSubjectHash(norm))
 }
 
-// CreateAuthFlowWithTx creates an auth_flow row inside the caller's transaction.
-func CreateAuthFlowWithTx(tx *gorm.DB, input AuthFlowCreate) (string, *AuthFlow, error) {
-	return createAuthFlowWithTx(tx, input)
+func trimDigitsOnly(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.ReplaceAll(s, " ", "")
+	s = strings.ReplaceAll(s, "-", "")
+	return s
 }
 
-// RevokeAllSessionsAfterCommit revokes all user sessions with the given reason.
-func RevokeAllSessionsAfterCommit(userID int, reason string) {
-	_, _ = RevokeAllUserSessions(userID, reason)
-}
-
-func UpdateAuthFlowPayloadSimple(token string, match AuthFlowMatch, expected, next string) bool {
-	ok, _ := UpdateAuthFlowPayload(token, match, expected, next)
-	return ok
-}
-
-// GetAuthFlowWithTx reads a flow using the caller's transaction handle (never spawns a separate DB connection).
-func GetAuthFlowWithTx(tx *gorm.DB, token string, match AuthFlowMatch) (*AuthFlow, error) {
-	if token == "" || match.Purpose == "" {
-		return nil, ErrAuthFlowInvalid
+// CleanupOrphanUserIdentities removes identity rows whose users no longer exist at all
+// (Unscoped), plus legacy ap_mobile/ap_wx_open claim leftovers.
+func CleanupOrphanUserIdentities() (int64, error) {
+	res := DB.Exec("DELETE FROM user_identities WHERE user_id NOT IN (SELECT id FROM users)")
+	if res.Error != nil {
+		return 0, res.Error
 	}
-	var flow AuthFlow
-	if err := applyAuthFlowMatch(tx, token, match).First(&flow).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrAuthFlowInvalid
-		}
-		return nil, err
+	_ = DB.Where("provider IN ?", []string{"ap_mobile", "ap_wx_open"}).Delete(&ExternalIdentityClaim{}).Error
+	return res.RowsAffected, nil
+}
+
+// FindUserIDByMobileKeyword resolves an admin keyword to a user ID iff it is a valid phone bound to an account.
+func FindUserIDByMobileKeyword(keyword string) (int, bool, error) {
+	norm, err := NormalizePhoneE164(keyword)
+	if err != nil {
+		return 0, false, nil
 	}
-	if flow.ConsumedAt != nil || !flow.ExpiresAt.After(time.Now()) {
-		return nil, ErrAuthFlowInvalid
+	idn, err := FindUserIdentityBySubject(AuthIdentityProviderMobile, "", MobileSubjectHash(norm))
+	if err != nil {
+		return 0, true, err
 	}
-	return &flow, nil
+	if idn == nil {
+		return 0, true, nil
+	}
+	return idn.UserId, true, nil
 }

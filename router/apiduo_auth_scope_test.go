@@ -38,3 +38,18 @@ func TestApiduoAuthRoutesDeclaredWithCorrectPATRules(t *testing.T) {
 	assert.Contains(t, expectedAny, "POST /api/apiduo/auth/sms/send")
 	assert.Contains(t, expectedAny, "GET /api/apiduo/auth/wechat/callback")
 }
+
+func TestApiduoAdminIdentityRoutesRequireSessionPATRule(t *testing.T) {
+	engine := newAccessTokenScopeTestEngine(t)
+	seen := 0
+	for _, rt := range engine.Routes() {
+		if strings.HasPrefix(rt.Path, "/api/apiduo/auth/admin/") {
+			seen++
+			key := rt.Method + " " + rt.Path
+			rule, ok := middleware.AccessTokenRouteRule(key)
+			require.True(t, ok, key)
+			assert.Equal(t, "session", rule.Kind(), key)
+		}
+	}
+	assert.GreaterOrEqual(t, seen, 5)
+}

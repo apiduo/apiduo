@@ -34,6 +34,7 @@ import {
   type PhoneAuthAdminConfigResponse,
   type PhoneAuthAdminSettings,
 } from '../api'
+import { PhoneIdentityAdminCard } from './phone-identity-admin-card'
 
 export function PhoneAuthSettingsSection() {
   const { t } = useTranslation()
@@ -210,6 +211,8 @@ export function PhoneAuthSettingsSection() {
           {busy ? t('Saving...') : t('Save phone & WeChat settings')}
         </Button>
       </div>
+
+      <PhoneIdentityAdminCard />
     </div>
   )
 }

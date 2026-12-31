@@ -588,7 +588,17 @@ export function AuthHandoffBridge() {
           </div>
         )}
 
-        {state?.kind === 'dormant_verify' && (
+        {state?.kind === 'dormant_verify' &&
+          !state.methods?.length && (
+            <p className='text-muted-foreground text-sm leading-relaxed'>
+              {t(
+                'No independent verification method is available for this dormant account. Please contact an administrator to verify your identity and rebind your phone.'
+              )}
+            </p>
+          )}
+
+        {state?.kind === 'dormant_verify' &&
+          Boolean(state.methods?.length) && (
           <div className='space-y-3'>
             {(() => {
               const showPassword =
@@ -681,7 +691,10 @@ export function AuthHandoffBridge() {
           </Button>
           <Button
             type='button'
-            disabled={busy}
+            disabled={
+              busy ||
+              (state?.kind === 'dormant_verify' && !state.methods?.length)
+            }
             onClick={() => {
               if (state?.kind === 'switch_account_confirm') {
                 void runHandoff(state.handoffId || '', true)

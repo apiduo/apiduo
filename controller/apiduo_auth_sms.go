@@ -109,7 +109,7 @@ type stepChallengePayload struct {
 	CookieID        string `json:"cookie_id"`
 }
 
-func mobileLastActiveUnix(uai *model.UserAuthIdentity, user *model.User) int64 {
+func mobileLastActiveUnix(uai *model.UserIdentity, user *model.User) int64 {
 	if uai != nil {
 		if uai.LastVerifiedAt > 0 {
 			return uai.LastVerifiedAt
@@ -124,7 +124,8 @@ func mobileLastActiveUnix(uai *model.UserAuthIdentity, user *model.User) int64 {
 	return time.Now().Unix()
 }
 
-func shouldEnforceDormantGate(uai *model.UserAuthIdentity, user *model.User) bool {
+// shouldEnforceDormantGate is fail-closed: DB errors while checking assets return enforced=true.
+func shouldEnforceDormantGate(uai *model.UserIdentity, user *model.User) bool {
 	if user == nil {
 		return false
 	}
@@ -134,26 +135,29 @@ func shouldEnforceDormantGate(uai *model.UserAuthIdentity, user *model.User) boo
 	if mobileLastActiveUnix(uai, user) >= cutoff {
 		return false
 	}
-	return model.UserHasAssets(user.Id)
+	has, err := model.UserHasAssets(user.Id)
+	if err != nil {
+		return true
+	}
+	return has
 }
 
+// availableStepChallengeMethods returns ONLY independent factors for dormant challenges.
+// SMS to the same phone is never an independent factor for a dormant account.
 func availableStepChallengeMethods(userID int, kind string) []string {
 	methods := []string{}
 	st, err := model.GetUserVerificationState(userID)
-	if err == nil && st != nil {
-		if st.HasPassword {
-			methods = append(methods, "password")
-		}
-		if kind == "dormant" {
-			if w, _ := model.GetUserAuthIdentityByUser(userID, model.AuthIdentityProviderWechatOpen); w != nil {
-				methods = append(methods, "wechat")
-			}
-		}
+	if err == nil && st != nil && st.HasPassword {
+		methods = append(methods, "password")
 	}
-	if kind == "device_sms" || len(methods) == 0 {
-		methods = append(methods, "sms")
+	if kind == "dormant" {
+		if ws, err := model.ListUserIdentitiesByProvider(userID, model.AuthIdentityProviderWechatOpen); err == nil && len(ws) > 0 {
+			methods = append(methods, "wechat")
+		}
+		return methods
 	}
-	return methods
+	// device_sms (new-device confirmation for WeChat login) is a possession proof of the bound phone.
+	return append(methods, "sms")
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -237,7 +241,7 @@ func ApiduoAuthSMSVerify(c *gin.Context) {
 		return
 	}
 	brandSite := common.FindBrandSiteByHost(c.Request.Host)
-	uai, err := model.FindUserAuthIdentityBySubject(model.AuthIdentityProviderMobile, p.SubjectHash, "")
+	uai, err := model.FindUserIdentityBySubject(model.AuthIdentityProviderMobile, "", p.SubjectHash)
 	if err != nil {
 		writeAuthFlowError(c, err)
 		return
@@ -289,10 +293,14 @@ func ApiduoAuthSMSVerify(c *gin.Context) {
 			})
 			return
 		}
-		// Normal login for existing phone user
+		// Normal login for existing phone user: re-verify mobile slot still owns this subject under lock.
 		txErr := model.DB.Transaction(func(tx *gorm.DB) error {
 			locked, err := model.LockUserForUpdateTx(tx, user.Id)
 			if err != nil || locked.Status != common.UserStatusEnabled {
+				return errAuthFlowBad
+			}
+			curMobile, err := model.GetUserMobileIdentityWithTx(tx, user.Id)
+			if err != nil || curMobile == nil || curMobile.SubjectHash != p.SubjectHash {
 				return errAuthFlowBad
 			}
 			if err := model.ConsumeAuthFlowRowsWithTx(tx, []model.AuthFlowConsumeSpec{{Token: rawToken, Match: match}}); err != nil {
@@ -327,13 +335,7 @@ func ApiduoAuthSMSVerify(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		row := &model.UserAuthIdentity{
-			UserId:      u.Id,
-			Provider:    model.AuthIdentityProviderMobile,
-			Subject:     p.PhoneE164,
-			SubjectHash: p.SubjectHash,
-		}
-		if err := model.PutUserAuthIdentityWithTx(tx, row); err != nil {
+		if _, err := model.PutUserIdentityWithTx(tx, u.Id, model.AuthIdentityProviderMobile, "", p.PhoneE164, ""); err != nil {
 			return err
 		}
 		newUser = u
@@ -341,11 +343,15 @@ func ApiduoAuthSMSVerify(c *gin.Context) {
 	})
 	if txErr != nil {
 		// Concurrent request may have just registered this phone; retry lookup once.
-		if existing, _ := model.FindUserAuthIdentityBySubject(model.AuthIdentityProviderMobile, p.SubjectHash, ""); existing != nil {
+		if existing, _ := model.FindUserIdentityBySubject(model.AuthIdentityProviderMobile, "", p.SubjectHash); existing != nil {
 			if user, err := model.GetUserById(existing.UserId, false); err == nil && user.Status == common.UserStatusEnabled {
 				retryTx := model.DB.Transaction(func(tx *gorm.DB) error {
 					if _, err := model.LockUserForUpdateTx(tx, user.Id); err != nil {
 						return err
+					}
+					curMobile, err := model.GetUserMobileIdentityWithTx(tx, user.Id)
+					if err != nil || curMobile == nil || curMobile.SubjectHash != p.SubjectHash {
+						return errAuthFlowBad
 					}
 					if err := model.ConsumeAuthFlowRowsWithTx(tx, []model.AuthFlowConsumeSpec{{Token: rawToken, Match: match}}); err != nil {
 						return err
@@ -471,8 +477,8 @@ func handlePhoneBindOrRebind(c *gin.Context, allowReplace bool) {
 		writeAuthFlowError(c, errAuthFlowBad)
 		return
 	}
-	var p smsFlowPayload
-	if common.Unmarshal([]byte(smsFlow.Payload), &p) != nil || p.RequesterUserID != identity.UserID {
+	p, pErr := decodeSMSFlowPayload(smsFlow.Payload)
+	if pErr != nil || p.RequesterUserID != identity.UserID {
 		writeAuthFlowError(c, errAuthFlowBad)
 		return
 	}
@@ -531,7 +537,7 @@ func handlePhoneBindOrRebind(c *gin.Context, allowReplace bool) {
 		}); err != nil {
 			return err
 		}
-		if err := model.BindOrReplaceMobileWithTx(tx, identity, p.PhoneE164, allowReplace); err != nil {
+		if err := model.BindOrReplaceMobileWithTx(tx, identity.UserID, p.PhoneE164, allowReplace); err != nil {
 			return err
 		}
 		return nil
@@ -552,56 +558,17 @@ func handlePhoneBindOrRebind(c *gin.Context, allowReplace bool) {
 	writeAuthFlowSuccess(c, gin.H{"next_step": "relogin_required"})
 }
 
+// ApiduoAuthPhoneUnbind: self-service phone unbinding is disabled by policy
+// (phone is the account's primary anchor; users may only rebind). Route stays registered
+// so older clients receive an explicit, non-ambiguous refusal.
 func ApiduoAuthPhoneUnbind(c *gin.Context) {
-	identity, ok := requireSessionIdentity(c)
-	if !ok {
+	if _, ok := requireSessionIdentity(c); !ok {
 		return
 	}
-	var req struct {
+	_ = strictAuthJSON(c, &struct {
 		GrantToken string `json:"grant_token"`
-	}
-	if !strictAuthJSON(c, &req) {
-		return
-	}
-	expectedCtx := stepUpContextHash("phone.unbind", "", identity.UserID)
-	err := model.RunAuthTxWithFenceRecovery(identity.UserID, func(tx *gorm.DB) error {
-		if err := model.ValidateAuthSessionWithTx(tx, identity); err != nil {
-			return err
-		}
-		gf, err := model.GetAuthFlowWithTx(tx, req.GrantToken, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeStepUpGrant, UserId: identity.UserID, SessionId: identity.SessionID})
-		if err != nil {
-			return errAuthFlowBad
-		}
-		var gp stepUpGrantPayload
-		if common.Unmarshal([]byte(gf.Payload), &gp) != nil || gp.Action != "phone.unbind" || gp.ContextHash != expectedCtx {
-			return errAuthFlowBad
-		}
-		if err := model.ConsumeAuthFlowRowsWithTx(tx, []model.AuthFlowConsumeSpec{{
-			Token: req.GrantToken, Match: model.AuthFlowMatch{Purpose: model.AuthFlowPurposeStepUpGrant, UserId: identity.UserID, SessionId: identity.SessionID},
-		}}); err != nil {
-			return err
-		}
-		has, err := model.HasAnyOtherLoginMethod(tx, identity.UserID, model.AuthIdentityProviderMobile)
-		if err != nil {
-			return err
-		}
-		if !has {
-			return model.ErrLastLoginMethod
-		}
-		if err := model.DeleteUserAuthIdentityWithTx(tx, identity.UserID, model.AuthIdentityProviderMobile); err != nil {
-			return err
-		}
-		_, err = model.IncrementUserAuthVersionWithTx(tx, identity.UserID)
-		return err
-	})
-	if err != nil {
-		writeAuthFlowError(c, err)
-		return
-	}
-	_ = model.PublishUserAuthCache(identity.UserID)
-	_, _ = model.RevokeAllUserSessions(identity.UserID, "phone_unbound")
-	service.ClearRefreshCookie(c)
-	writeAuthFlowSuccess(c, gin.H{"next_step": "relogin_required"})
+	}{})
+	common.ApiErrorStatus(c, http.StatusForbidden, model.ErrPhoneUnbindDisabled)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -716,9 +683,11 @@ func validateStrongPasswordForUser(userID int, pwd string) error {
 		return errors.New("Password cannot consist of repeated identical characters")
 	}
 	// Reject password equal to mobile suffix.
-	if m, _ := model.GetUserAuthIdentityByUser(userID, model.AuthIdentityProviderMobile); m != nil && len(m.Subject) >= 8 {
-		if strings.Contains(lower, m.Subject[len(m.Subject)-8:]) {
-			return errors.New("Password must not contain your phone number")
+	if m, err := model.GetUserMobileIdentity(userID); err == nil && m != nil {
+		if e164, derr := model.IdentityPhoneE164(m); derr == nil && len(e164) >= 8 {
+			if strings.Contains(lower, e164[len(e164)-8:]) {
+				return errors.New("Password must not contain your phone number")
+			}
 		}
 	}
 	return nil
@@ -730,7 +699,7 @@ func ApiduoAuthMe(c *gin.Context) {
 	if !ok {
 		return
 	}
-	rows, err := model.ListUserAuthIdentities(identity.UserID)
+	rows, err := model.ListUserIdentities(identity.UserID)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -738,14 +707,22 @@ func ApiduoAuthMe(c *gin.Context) {
 	var phoneMasked string
 	var phoneVerifiedAt, phoneLastVerifiedAt int64
 	wechatBound := false
+	type identitySummary struct {
+		ID       int64  `json:"id"`
+		Provider string `json:"provider"`
+		Label    string `json:"label"`
+	}
+	identities := make([]identitySummary, 0, len(rows))
 	for _, r := range rows {
 		switch r.Provider {
 		case model.AuthIdentityProviderMobile:
-			phoneMasked = model.MaskPhoneE164(r.Subject)
+			phoneMasked = r.SubjectMasked
 			phoneVerifiedAt = r.VerifiedAt
 			phoneLastVerifiedAt = r.LastVerifiedAt
+			identities = append(identities, identitySummary{ID: r.Id, Provider: r.Provider, Label: r.SubjectMasked})
 		case model.AuthIdentityProviderWechatOpen:
 			wechatBound = true
+			identities = append(identities, identitySummary{ID: r.Id, Provider: r.Provider, Label: r.SubjectMasked})
 		}
 	}
 	st, _ := model.GetUserVerificationState(identity.UserID)
@@ -767,6 +744,8 @@ func ApiduoAuthMe(c *gin.Context) {
 		"phone_last_verified_at": phoneLastVerifiedAt,
 		"phone_newly_bound":      phoneVerifiedAt > 0 && time.Now().Unix()-phoneVerifiedAt < 24*3600,
 		"wechat_bound":           wechatBound,
+		"identities":             identities,
+		"phone_can_unbind":       false,
 		"wechat_enabled":         wechatAvailableForRequest(c),
 		"sms_enabled":            smsAvailableForRequest(c),
 		"passkey_enabled":        system_setting.PasskeySettingsSnapshot().Enabled,

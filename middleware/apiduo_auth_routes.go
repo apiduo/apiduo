@@ -56,6 +56,11 @@ func init() {
 		{"GET /api/apiduo/auth/admin/config", accessTokenSessionRule},
 		{"PUT /api/apiduo/auth/admin/config", accessTokenSessionRule},
 		{"DELETE /api/apiduo/auth/admin/identities/:id", accessTokenSessionRule},
+		{"GET /api/apiduo/auth/admin/users/:id/identities", accessTokenSessionRule},
+		{"POST /api/apiduo/auth/admin/users/:id/phone/prepare", accessTokenSessionRule},
+		{"PUT /api/apiduo/auth/admin/users/:id/phone", accessTokenSessionRule},
+		{"GET /api/apiduo/auth/admin/identities/:id/prepare-unbind", accessTokenSessionRule},
+		{"POST /api/apiduo/auth/admin/users/by-phone", accessTokenSessionRule},
 	}
 	for _, e := range entries {
 		accessTokenRouteRules[e.key] = e.rule

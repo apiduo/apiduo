@@ -61,4 +61,9 @@ func registerApiduoAuthRoutes(g *gin.RouterGroup) {
 	admin.GET("/config", middleware.ApiduoAuthUserRateLimit(60, 600, "AAGC"), controller.ApiduoAdminAuthConfigGet)
 	admin.PUT("/config", middleware.ApiduoAuthUserRateLimit(30, 600, "AAUC"), controller.ApiduoAdminAuthConfigUpdate)
 	admin.DELETE("/identities/:id", middleware.ApiduoAuthUserRateLimit(30, 600, "AADI"), controller.ApiduoAdminAuthIdentityDelete)
+	admin.GET("/users/:id/identities", middleware.ApiduoAuthUserRateLimit(60, 600, "AUGI"), controller.ApiduoAdminListUserIdentities)
+	admin.POST("/users/:id/phone/prepare", middleware.ApiduoAuthUserRateLimit(60, 600, "AUPP"), controller.ApiduoAdminPreparePhoneRebind)
+	admin.PUT("/users/:id/phone", middleware.ApiduoAuthUserRateLimit(30, 600, "AUUR"), controller.ApiduoAdminUserMobileRebind)
+	admin.GET("/identities/:id/prepare-unbind", middleware.ApiduoAuthUserRateLimit(60, 600, "AUPI"), controller.ApiduoAdminPrepareIdentityUnbind)
+	admin.POST("/users/by-phone", middleware.ApiduoAuthUserRateLimit(30, 600, "AUPB"), controller.ApiduoAdminLookupUserByMobile)
 }

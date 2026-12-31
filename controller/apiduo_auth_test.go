@@ -3,6 +3,8 @@ package controller
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -59,12 +61,13 @@ func setupApiduoAuthTestEnv(t *testing.T) (*gorm.DB, *miniredis.Miniredis, *mock
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(
 		&model.User{}, &model.UserSession{}, &model.AuthFlow{},
-		&model.ExternalIdentityClaim{}, &model.UserAuthIdentity{},
+		&model.ExternalIdentityClaim{}, &model.UserIdentity{},
 		&model.UserSubscription{}, &model.Token{}, &model.TwoFA{},
-		&model.PasskeyCredential{}, &model.Log{},
+		&model.PasskeyCredential{}, &model.Log{}, &model.UserAccessToken{}, &model.UserOAuthBinding{}, &model.TwoFABackupCode{},
 	))
 
 	model.DB = db
+	model.EnsureUserIdentityHardDeleteHook(db)
 	common.RedisEnabled = true
 	common.RDB = rdb
 	common.SessionSecret = "apiduo-phone-auth-test-secret-32bytes-min"
@@ -193,9 +196,21 @@ func TestApiduoAuthSMSLoginAutoRegisterAndIntentIsolation(t *testing.T) {
 	var u model.User
 	require.NoError(t, model.DB.First(&u, loginResp.Data.User.Id).Error)
 	assert.Len(t, u.AffCode, 10, "self-built phone user must get 10-char AffCode, not 4")
-	claimOwner, err := model.GetExternalClaimOwner("ap_mobile", model.MobileSubjectHash("+8613800138000"))
+	foundMobile, err := model.FindUserIdentityBySubject(model.AuthIdentityProviderMobile, "", model.MobileSubjectHash("+8613800138000"))
 	require.NoError(t, err)
-	assert.Equal(t, u.Id, claimOwner)
+	require.NotNil(t, foundMobile)
+	assert.Equal(t, u.Id, foundMobile.UserId)
+	// Single authority: apiduo identities must NOT write legacy ap_mobile claims.
+	var claimCount int64
+	require.NoError(t, dbCountClaims(&claimCount))
+	assert.EqualValues(t, 0, claimCount)
+	// Plaintext phone must NOT appear in stored row columns or flow payload.
+	var rawRow model.UserIdentity
+	require.NoError(t, model.DB.First(&rawRow, foundMobile.Id).Error)
+	assert.Equal(t, "+86138****8000", rawRow.SubjectMasked)
+	pt, err := model.IdentityPhoneE164(&rawRow)
+	require.NoError(t, err)
+	assert.Equal(t, "+8613800138000", pt)
 
 	// Replaying the same consumed flow must fail.
 	rec3, _ := doJSON(e, http.MethodPost, "/api/apiduo/auth/sms/verify",
@@ -241,14 +256,12 @@ func TestApiduoAuthWechatLoginWithoutCookieRejectedLoginCSRF(t *testing.T) {
 	u := &model.User{Username: "wxuserasset", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, Quota: 5000, AffCode: "ABCD123456"}
 	require.NoError(t, model.DB.Create(u).Error)
 	require.NoError(t, model.DB.Transaction(func(tx *gorm.DB) error {
-		return model.PutUserAuthIdentityWithTx(tx, &model.UserAuthIdentity{
-			UserId: u.Id, Provider: model.AuthIdentityProviderMobile, Subject: "+8613700137000", SubjectHash: model.MobileSubjectHash("+8613700137000"),
-		})
+		_, err := model.PutUserIdentityWithTx(tx, u.Id, model.AuthIdentityProviderMobile, "", "+8613700137000", "")
+		return err
 	}))
 	require.NoError(t, model.DB.Transaction(func(tx *gorm.DB) error {
-		return model.PutUserAuthIdentityWithTx(tx, &model.UserAuthIdentity{
-			UserId: u.Id, Provider: model.AuthIdentityProviderWechatOpen, AppId: "wxappid123", Subject: "oKnownWX", SubjectHash: model.WechatSubjectHash("wxappid123", "oKnownWX"),
-		})
+		_, err := model.PutUserIdentityWithTx(tx, u.Id, model.AuthIdentityProviderWechatOpen, "wxappid123", "oKnownWX", "")
+		return err
 	}))
 	assert.False(t, service.VerifyTrustedDeviceCookie("forged.payload.signature", u.Id))
 	assert.True(t, service.VerifyTrustedDeviceCookie(service.SignTrustedDeviceCookie(u.Id), u.Id))
@@ -322,13 +335,11 @@ func TestApiduoAuthDormantGateBlocksOldPhoneAssets(t *testing.T) {
 	require.NoError(t, model.DB.Create(u).Error)
 	// Old LastVerifiedAt (200 days ago)
 	oldTime := time.Now().Add(-200 * 24 * time.Hour).Unix()
-	require.NoError(t, model.DB.Create(&model.UserAuthIdentity{
-		UserId: u.Id, Provider: model.AuthIdentityProviderMobile, Subject: "+8613600136000",
-		SubjectHash: model.MobileSubjectHash("+8613600136000"), VerifiedAt: oldTime, LastVerifiedAt: oldTime,
+	dormantRow, err := putTestMobile(u.Id, "+8613600136000")
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Model(&model.UserIdentity{}).Where("id = ?", dormantRow.Id).Updates(map[string]any{
+		"verified_at": oldTime, "last_verified_at": oldTime,
 	}).Error)
-	claimOwner := u.Id
-	_ = claimOwner
-	require.NoError(t, model.DB.Create(&model.ExternalIdentityClaim{Provider: "ap_mobile", Subject: model.MobileSubjectHash("+8613600136000"), UserId: u.Id}).Error)
 
 	// Send and verify SMS -> must NOT issue access_token, must return dormant_verify next_step.
 	rec, cookies := doJSON(e, http.MethodPost, "/api/apiduo/auth/sms/send", `{"phone":"13600136000"}`, nil, nil)
@@ -348,6 +359,9 @@ func TestApiduoAuthDormantGateBlocksOldPhoneAssets(t *testing.T) {
 	assert.Equal(t, "dormant_verify", data["next_step"], "dormant account with assets must enter dormant_verify instead of signing in directly")
 	_, hasToken := data["access_token"]
 	assert.False(t, hasToken, "dormant account must not receive access_token before step-up")
+	methods, _ := data["methods"].([]any)
+	assert.NotContains(t, methods, "sms", "dormant challenge methods must never include same-phone SMS")
+	assert.Contains(t, methods, "password")
 
 	// password/reset-by-sms must not exist (returns 404).
 	recReset, _ := doJSON(e, http.MethodPost, "/api/apiduo/auth/password/reset-by-sms", `{"phone":"13600136000"}`, nil, nil)
@@ -359,9 +373,8 @@ func TestApiduoAuthStepUpPolicyNeverDowngradesTOTP(t *testing.T) {
 	u := &model.User{Username: "totpuser", Password: "hash", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1}
 	require.NoError(t, db.Create(u).Error)
 	require.NoError(t, db.Create(&model.TwoFA{UserId: u.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}).Error)
-	require.NoError(t, db.Create(&model.UserAuthIdentity{
-		UserId: u.Id, Provider: model.AuthIdentityProviderMobile, Subject: "+8613500135000", SubjectHash: model.MobileSubjectHash("+8613500135000"),
-	}).Error)
+	_, err := putTestMobile(u.Id, "+8613500135000")
+	require.NoError(t, err)
 
 	identity := model.AuthSessionIdentity{UserID: u.Id, SessionID: "sess-123", UserAuthVersion: 1, SessionVersion: 1}
 	_ = identity
@@ -392,9 +405,8 @@ func TestApiduoAuthWechatBranchBNeverWritesBindingBeforeMFALogin(t *testing.T) {
 	uA := &model.User{Username: "accountAuser", Password: "hashpw", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "ACCTA12345"}
 	require.NoError(t, model.DB.Create(uA).Error)
 	require.NoError(t, model.DB.Transaction(func(tx *gorm.DB) error {
-		return model.PutUserAuthIdentityWithTx(tx, &model.UserAuthIdentity{
-			UserId: uA.Id, Provider: model.AuthIdentityProviderMobile, Subject: "+8613800138000", SubjectHash: phoneHash,
-		})
+		_, err := model.PutUserIdentityWithTx(tx, uA.Id, model.AuthIdentityProviderMobile, "", "+8613800138000", "")
+		return err
 	}))
 	// Simulate setupLogin requires MFA (bind a 2FA record).
 	require.NoError(t, model.DB.Create(&model.TwoFA{UserId: uA.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}).Error)
@@ -407,7 +419,7 @@ func TestApiduoAuthWechatBranchBNeverWritesBindingBeforeMFALogin(t *testing.T) {
 	})
 	require.NoError(t, err)
 	flowID := "Sms12345"
-	sp := smsFlowPayload{PhoneE164: "+8613800138000", SubjectHash: phoneHash, Gen: 0, CookieID: flowID, PurposeKey: "wxbind", SchemeName: "apiduo_wxbind", ParentPendingID: pendingID}
+	sp := smsFlowPayload{PhoneCipher: mustEncryptFlowSecretForTest("+8613800138000"), SubjectHash: phoneHash, Gen: 0, CookieID: flowID, PurposeKey: "wxbind", SchemeName: "apiduo_wxbind", ParentPendingID: pendingID}
 	sToken, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
 		Purpose: model.AuthFlowPurposeApiduoSMS, Intent: model.PhoneSceneWechatBind, Payload: mustJSONForTest(sp), ExpiresAt: time.Now().Add(5 * time.Minute),
 	})
@@ -438,7 +450,7 @@ func TestApiduoAuthWechatBranchBNeverWritesBindingBeforeMFALogin(t *testing.T) {
 		assert.False(t, hasAccess, "must not issue direct session before completing MFA")
 	}
 	// Critical assertion: WeChat identity must NOT be in uai or claims yet!
-	wxUAI, _ := model.FindUserAuthIdentityBySubject(model.AuthIdentityProviderWechatOpen, model.WechatSubjectHash("wxappid", "oCandidateNewWX"), "wxappid")
+	wxUAI, _ := model.FindUserIdentityBySubject(model.AuthIdentityProviderWechatOpen, "wxappid", model.WechatSubjectHash("wxappid", "oCandidateNewWX"))
 	assert.Nil(t, wxUAI, "WeChat binding must NOT be persisted before account A's MFA completes")
 	// Pending flow must be marked expected_user_id = uA.Id (awaiting_login)
 	_, _, ppAfter, ok := getWechatPendingInDBForTest(pToken)
@@ -506,10 +518,8 @@ func TestApiduoAuthStepUpSMSFlowAndCooldownExemption(t *testing.T) {
 	// Pure phone user JUST bound (<24h) with no password, no 2FA:
 	u := &model.User{Username: "newpurephone", Password: "", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "NEWPHONE01"}
 	require.NoError(t, model.DB.Create(u).Error)
-	require.NoError(t, model.DB.Create(&model.UserAuthIdentity{
-		UserId: u.Id, Provider: model.AuthIdentityProviderMobile, Subject: "+8613811112222",
-		SubjectHash: model.MobileSubjectHash("+8613811112222"), VerifiedAt: time.Now().Unix(), LastVerifiedAt: time.Now().Unix(),
-	}).Error)
+	_, err := putTestMobile(u.Id, "+8613811112222")
+	require.NoError(t, err)
 	bundle, err := service.CreateLoginSession(u.Id, "sms", "127.0.0.1", "test")
 	require.NoError(t, err)
 	authHdr := map[string]string{"Authorization": "Bearer " + bundle.AccessToken}
@@ -551,9 +561,9 @@ func TestApiduoAuthStepUpSMSFlowAndCooldownExemption(t *testing.T) {
 	require.NoError(t, common.Unmarshal(rec5.Body.Bytes(), &v5))
 	assert.Equal(t, "auth_flow_invalid", v5["code"], "5th wrong attempt must invalidate flow")
 
-	// 3) Non-exempt action (phone.unbind) on newly-bound phone must still be blocked by 24h cooldown.
+	// 3) Self-service phone.unbind action is disabled entirely (rejected as invalid action).
 	recCU, _ := doJSON(e, http.MethodPost, "/api/apiduo/auth/step-up/sms/send", `{"action":"phone.unbind"}`, nil, authHdr)
-	assert.Equal(t, http.StatusBadRequest, recCU.Code, "phone.unbind must respect 24h new-phone cooldown")
+	assert.Equal(t, http.StatusBadRequest, recCU.Code, "phone.unbind action must be rejected")
 }
 
 func TestApiduoAuthBrowserSessionEndpointsRejectPATIdentity(t *testing.T) {
@@ -807,4 +817,314 @@ func TestApiduoAuthSiteConfigMobileRegisterConsistentWithSelfUse(t *testing.T) {
 	recOK, _ := doJSON(e, http.MethodGet, "/api/apiduo/auth/site-config", "", nil, nil)
 	require.NoError(t, common.Unmarshal(recOK.Body.Bytes(), &bodySelfUse))
 	assert.True(t, bodySelfUse.Data.MobileRegisterEnabled, "site-config reports mobile_register_enabled=true when registration open")
+}
+
+func putTestMobile(userID int, e164 string) (*model.UserIdentity, error) {
+	var out *model.UserIdentity
+	err := model.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		out, err = model.PutUserIdentityWithTx(tx, userID, model.AuthIdentityProviderMobile, "", e164, "")
+		return err
+	})
+	return out, err
+}
+
+func mustEncryptFlowSecretForTest(s string) string {
+	c, err := model.EncryptAuthFlowSecret(s)
+	if err != nil {
+		panic(err)
+	}
+	return c
+}
+
+func dbCountClaims(out *int64) error {
+	return model.DB.Model(&model.ExternalIdentityClaim{}).Where("provider IN ?", []string{"ap_mobile", "ap_wx_open"}).Count(out).Error
+}
+
+func TestApiduoAuthPhoneSelfUnbindForbiddenAndSuperAdminCanRebind(t *testing.T) {
+	// Uses real session security proof flow so super admin proof verification is exercised end to end.
+	operator, adminIdentity := setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserIdentity{}, &model.UserSubscription{}, &model.Token{}, &model.Log{}))
+	t.Setenv("APIDUO_PHONE_PEPPER", "test-phone-pepper-at-least-32-bytes-long")
+	require.NoError(t, model.DB.Model(operator).Update("role", common.RoleRootUser).Error)
+	require.NoError(t, model.PublishUserAuthCache(operator.Id))
+	adminIdentity2 := adminIdentity
+	adminIdentity2.UserAuthVersion = adminIdentity.UserAuthVersion
+
+	pwHash, err := common.HashAccountPassword("TargetPassw0rd!")
+	require.NoError(t, err)
+	target := &model.User{Username: "targetuser01", Password: pwHash, Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "TARGET1234"}
+	require.NoError(t, model.DB.Create(target).Error)
+	row, err := putTestMobile(target.Id, "+8613800000001")
+	require.NoError(t, err)
+
+	// Create an active session for target to prove revocation on admin rebind.
+	tBundle, err := service.CreateLoginSession(target.Id, "password", "127.0.0.1", "ua")
+	require.NoError(t, err)
+
+	// 1) User self-unbind endpoint refuses with 403 and keeps phone intact.
+	gin.SetMode(gin.TestMode)
+	e := gin.New()
+	e.POST("/api/apiduo/auth/phone/unbind", middleware.UserAuth(), ApiduoAuthPhoneUnbind)
+	recUnbind, _ := doJSON(e, http.MethodPost, "/api/apiduo/auth/phone/unbind", `{"grant_token":"x"}`, nil,
+		map[string]string{"Authorization": "Bearer " + tBundle.AccessToken})
+	assert.Equal(t, http.StatusForbidden, recUnbind.Code, recUnbind.Body.String())
+	afterUnbind, err := model.GetUserMobileIdentity(target.Id)
+	require.NoError(t, err)
+	require.NotNil(t, afterUnbind)
+
+	// 2) Super admin rebind WITHOUT proof -> rejected (403), phone unchanged.
+	recNoProof := adminUserRequest(http.MethodPut, "/api/apiduo/auth/admin/users/:id/phone",
+		`{"phone":"13911112222"}`, "", adminIdentity2, common.RoleRootUser, gin.Params{{Key: "id", Value: fmt.Sprint(target.Id)}}, ApiduoAdminUserMobileRebind)
+	assert.Equal(t, http.StatusForbidden, recNoProof.Code, recNoProof.Body.String())
+
+	// 3) Proof for phone A cannot be replayed to set phone B (context binding by blind index).
+	wrongOp := service.VerificationOperation{
+		Scope:   service.VerificationScopeAdminUserBindingClear,
+		Context: json.RawMessage(`{"user_id":` + fmt.Sprint(target.Id) + `,"binding_type":"` + adminMobileBindingType("+8613900000099") + `"}`),
+	}
+	wrongProof := issueSecurityEnrollmentProof(t, adminIdentity2, wrongOp, "password")
+	recWrongCtx := adminUserRequest(http.MethodPut, "/api/apiduo/auth/admin/users/:id/phone",
+		`{"phone":"13911112222"}`, wrongProof, adminIdentity2, common.RoleRootUser, gin.Params{{Key: "id", Value: fmt.Sprint(target.Id)}}, ApiduoAdminUserMobileRebind)
+	assert.NotEqual(t, true, parseSuccess(recWrongCtx), recWrongCtx.Body.String())
+
+	// 4) Correct proof for new phone succeeds: phone replaced, VerifiedAt set to now, old session revoked.
+	op := service.VerificationOperation{
+		Scope:   service.VerificationScopeAdminUserBindingClear,
+		Context: json.RawMessage(`{"user_id":` + fmt.Sprint(target.Id) + `,"binding_type":"` + adminMobileBindingType("+8613911112222") + `"}`),
+	}
+	proof := issueSecurityEnrollmentProof(t, adminIdentity2, op, "password")
+	recOK := adminUserRequest(http.MethodPut, "/api/apiduo/auth/admin/users/:id/phone",
+		`{"phone":"13911112222"}`, proof, adminIdentity2, common.RoleRootUser, gin.Params{{Key: "id", Value: fmt.Sprint(target.Id)}}, ApiduoAdminUserMobileRebind)
+	require.Equal(t, http.StatusOK, recOK.Code, recOK.Body.String())
+	require.True(t, parseSuccess(recOK), recOK.Body.String())
+
+	mRow, err := model.GetUserMobileIdentity(target.Id)
+	require.NoError(t, err)
+	require.NotNil(t, mRow)
+	assert.Equal(t, row.Id, mRow.Id, "rebind updates in place")
+	assert.Equal(t, "+86139****2222", mRow.SubjectMasked)
+	assert.WithinDuration(t, time.Now(), time.Unix(mRow.VerifiedAt, 0), 5*time.Second)
+	pt, err := model.IdentityPhoneE164(mRow)
+	require.NoError(t, err)
+	assert.Equal(t, "+8613911112222", pt)
+
+	// Old phone now unbound, old user session revoked.
+	oldRow, err := model.FindUserByMobileExact("+8613800000001")
+	require.NoError(t, err)
+	assert.Nil(t, oldRow)
+	sess, err := model.GetUserSessionBySID(tBundle.Session.SID)
+	if err == nil && sess != nil {
+		assert.NotEqual(t, model.UserSessionStatusActive, sess.Status, "target sessions must be revoked on admin rebind")
+	}
+
+	// 5) Super admin DELETE by identity id removes phone.
+	delOp := service.VerificationOperation{
+		Scope:   service.VerificationScopeAdminUserBindingClear,
+		Context: json.RawMessage(`{"user_id":` + fmt.Sprint(target.Id) + `,"binding_type":"` + adminIdentityBindingType(mRow.Id) + `"}`),
+	}
+	delProof := issueSecurityEnrollmentProof(t, adminIdentity2, delOp, "password")
+	recDel := adminUserRequest(http.MethodDelete, "/api/apiduo/auth/admin/identities/:id", "", delProof, adminIdentity2, common.RoleRootUser, gin.Params{{Key: "id", Value: fmt.Sprint(mRow.Id)}}, ApiduoAdminAuthIdentityDelete)
+	require.True(t, parseSuccess(recDel), recDel.Body.String())
+	gone, err := model.GetUserMobileIdentity(target.Id)
+	require.NoError(t, err)
+	assert.Nil(t, gone)
+}
+
+func parseSuccess(rec *httptest.ResponseRecorder) bool {
+	var m map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &m)
+	b, _ := m["success"].(bool)
+	return b
+}
+
+func TestApiduoAuthDormantChallengeRejectsSMSBypass(t *testing.T) {
+	_, _, sender := setupApiduoAuthTestEnv(t)
+	sender.pass = true
+	gin.SetMode(gin.TestMode)
+	e := gin.New()
+	e.POST("/api/apiduo/auth/device/sms/send", ApiduoAuthDeviceSMSSend)
+	e.POST("/api/apiduo/auth/device/verify", ApiduoAuthDeviceVerify)
+
+	// User with password + phone + quota (dormant with assets).
+	pwHash, err := common.HashAccountPassword("DormantPassw0rd!")
+	require.NoError(t, err)
+	u := &model.User{Username: "dormantbypass", Password: pwHash, Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, Quota: 5000, AffCode: "DORMBP1234"}
+	require.NoError(t, model.DB.Create(u).Error)
+	_, err = putTestMobile(u.Id, "+8613500001234")
+	require.NoError(t, err)
+
+	// Issue a dormant step_challenge with valid cookie.
+	cookieID := "DormDev1"
+	dt, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
+		Purpose: model.AuthFlowPurposeStepChallenge, Intent: "dormant", UserId: u.Id,
+		Payload:   authMarshalJSON(stepChallengePayload{Kind: "dormant", AuthVersion: 1, CookieID: cookieID}),
+		ExpiresAt: time.Now().Add(5 * time.Minute),
+	})
+	require.NoError(t, err)
+	cks := []*http.Cookie{{Name: "__Host-device_" + cookieID, Value: dt}}
+
+	// Attack 1: request SMS for dormant challenge -> rejected, PNVS never called.
+	beforeSends := sender.sendCount
+	recS, _ := doJSON(e, http.MethodPost, "/api/apiduo/auth/device/sms/send", `{"device_id":"`+cookieID+`"}`, cks, nil)
+	assert.False(t, parseSuccess(recS), "dormant challenge must refuse sending SMS to the same phone")
+	assert.Equal(t, beforeSends, sender.sendCount, "PNVS must not be called on dormant SMS attempt")
+
+	// Attack 2: even if attacker plants a valid auth_device_sms flow + cookie manually (e.g. from another device_sms challenge), device/verify rejects method=sms for dormant challenge.
+	smsTok := mustEncryptFlowSecretForTest("+8613500001234")
+	st, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
+		Purpose: model.AuthFlowPurposeDeviceSMS, Intent: model.PhoneSceneDeviceSMS, UserId: u.Id,
+		Payload:   mustJSONForTest(map[string]any{"phone_cipher": smsTok, "scheme_name": "apiduo_device", "parent_device_id": cookieID, "cookie_id": "ForgedSMS"}),
+		ExpiresAt: time.Now().Add(5 * time.Minute),
+	})
+	require.NoError(t, err)
+	cks2 := append(append([]*http.Cookie{}, cks...), &http.Cookie{Name: "__Host-dev_sms_" + cookieID, Value: st})
+	recV, _ := doJSON(e, http.MethodPost, "/api/apiduo/auth/device/verify",
+		`{"device_id":"`+cookieID+`","method":"sms","code":"246810"}`, cks2, nil)
+	assert.False(t, parseSuccess(recV), "dormant verify must refuse method=sms even with valid SMS flow cookie")
+
+	// Positive control: independent password factor DOES pass dormant challenge.
+	recP, _ := doJSON(e, http.MethodPost, "/api/apiduo/auth/device/verify",
+		`{"device_id":"`+cookieID+`","method":"password","password":"DormantPassw0rd!"}`, cks, nil)
+	require.True(t, parseSuccess(recP), recP.Body.String())
+}
+
+func TestApiduoAuthDormantWechatPhoneCompleteFailClosedAndMultiAppID(t *testing.T) {
+	_, _, sender := setupApiduoAuthTestEnv(t)
+	sender.pass = true
+	gin.SetMode(gin.TestMode)
+	e := newApiduoAuthEngine()
+	e.POST("/api/apiduo/auth/wechat/bind/start", middleware.UserAuth(), ApiduoAuthWechatBindStart)
+	e.POST("/api/apiduo/auth/wechat/unbind", middleware.UserAuth(), ApiduoAuthWechatUnbind)
+
+	// Multi-AppID: one user binds two different WeChat AppIDs (different openids, same unionid).
+	u := &model.User{Username: "multiwxuser", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "MULTIWX123"}
+	require.NoError(t, model.DB.Create(u).Error)
+	_, err := putTestMobile(u.Id, "+8613800009999")
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := model.PutUserIdentityWithTx(tx, u.Id, model.AuthIdentityProviderWechatOpen, "wx_app_brand_A", "openID_appA_user", "union_shared_123"); err != nil {
+			return err
+		}
+		_, err := model.PutUserIdentityWithTx(tx, u.Id, model.AuthIdentityProviderWechatOpen, "wx_app_brand_B", "openID_appB_user", "union_shared_123")
+		return err
+	}))
+	ws, err := model.ListUserIdentitiesByProvider(u.Id, model.AuthIdentityProviderWechatOpen)
+	require.NoError(t, err)
+	require.Len(t, ws, 2, "same user must be able to bind two different WeChat AppIDs")
+	assert.NotEqual(t, ws[0].SubjectCipher, ws[1].SubjectCipher)
+
+	// Self-bind WeChat without wechat.bind grant -> rejected.
+	bundle, err := service.CreateLoginSession(u.Id, "password", "127.0.0.1", "ua")
+	require.NoError(t, err)
+	uFull, err := model.GetUserById(u.Id, false)
+	require.NoError(t, err)
+	_ = uFull
+	sess, err := model.GetUserSessionBySID(bundle.Session.SID)
+	require.NoError(t, err)
+	authHdr := map[string]string{"Authorization": "Bearer " + bundle.AccessToken, "X-Auth-Session": bundle.Session.SID}
+	t.Setenv("WECHAT_OPEN_APP_ID", "wxappid")
+	recNoGrant, _ := doJSON(e, http.MethodPost, "/api/apiduo/auth/wechat/bind/start", `{}`, nil, authHdr)
+	assert.False(t, parseSuccess(recNoGrant), "wechat self-bind must require step-up grant")
+
+	// With valid wechat.bind grant bound to current session: succeeds once, replay fails.
+	identity := model.AuthSessionIdentity{UserID: u.Id, SessionID: bundle.Session.SID, UserAuthVersion: u.AuthVersion, SessionVersion: sess.Version}
+	grant, err := issueStepUpGrant(identity, "wechat.bind", stepUpContextHash("wechat.bind", "", u.Id), "password")
+	require.NoError(t, err)
+	recWithGrant, _ := doJSON(e, http.MethodPost, "/api/apiduo/auth/wechat/bind/start", `{"grant_token":"`+grant+`"}`, nil, authHdr)
+	assert.True(t, parseSuccess(recWithGrant), recWithGrant.Body.String())
+	recReplay, _ := doJSON(e, http.MethodPost, "/api/apiduo/auth/wechat/bind/start", `{"grant_token":"`+grant+`"}`, nil, authHdr)
+	assert.False(t, parseSuccess(recReplay), "consumed wechat.bind grant must not be replayable")
+
+	// Hard delete removes all identities for this user (no orphan rows holding phone number).
+	_, err = u.Delete() // soft delete keeps reservation
+	require.NoError(t, err)
+	_, err = model.HardDeleteUserById(u.Id)
+	require.NoError(t, err)
+	left, err := model.ListUserIdentities(u.Id)
+	require.NoError(t, err)
+	assert.Empty(t, left, "hard delete must purge user_identities rows")
+}
+
+func TestApiduoAuthFlowPayloadAndIdentityNeverStorePlaintextPhone(t *testing.T) {
+	db, _, _ := setupApiduoAuthTestEnv(t)
+	e := newApiduoAuthEngine()
+
+	const rawPhone = "13812347654"
+	rec, _ := doJSON(e, http.MethodPost, "/api/apiduo/auth/sms/send", `{"phone":"`+rawPhone+`"}`, nil, nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	// 1) No auth_flows row may contain the plaintext phone or bare local number.
+	var flows []model.AuthFlow
+	require.NoError(t, db.Find(&flows).Error)
+	require.NotEmpty(t, flows)
+	for _, f := range flows {
+		assert.NotContains(t, f.Payload, rawPhone, "auth_flows.payload must not contain raw phone number")
+		assert.NotContains(t, f.Payload, "+86"+rawPhone, "auth_flows.payload must not contain E.164 phone number")
+	}
+
+	// 2) Successful registration creates user_identities with encrypted subject and no ap_mobile claim.
+	recV, _ := doJSON(e, http.MethodPost, "/api/apiduo/auth/sms/verify",
+		`{"flow_id":"`+jsonField(t, rec.Body.Bytes(), "flow_id")+`","code":"246810"}`, mergeCookies(nil, rec.Result().Cookies()), nil)
+	require.True(t, parseSuccess(recV), recV.Body.String())
+
+	var rows []model.UserIdentity
+	require.NoError(t, db.Find(&rows).Error)
+	require.Len(t, rows, 1)
+	rawJSON := string(mustMarshalBytes(t, rows[0]))
+	assert.NotContains(t, rawJSON, rawPhone, "serialized UserIdentity must never expose plaintext phone")
+	assert.NotContains(t, rows[0].SubjectCipher, rawPhone)
+	assert.NotContains(t, rows[0].SubjectHash, rawPhone)
+	assert.Equal(t, "+86138****7654", rows[0].SubjectMasked)
+}
+
+func TestApiduoAuthLegacyIdentityMigrationIsIdempotent(t *testing.T) {
+	db, _, _ := setupApiduoAuthTestEnv(t)
+	t.Setenv("APIDUO_PHONE_PEPPER", "test-phone-pepper-at-least-32-bytes-long")
+	// Create legacy user_auth_identities table via raw SQL for explicit column control.
+	require.NoError(t, db.Exec(`CREATE TABLE IF NOT EXISTS user_auth_identities (
+		id integer primary key autoincrement, user_id integer, provider varchar(32),
+		app_id varchar(32), subject varchar(128), subject_hash varchar(64), union_id varchar(64),
+		verified_at integer, last_verified_at integer, created_at datetime, updated_at datetime
+	)`).Error)
+	u := &model.User{Username: "legacymig1", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "LEGACYM123"}
+	require.NoError(t, db.Create(u).Error)
+	oldTS := time.Now().Add(-10 * 24 * time.Hour).Unix()
+	require.NoError(t, db.Exec(`INSERT INTO user_auth_identities (user_id, provider, app_id, subject, subject_hash, verified_at, last_verified_at) VALUES (?, 'mobile', '', '+8613700008888', 'oldsha', ?, ?)`, u.Id, oldTS, oldTS).Error)
+	require.NoError(t, db.Create(&model.ExternalIdentityClaim{Provider: "ap_mobile", Subject: "oldsha", UserId: u.Id}).Error)
+
+	require.NoError(t, model.MigrateApiduoAuthTables())
+	// Run twice to verify idempotency.
+	require.NoError(t, model.MigrateApiduoAuthTables())
+
+	m, err := model.GetUserMobileIdentity(u.Id)
+	require.NoError(t, err)
+	require.NotNil(t, m)
+	assert.Equal(t, oldTS, m.VerifiedAt, "migration must preserve original VerifiedAt")
+	pt, err := model.IdentityPhoneE164(m)
+	require.NoError(t, err)
+	assert.Equal(t, "+8613700008888", pt)
+
+	var all []model.UserIdentity
+	require.NoError(t, db.Find(&all).Error)
+	assert.Len(t, all, 1, "idempotent migration must not duplicate rows")
+	var claims int64
+	require.NoError(t, db.Model(&model.ExternalIdentityClaim{}).Where("provider = ?", "ap_mobile").Count(&claims).Error)
+	assert.EqualValues(t, 0, claims, "legacy ap_mobile claim must be cleaned up")
+}
+
+func jsonField(t *testing.T, b []byte, field string) string {
+	t.Helper()
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(b, &m))
+	d, _ := m["data"].(map[string]any)
+	v, _ := d[field].(string)
+	return v
+}
+
+func mustMarshalBytes(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	require.NoError(t, err)
+	return b
 }

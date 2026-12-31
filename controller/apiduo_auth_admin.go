@@ -86,6 +86,22 @@ func ApiduoAdminAuthConfigUpdate(c *gin.Context) {
 	writeAuthFlowSuccess(c, common.GetPhoneAuthAdminSettings())
 }
 
+// adminMobileBindingType encodes a phone blind-index prefix into BindingType.
+// Upstream AdminUserBindingContext requires len(BindingType) <= 32, so "m_" + 28 hex chars = 30 chars.
+func adminMobileBindingType(phoneE164 string) string {
+	h := model.MobileSubjectHash(phoneE164)
+	return "m_" + h[:28]
+}
+
+func adminIdentityBindingType(id int64) string {
+	s := strconv.FormatInt(id, 10)
+	return "i" + s
+}
+
+// ApiduoAdminAuthIdentityDelete removes one specific identity row by primary key.
+// Root browser session + upstream security proof bound to (target user, identity row).
+// Policy: super admin may unbind a phone; may NOT leave a user with zero enabled login methods
+// for WeChat removal (phone removal is allowed as an explicit admin recovery action).
 func ApiduoAdminAuthIdentityDelete(c *gin.Context) {
 	identity, ok := requireSessionIdentity(c)
 	if !ok {
@@ -100,40 +116,309 @@ func ApiduoAdminAuthIdentityDelete(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid identity id"))
 		return
 	}
-	var row model.UserAuthIdentity
-	if err := model.DB.First(&row, id64).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			writeAuthFlowSuccess(c, gin.H{"deleted": true})
-			return
-		}
+	row, err := model.FindUserIdentityByID(id64)
+	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	if row == nil {
+		writeAuthFlowSuccess(c, gin.H{"deleted": true})
+		return
+	}
 	targetUserID := row.UserId
+	authorization := requireAdminUserProof(c, service.VerificationScopeAdminUserBindingClear, service.AdminUserBindingContext{
+		UserID: targetUserID, BindingType: adminIdentityBindingType(row.Id),
+	})
+	if authorization == nil {
+		return
+	}
+	var removedProvider string
 	err = model.RunAuthTxWithFenceRecovery(targetUserID, func(tx *gorm.DB) error {
-		has, err := model.HasAnyOtherLoginMethod(tx, targetUserID, row.Provider)
-		if err != nil {
+		var locked model.UserIdentity
+		if err := tx.Where("id = ?", id64).First(&locked).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
 			return err
 		}
-		if !has {
-			return model.ErrLastLoginMethod
+		removedProvider = locked.Provider
+		if locked.Provider == model.AuthIdentityProviderWechatOpen {
+			has, err := model.HasOtherLoginMethodExcluding(tx, targetUserID, locked.Id, model.EnabledLoginMethodsSnapshot())
+			if err != nil {
+				return err
+			}
+			if !has {
+				return model.ErrLastLoginMethod
+			}
 		}
-		if err := model.DeleteUserAuthIdentityWithTx(tx, targetUserID, row.Provider); err != nil {
+		if err := model.DeleteUserIdentityByIDWithTx(tx, targetUserID, locked.Id); err != nil {
 			return err
 		}
 		_, err = model.IncrementUserAuthVersionWithTx(tx, targetUserID)
 		return err
 	})
 	if err != nil {
+		if errors.Is(err, model.ErrLastLoginMethod) {
+			common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrLastLoginMethod)
+			return
+		}
 		common.ApiError(c, err)
 		return
 	}
 	_ = model.PublishUserAuthCache(targetUserID)
 	_, _ = model.RevokeAllUserSessions(targetUserID, "admin_identity_unbind")
-	recordManageAuditFor(c, targetUserID, "admin.auth_identity_unbind", map[string]any{
-		"admin_user_id": identity.UserID,
-		"provider":      row.Provider,
-	})
-	common.SysLog("admin unbound user identity: admin_uid=" + strconv.Itoa(identity.UserID) + " target_uid=" + strconv.Itoa(targetUserID) + " provider=" + row.Provider)
+	params := map[string]any{
+		"admin_user_id":       identity.UserID,
+		"identity_id":         id64,
+		"provider":            removedProvider,
+		"verification_method": authorization.Method,
+	}
+	if row.SubjectMasked != "" {
+		params["subject_masked"] = row.SubjectMasked
+	}
+	recordManageAuditFor(c, targetUserID, "admin.auth_identity_unbind", params)
 	writeAuthFlowSuccess(c, gin.H{"deleted": true})
+}
+
+// ApiduoAdminUserMobileRebind lets a super admin bind or change a target user's phone number
+// directly (no SMS code to the user's old phone needed, e.g. lost phone / SIM swap recovery),
+// protected by super admin step-up proof bound to (target user, new phone blind index).
+// Sets VerifiedAt=now (starts 24h cooling for SMS-only step-up), bumps auth_version and
+// revokes ALL target user sessions.
+func ApiduoAdminUserMobileRebind(c *gin.Context) {
+	identity, ok := requireSessionIdentity(c)
+	if !ok {
+		return
+	}
+	if !checkAuthOrigin(c) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Origin not allowed"})
+		return
+	}
+	targetUserID, err := strconv.Atoi(c.Param("id"))
+	if err != nil || targetUserID <= 0 {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid user id"))
+		return
+	}
+	var req struct {
+		Phone string `json:"phone"`
+	}
+	if !strictAuthJSON(c, &req) {
+		return
+	}
+	phoneE164, err := model.NormalizePhoneE164(req.Phone)
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid phone number format"))
+		return
+	}
+	target, err := model.GetUserById(targetUserID, false)
+	if err != nil || target == nil || target.Status != common.UserStatusEnabled {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Target user is unavailable"))
+		return
+	}
+	authorization := requireAdminUserProof(c, service.VerificationScopeAdminUserBindingClear, service.AdminUserBindingContext{
+		UserID: targetUserID, BindingType: adminMobileBindingType(phoneE164),
+	})
+	if authorization == nil {
+		return
+	}
+	var replaced bool
+	err = model.RunAuthTxWithFenceRecovery(targetUserID, func(tx *gorm.DB) error {
+		locked, err := model.LockUserForUpdateTx(tx, targetUserID)
+		if err != nil || locked.Status != common.UserStatusEnabled {
+			return model.ErrAccountBindingChanged
+		}
+		// Refuse assigning a phone number owned by a different live account.
+		hash := model.MobileSubjectHash(phoneE164)
+		var other model.UserIdentity
+		err = tx.Where("provider = ? AND namespace = '' AND subject_hash = ? AND user_id <> ?",
+			model.AuthIdentityProviderMobile, hash, targetUserID).First(&other).Error
+		if err == nil {
+			return model.ErrMobileAlreadyBound
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		replaced, err = model.PutAdminMobileWithTx(tx, targetUserID, phoneE164)
+		return err
+	})
+	if err != nil {
+		if errors.Is(err, model.ErrMobileAlreadyBound) {
+			common.ApiErrorStatus(c, http.StatusConflict, model.ErrMobileAlreadyBound)
+			return
+		}
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Phone number changed by another operation; please retry"))
+		return
+	}
+	_ = model.PublishUserAuthCache(targetUserID)
+	_, _ = model.RevokeAllUserSessions(targetUserID, "admin_phone_rebound")
+	action := "admin.phone_bind"
+	if replaced {
+		action = "admin.phone_rebind"
+	}
+	recordManageAuditFor(c, targetUserID, action, map[string]any{
+		"admin_user_id":       identity.UserID,
+		"phone_masked":        model.MaskPhoneE164(phoneE164),
+		"replaced_existing":   replaced,
+		"verification_method": authorization.Method,
+	})
+	common.SysLog(common.LogText("admin updated user phone binding: admin_uid=%d target_uid=%d phone=%s replaced=%t",
+		identity.UserID, targetUserID, model.MaskPhoneE164(phoneE164), replaced))
+	writeAuthFlowSuccess(c, gin.H{
+		"ok":           true,
+		"replaced":     replaced,
+		"phone_masked": model.MaskPhoneE164(phoneE164),
+		"self_changed": targetUserID == identity.UserID,
+		"next_step":    map[bool]string{true: "relogin_required", false: "done"}[targetUserID == identity.UserID],
+	})
+}
+
+// ApiduoAdminLookupUserByMobile resolves an exact phone number to a user summary for support/admin.
+// POST body (never URL query string, avoiding phone numbers in access logs).
+func ApiduoAdminLookupUserByMobile(c *gin.Context) {
+	if _, ok := requireSessionIdentity(c); !ok {
+		return
+	}
+	var req struct {
+		Phone string `json:"phone"`
+	}
+	if !strictAuthJSON(c, &req) {
+		return
+	}
+	norm, err := model.NormalizePhoneE164(req.Phone)
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid phone number format"))
+		return
+	}
+	row, err := model.FindUserByMobileExact(norm)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if row == nil {
+		writeAuthFlowSuccess(c, gin.H{"found": false, "phone_masked": model.MaskPhoneE164(norm)})
+		return
+	}
+	u, err := model.GetUserById(row.UserId, false)
+	if err != nil || u == nil {
+		writeAuthFlowSuccess(c, gin.H{"found": false, "phone_masked": model.MaskPhoneE164(norm)})
+		return
+	}
+	recordManageAuditFor(c, u.Id, "admin.phone_lookup", map[string]any{"phone_masked": row.SubjectMasked})
+	writeAuthFlowSuccess(c, gin.H{
+		"found":        true,
+		"user_id":      u.Id,
+		"username":     u.Username,
+		"display_name": u.DisplayName,
+		"status":       u.Status,
+		"phone_masked": row.SubjectMasked,
+		"identity_id":  row.Id,
+		"verified_at":  row.VerifiedAt,
+	})
+}
+
+// ApiduoAdminListUserIdentities returns masked login identity bindings for a target user (Root only).
+// Never returns ciphertext, subject_hash, or plaintext identifiers.
+func ApiduoAdminListUserIdentities(c *gin.Context) {
+	if _, ok := requireSessionIdentity(c); !ok {
+		return
+	}
+	uid, err := strconv.Atoi(c.Param("id"))
+	if err != nil || uid <= 0 {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid user id"))
+		return
+	}
+	u, err := model.GetUserById(uid, false)
+	if err != nil || u == nil {
+		common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("User not found"))
+		return
+	}
+	rows, err := model.ListUserIdentities(uid)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	vs, _ := model.GetUserVerificationState(uid)
+	hasPassword := vs != nil && vs.HasPassword
+	items := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, gin.H{
+			"id":               r.Id,
+			"provider":         r.Provider,
+			"namespace":        r.Namespace,
+			"masked":           r.SubjectMasked,
+			"verified_at":      r.VerifiedAt,
+			"last_verified_at": r.LastVerifiedAt,
+		})
+	}
+	writeAuthFlowSuccess(c, gin.H{
+		"user": gin.H{
+			"id":           u.Id,
+			"username":     u.Username,
+			"display_name": u.DisplayName,
+			"status":       u.Status,
+			"has_password": hasPassword,
+		},
+		"identities": items,
+	})
+}
+
+// ApiduoAdminPreparePhoneRebind returns the exact proof context (binding_type) for a
+// target phone so the frontend can request a proof bound to that exact phone via
+// BindVerificationOperation. No state is mutated. The binding_type is only a short
+// blind-index prefix (not reversible to the phone number).
+func ApiduoAdminPreparePhoneRebind(c *gin.Context) {
+	if _, ok := requireSessionIdentity(c); !ok {
+		return
+	}
+	uid, err := strconv.Atoi(c.Param("id"))
+	if err != nil || uid <= 0 {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid user id"))
+		return
+	}
+	var req struct {
+		Phone string `json:"phone"`
+	}
+	if !strictAuthJSON(c, &req) {
+		return
+	}
+	phoneE164, err := model.NormalizePhoneE164(req.Phone)
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid phone number format"))
+		return
+	}
+	writeAuthFlowSuccess(c, gin.H{
+		"user_id":      uid,
+		"binding_type": adminMobileBindingType(phoneE164),
+		"phone_e164":   phoneE164,
+		"phone_masked": model.MaskPhoneE164(phoneE164),
+	})
+}
+
+// ApiduoAdminPrepareIdentityUnbind returns proof context binding_type for unbinding
+// one specific identity row.
+func ApiduoAdminPrepareIdentityUnbind(c *gin.Context) {
+	if _, ok := requireSessionIdentity(c); !ok {
+		return
+	}
+	id64, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id64 <= 0 {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid identity id"))
+		return
+	}
+	row, err := model.FindUserIdentityByID(id64)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if row == nil {
+		common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("Identity not found"))
+		return
+	}
+	writeAuthFlowSuccess(c, gin.H{
+		"user_id":      row.UserId,
+		"identity_id":  row.Id,
+		"provider":     row.Provider,
+		"masked":       row.SubjectMasked,
+		"binding_type": adminIdentityBindingType(row.Id),
+	})
 }

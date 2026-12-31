@@ -46,7 +46,8 @@ type handoffPayload struct {
 }
 
 type wechatPendingPayload struct {
-	Status         string `json:"status"` // awaiting_phone | awaiting_login | awaiting_confirmation
+	Status         string `json:"status"`                // awaiting_phone | awaiting_login | awaiting_confirmation
+	OriginKind     string `json:"origin_kind,omitempty"` // phone_merge | self_bind
 	OpenID         string `json:"openid,omitempty"`
 	UnionID        string `json:"unionid,omitempty"`
 	AppID          string `json:"appid,omitempty"`
@@ -339,7 +340,7 @@ func ApiduoAuthWechatHandoff(c *gin.Context) {
 
 func handleHandoffLogin(c *gin.Context, rawToken string, match model.AuthFlowMatch, confirmSwitch bool, currentSID string, hp handoffPayload) {
 	subjectHash := model.WechatSubjectHash(hp.AppID, hp.OpenID)
-	uai, err := model.FindUserAuthIdentityBySubject(model.AuthIdentityProviderWechatOpen, subjectHash, hp.AppID)
+	uai, err := model.FindUserIdentityBySubject(model.AuthIdentityProviderWechatOpen, hp.AppID, subjectHash)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -358,10 +359,23 @@ func handleHandoffLogin(c *gin.Context, rawToken string, match model.AuthFlowMat
 			}
 		}
 		cfg := common.GetPhoneAuthSettings()
-		mobileRow, _ := model.GetUserAuthIdentityByUser(user.Id, model.AuthIdentityProviderMobile)
-		if cfg.NewDeviceSMSRequired && mobileRow != nil && model.UserHasAssets(user.Id) &&
+		mobileRow, mErr := model.GetUserMobileIdentity(user.Id)
+		if mErr != nil {
+			writeAuthFlowError(c, errAuthFlowBad)
+			return
+		}
+		hasAssets, aErr := model.UserHasAssets(user.Id)
+		if aErr != nil {
+			writeAuthFlowError(c, errAuthFlowBad)
+			return
+		}
+		if cfg.NewDeviceSMSRequired && mobileRow != nil && hasAssets &&
 			!service.VerifyTrustedDeviceCookie(readApiduoCookie(c, "__Host-known_dev"), user.Id) {
-			deviceCookieID, _ := randomCookieID()
+			deviceCookieID, rErr := randomCookieID()
+			if rErr != nil {
+				writeAuthFlowError(c, errAuthFlowBad)
+				return
+			}
 			var challengeToken string
 			txErr := model.DB.Transaction(func(tx *gorm.DB) error {
 				if _, err := model.LockUserForUpdateTx(tx, user.Id); err != nil {
@@ -384,7 +398,7 @@ func handleHandoffLogin(c *gin.Context, rawToken string, match model.AuthFlowMat
 			}
 			setApiduoAuthCookie(c, "__Host-device_"+deviceCookieID, challengeToken, 600, true)
 			setApiduoAuthCookie(c, "__Host-auth_handoff_"+hp.CookieID, "", -1, true)
-			writeAuthFlowSuccess(c, gin.H{"next_step": "device_sms_required", "device_id": deviceCookieID, "phone_masked": model.MaskPhoneE164(mobileRow.Subject)})
+			writeAuthFlowSuccess(c, gin.H{"next_step": "device_sms_required", "device_id": deviceCookieID, "phone_masked": mobileRow.SubjectMasked})
 			return
 		}
 		txErr := model.DB.Transaction(func(tx *gorm.DB) error {
@@ -394,7 +408,7 @@ func handleHandoffLogin(c *gin.Context, rawToken string, match model.AuthFlowMat
 			if err := model.ConsumeAuthFlowRowsWithTx(tx, []model.AuthFlowConsumeSpec{{Token: rawToken, Match: match}}); err != nil {
 				return err
 			}
-			return model.TouchIdentityLastVerified(tx, user.Id, model.AuthIdentityProviderWechatOpen, time.Now().Unix())
+			return model.TouchUserIdentityLastVerified(tx, uai.Id, time.Now().Unix())
 		})
 		if txErr != nil {
 			writeAuthFlowError(c, errAuthFlowBad)
@@ -440,7 +454,7 @@ func handleHandoffDormantWechat(c *gin.Context, rawToken string, hp handoffPaylo
 		return
 	}
 	subjectHash := model.WechatSubjectHash(hp.AppID, hp.OpenID)
-	uai, err := model.FindUserAuthIdentityBySubject(model.AuthIdentityProviderWechatOpen, subjectHash, hp.AppID)
+	uai, err := model.FindUserIdentityBySubject(model.AuthIdentityProviderWechatOpen, hp.AppID, subjectHash)
 	if err != nil || uai == nil || uai.UserId != chFlow.UserId {
 		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Scanned WeChat does not belong to this account"))
 		return
@@ -457,7 +471,7 @@ func handleHandoffDormantWechat(c *gin.Context, rawToken string, hp handoffPaylo
 		}
 		if err := model.ConsumeAuthFlowRowsWithTx(tx, []model.AuthFlowConsumeSpec{
 			{Token: rawToken, Match: model.AuthFlowMatch{Purpose: model.AuthFlowPurposeAuthHandoff}},
-			{Token: chToken, Match: model.AuthFlowMatch{Purpose: model.AuthFlowPurposeStepChallenge}},
+			{Token: chToken, Match: model.AuthFlowMatch{Purpose: model.AuthFlowPurposeStepChallenge, Intent: "dormant"}},
 		}); err != nil {
 			return err
 		}
@@ -469,9 +483,6 @@ func handleHandoffDormantWechat(c *gin.Context, rawToken string, hp handoffPaylo
 	}
 	setApiduoAuthCookie(c, "__Host-device_"+hp.DeviceParentID, "", -1, true)
 	setApiduoAuthCookie(c, "__Host-known_dev", service.SignTrustedDeviceCookie(user.Id), 180*24*3600, true)
-	if chp.ResumePendingID != "" {
-		setApiduoAuthCookie(c, "wx_resume_pid", chp.ResumePendingID, 600, false)
-	}
 	c.Set("login_method", "wechat")
 	setupLogin(user, nil, c)
 }
@@ -555,7 +566,7 @@ func ApiduoAuthWechatCompleteBindPhone(c *gin.Context) {
 		writeAuthFlowError(c, errAuthFlowBad)
 		return
 	}
-	uai, err := model.FindUserAuthIdentityBySubject(model.AuthIdentityProviderMobile, p.SubjectHash, "")
+	uai, err := model.FindUserIdentityBySubject(model.AuthIdentityProviderMobile, "", p.SubjectHash)
 	if err != nil {
 		writeAuthFlowError(c, err)
 		return
@@ -579,16 +590,10 @@ func ApiduoAuthWechatCompleteBindPhone(c *gin.Context) {
 			if err != nil {
 				return err
 			}
-			if err := model.PutUserAuthIdentityWithTx(tx, &model.UserAuthIdentity{
-				UserId: u.Id, Provider: model.AuthIdentityProviderMobile, Subject: p.PhoneE164, SubjectHash: p.SubjectHash,
-			}); err != nil {
+			if _, err := model.PutUserIdentityWithTx(tx, u.Id, model.AuthIdentityProviderMobile, "", p.PhoneE164, ""); err != nil {
 				return err
 			}
-			wxHash := model.WechatSubjectHash(pp.AppID, pp.OpenID)
-			if err := model.PutUserAuthIdentityWithTx(tx, &model.UserAuthIdentity{
-				UserId: u.Id, Provider: model.AuthIdentityProviderWechatOpen, AppId: pp.AppID,
-				Subject: pp.OpenID, SubjectHash: wxHash, UnionId: pp.UnionID,
-			}); err != nil {
+			if _, err := model.PutUserIdentityWithTx(tx, u.Id, model.AuthIdentityProviderWechatOpen, pp.AppID, pp.OpenID, pp.UnionID); err != nil {
 				return err
 			}
 			newUser = u
@@ -596,7 +601,7 @@ func ApiduoAuthWechatCompleteBindPhone(c *gin.Context) {
 		})
 		if err != nil {
 			handleSMSPassThenRollback(smsToken, model.AuthFlowPurposeApiduoSMS, p.PhoneE164, p.SchemeName, 0)
-			if errors.Is(err, model.ErrWechatAlreadyBound) || errors.Is(err, model.ErrExternalIdentityAlreadyClaimed) {
+			if errors.Is(err, model.ErrWechatAlreadyBound) || errors.Is(err, model.ErrMobileAlreadyBound) {
 				common.ApiErrorStatus(c, http.StatusConflict, common.NewMessage("This WeChat is already bound to another account"))
 				return
 			}
@@ -620,13 +625,29 @@ func ApiduoAuthWechatCompleteBindPhone(c *gin.Context) {
 		return
 	}
 	updatedPP := wechatPendingPayload{
-		Status: "awaiting_login", OpenID: pp.OpenID, UnionID: pp.UnionID, AppID: pp.AppID,
+		Status: "awaiting_login", OriginKind: "phone_merge", OpenID: pp.OpenID, UnionID: pp.UnionID, AppID: pp.AppID,
 		ExpectedUserID: userA.Id, AuthVersion: userA.AuthVersion, CookieID: req.PendingID,
 	}
 	newExpires := time.Now().Add(10 * time.Minute)
+	needDormant := shouldEnforceDormantGate(uai, userA)
+	deviceCookieID := ""
+	var deviceToken string
+	if needDormant {
+		var rErr error
+		deviceCookieID, rErr = randomCookieID()
+		if rErr != nil {
+			handleSMSPassThenRollback(smsToken, model.AuthFlowPurposeApiduoSMS, p.PhoneE164, p.SchemeName, userA.Id)
+			writeAuthFlowError(c, errAuthFlowBad)
+			return
+		}
+	}
 	txErr := model.DB.Transaction(func(tx *gorm.DB) error {
 		locked, err := model.LockUserForUpdateTx(tx, userA.Id)
 		if err != nil || locked.AuthVersion != userA.AuthVersion {
+			return errAuthFlowBad
+		}
+		curM, err := model.GetUserMobileIdentityWithTx(tx, userA.Id)
+		if err != nil || curM == nil || curM.SubjectHash != uai.SubjectHash {
 			return errAuthFlowBad
 		}
 		if err := model.ConsumeAuthFlowRowsWithTx(tx, []model.AuthFlowConsumeSpec{{Token: smsToken, Match: match}}); err != nil {
@@ -642,6 +663,17 @@ func ApiduoAuthWechatCompleteBindPhone(c *gin.Context) {
 		if err != nil || !ok {
 			return errAuthFlowBad
 		}
+		if needDormant {
+			ch := stepChallengePayload{Kind: "dormant", AuthVersion: userA.AuthVersion, ResumePendingID: req.PendingID, CookieID: deviceCookieID}
+			t, _, cErr := model.CreateAuthFlowWithTx(tx, model.AuthFlowCreate{
+				Purpose: model.AuthFlowPurposeStepChallenge, Intent: "dormant", UserId: userA.Id,
+				Payload: authMarshalJSON(ch), ExpiresAt: time.Now().Add(10 * time.Minute),
+			})
+			if cErr != nil {
+				return cErr
+			}
+			deviceToken = t
+		}
 		return nil
 	})
 	if txErr != nil {
@@ -652,21 +684,13 @@ func ApiduoAuthWechatCompleteBindPhone(c *gin.Context) {
 	setApiduoAuthCookie(c, "__Host-wx_pending_"+req.PendingID, pendingToken, 600, true)
 	setApiduoAuthCookie(c, "__Host-wx_sms_"+req.FlowID, "", -1, true)
 
-	if shouldEnforceDormantGate(uai, userA) {
-		deviceCookieID, _ := randomCookieID()
-		ch := stepChallengePayload{Kind: "dormant", AuthVersion: userA.AuthVersion, ResumePendingID: req.PendingID, CookieID: deviceCookieID}
-		dt, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
-			Purpose: model.AuthFlowPurposeStepChallenge, Intent: "dormant", UserId: userA.Id,
-			Payload: authMarshalJSON(ch), ExpiresAt: time.Now().Add(10 * time.Minute),
+	if needDormant {
+		setApiduoAuthCookie(c, "__Host-device_"+deviceCookieID, deviceToken, 600, true)
+		writeAuthFlowSuccess(c, gin.H{
+			"next_step": "dormant_verify", "device_id": deviceCookieID,
+			"phone_masked": model.MaskPhoneE164(p.PhoneE164), "methods": availableStepChallengeMethods(userA.Id, "dormant"),
 		})
-		if err == nil {
-			setApiduoAuthCookie(c, "__Host-device_"+deviceCookieID, dt, 600, true)
-			writeAuthFlowSuccess(c, gin.H{
-				"next_step": "dormant_verify", "device_id": deviceCookieID,
-				"phone_masked": model.MaskPhoneE164(p.PhoneE164), "methods": availableStepChallengeMethods(userA.Id, "dormant"),
-			})
-			return
-		}
+		return
 	}
 	c.Set("login_method", "sms")
 	setupLogin(userA, nil, c)
@@ -745,7 +769,6 @@ func ApiduoAuthWechatBindConfirm(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Please complete WeChat scan and sign in to the target account first"))
 		return
 	}
-	wxHash := model.WechatSubjectHash(ppPre.AppID, ppPre.OpenID)
 	txErr := model.DB.Transaction(func(tx *gorm.DB) error {
 		if err := model.ValidateAuthSessionWithTx(tx, identity); err != nil {
 			return err
@@ -761,16 +784,27 @@ func ApiduoAuthWechatBindConfirm(c *gin.Context) {
 			pp.ExpectedUserID != identity.UserID || pp.AuthVersion != identity.UserAuthVersion || pp.OpenID == "" {
 			return errAuthFlowBad
 		}
+		// Self-service bind requires OriginKind="self_bind" (only minted by bind/start after
+		// consuming a wechat.bind grant) AND matching SessionID recorded on flow.
+		if pp.OriginKind == "phone_merge" {
+			if pp.AuthVersion != identity.UserAuthVersion {
+				return errAuthFlowBad
+			}
+		} else if pp.OriginKind == "self_bind" {
+			if flow.SessionId != identity.SessionID || flow.UserId != identity.UserID {
+				return errAuthFlowBad
+			}
+		} else {
+			return errAuthFlowBad
+		}
 		if err := model.ConsumeAuthFlowRowsWithTx(tx, []model.AuthFlowConsumeSpec{{Token: token, Match: match}}); err != nil {
 			return err
 		}
-		return model.PutUserAuthIdentityWithTx(tx, &model.UserAuthIdentity{
-			UserId: identity.UserID, Provider: model.AuthIdentityProviderWechatOpen, AppId: pp.AppID,
-			Subject: pp.OpenID, SubjectHash: wxHash, UnionId: pp.UnionID,
-		})
+		_, err = model.PutUserIdentityWithTx(tx, identity.UserID, model.AuthIdentityProviderWechatOpen, pp.AppID, pp.OpenID, pp.UnionID)
+		return err
 	})
 	if txErr != nil {
-		if errors.Is(txErr, model.ErrWechatAlreadyBound) || errors.Is(txErr, model.ErrExternalIdentityAlreadyClaimed) {
+		if errors.Is(txErr, model.ErrWechatAlreadyBound) {
 			common.ApiErrorStatus(c, http.StatusConflict, common.NewMessage("This WeChat is already bound to another account. Please unbind it there first."))
 			return
 		}
@@ -792,19 +826,50 @@ func ApiduoAuthWechatBindStart(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("WeChat login is not configured"))
 		return
 	}
-	var req struct{}
+	var req struct {
+		GrantToken string `json:"grant_token"`
+	}
 	if !strictAuthJSON(c, &req) {
 		return
 	}
+	// Require a one-time wechat.bind step-up grant (consumed at bind/start so a hijacked
+	// session cannot bind an attacker WeChat without password/2FA/Passkey verification).
+	gm := model.AuthFlowMatch{Purpose: model.AuthFlowPurposeStepUpGrant, UserId: identity.UserID, SessionId: identity.SessionID}
+	gf, err := model.GetAuthFlow(req.GrantToken, gm)
+	if err != nil {
+		writeAuthFlowError(c, errAuthFlowBad)
+		return
+	}
+	var gp stepUpGrantPayload
+	if common.Unmarshal([]byte(gf.Payload), &gp) != nil || gp.Action != "wechat.bind" ||
+		gp.ContextHash != stepUpContextHash("wechat.bind", "", identity.UserID) ||
+		gp.UserAuthVersion != identity.UserAuthVersion || gp.SessionVersion != identity.SessionVersion {
+		writeAuthFlowError(c, errAuthFlowBad)
+		return
+	}
 	origin := brandPublicOriginForRequest(c)
-	pendingID, _ := randomCookieID()
-	wxCookieID, _ := randomCookieID()
+	pendingID, err := randomCookieID()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	wxCookieID, err := randomCookieID()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	pp := wechatPendingPayload{
-		Status: "awaiting_confirmation", ExpectedUserID: identity.UserID, AuthVersion: identity.UserAuthVersion, CookieID: pendingID,
+		Status: "awaiting_confirmation", OriginKind: "self_bind", ExpectedUserID: identity.UserID, AuthVersion: identity.UserAuthVersion, CookieID: pendingID,
 	}
 	var pendingToken string
 	var wxStartToken string
-	err := model.DB.Transaction(func(tx *gorm.DB) error {
+	err = model.RunAuthTxWithFenceRecovery(identity.UserID, func(tx *gorm.DB) error {
+		if err := model.ValidateAuthSessionWithTx(tx, identity); err != nil {
+			return err
+		}
+		if err := model.ConsumeAuthFlowRowsWithTx(tx, []model.AuthFlowConsumeSpec{{Token: req.GrantToken, Match: gm}}); err != nil {
+			return err
+		}
 		t, _, err := model.CreateAuthFlowWithTx(tx, model.AuthFlowCreate{
 			Purpose: model.AuthFlowPurposeWechatPending, Intent: model.PhoneSceneWechatBind,
 			UserId: identity.UserID, SessionId: identity.SessionID,
@@ -877,6 +942,7 @@ func ApiduoAuthWechatUnbind(c *gin.Context) {
 	}
 	var req struct {
 		GrantToken string `json:"grant_token"`
+		IdentityID int64  `json:"identity_id,omitempty"`
 	}
 	if !strictAuthJSON(c, &req) {
 		return
@@ -886,7 +952,8 @@ func ApiduoAuthWechatUnbind(c *gin.Context) {
 		if err := model.ValidateAuthSessionWithTx(tx, identity); err != nil {
 			return err
 		}
-		gf, err := model.GetAuthFlowWithTx(tx, req.GrantToken, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeStepUpGrant, UserId: identity.UserID, SessionId: identity.SessionID})
+		gm := model.AuthFlowMatch{Purpose: model.AuthFlowPurposeStepUpGrant, UserId: identity.UserID, SessionId: identity.SessionID}
+		gf, err := model.GetAuthFlowWithTx(tx, req.GrantToken, gm)
 		if err != nil {
 			return errAuthFlowBad
 		}
@@ -894,25 +961,41 @@ func ApiduoAuthWechatUnbind(c *gin.Context) {
 		if common.Unmarshal([]byte(gf.Payload), &gp) != nil || gp.Action != "wechat.unbind" || gp.ContextHash != expectedCtx {
 			return errAuthFlowBad
 		}
-		if err := model.ConsumeAuthFlowRowsWithTx(tx, []model.AuthFlowConsumeSpec{{
-			Token: req.GrantToken, Match: model.AuthFlowMatch{Purpose: model.AuthFlowPurposeStepUpGrant, UserId: identity.UserID, SessionId: identity.SessionID},
-		}}); err != nil {
-			return err
+		var targetID int64
+		if req.IdentityID > 0 {
+			var row model.UserIdentity
+			if err := tx.Where("id = ? AND user_id = ? AND provider = ?", req.IdentityID, identity.UserID, model.AuthIdentityProviderWechatOpen).First(&row).Error; err != nil {
+				return errAuthFlowBad
+			}
+			targetID = row.Id
+		} else {
+			var row model.UserIdentity
+			if err := tx.Where("user_id = ? AND provider = ?", identity.UserID, model.AuthIdentityProviderWechatOpen).Order("id asc").First(&row).Error; err != nil {
+				return model.ErrPhoneIdentityNotFound
+			}
+			targetID = row.Id
 		}
-		has, err := model.HasAnyOtherLoginMethod(tx, identity.UserID, model.AuthIdentityProviderWechatOpen)
+		has, err := model.HasOtherLoginMethodExcluding(tx, identity.UserID, targetID, model.EnabledLoginMethodsSnapshot())
 		if err != nil {
 			return err
 		}
 		if !has {
 			return model.ErrLastLoginMethod
 		}
-		if err := model.DeleteUserAuthIdentityWithTx(tx, identity.UserID, model.AuthIdentityProviderWechatOpen); err != nil {
+		if err := model.ConsumeAuthFlowRowsWithTx(tx, []model.AuthFlowConsumeSpec{{Token: req.GrantToken, Match: gm}}); err != nil {
+			return err
+		}
+		if err := model.DeleteUserIdentityByIDWithTx(tx, identity.UserID, targetID); err != nil {
 			return err
 		}
 		_, err = model.IncrementUserAuthVersionWithTx(tx, identity.UserID)
 		return err
 	})
 	if err != nil {
+		if errors.Is(err, model.ErrLastLoginMethod) {
+			common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrLastLoginMethod)
+			return
+		}
 		writeAuthFlowError(c, err)
 		return
 	}

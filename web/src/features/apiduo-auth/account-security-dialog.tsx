@@ -48,7 +48,6 @@ import {
   stepUpSendSMS,
   stepUpVerifyCredential,
   stepUpVerifyPhoneSMS,
-  unbindPhone,
   unbindWechat,
 } from './api'
 import {
@@ -283,13 +282,12 @@ export function AccountSecurityDialog({ open, onOpenChange }: Props) {
     }
   }
 
-  const handleUnbind = async (kind: 'phone' | 'wechat') => {
+  const handleUnbind = async () => {
     setBusy(true)
     try {
-      const action = kind === 'phone' ? 'phone.unbind' : 'wechat.unbind'
+      const action = 'wechat.unbind'
       const grant = await acquireGrant(action)
-      if (kind === 'phone') await unbindPhone(grant)
-      else await unbindWechat(grant)
+      await unbindWechat(grant)
       toast.success(t('Security settings updated. Please sign in again.'))
       setTimeout(() => {
         window.location.href = '/sign-in'
@@ -304,7 +302,10 @@ export function AccountSecurityDialog({ open, onOpenChange }: Props) {
   const handleWechatBind = async () => {
     setBusy(true)
     try {
-      const r = await startSelfWechatBind()
+      // Step-up required before linking a new WeChat so a hijacked session cannot attach
+      // an attacker's WeChat identity.
+      const grant = await acquireGrant('wechat.bind')
+      const r = await startSelfWechatBind(grant)
       sessionStorage.setItem('active_wx_bind_pending_id', r.pending_id)
       window.location.href = r.auth_url
     } catch (e: unknown) {
@@ -392,7 +393,9 @@ export function AccountSecurityDialog({ open, onOpenChange }: Props) {
                       onClick={async () => {
                         setBusy(true)
                         try {
-                          const r = await stepUpSendSMS('password.set_initial')
+                          const r = await stepUpSendSMS(
+                            me.has_password ? 'wechat.bind' : 'password.set_initial'
+                          )
                           if (!r.success || !r.data) {
                             toast.error(r.message || t('Failed to send code'))
                             return
@@ -494,14 +497,9 @@ export function AccountSecurityDialog({ open, onOpenChange }: Props) {
                       : t('Confirm phone binding')}
                   </Button>
                   {me.has_phone && (
-                    <Button
-                      type='button'
-                      variant='destructive'
-                      disabled={busy || me.phone_newly_bound}
-                      onClick={() => void handleUnbind('phone')}
-                    >
-                      {t('Unbind phone number')}
-                    </Button>
+                    <span className='text-muted-foreground self-center text-xs'>
+                      {t('Phone number cannot be unbound, only changed.')}
+                    </span>
                   )}
                 </div>
               </div>
@@ -550,7 +548,7 @@ export function AccountSecurityDialog({ open, onOpenChange }: Props) {
                       variant='destructive'
                       size='sm'
                       disabled={busy}
-                      onClick={() => void handleUnbind('wechat')}
+                      onClick={() => void handleUnbind()}
                     >
                       {t('Unlink WeChat')}
                     </Button>

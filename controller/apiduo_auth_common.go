@@ -31,6 +31,21 @@ var (
 	errResponseAlreadyWritten = errors.New("response already written")
 )
 
+// decodeSMSFlowPayload unmarshals a stored SMS flow payload and decrypts its phone number
+// into the in-memory-only PhoneE164 field. Use this at EVERY read site of SMS flow payloads.
+func decodeSMSFlowPayload(raw string) (smsFlowPayload, error) {
+	var p smsFlowPayload
+	if common.Unmarshal([]byte(raw), &p) != nil {
+		return p, errAuthFlowBad
+	}
+	phoneE164, err := model.DecryptAuthFlowSecret(p.PhoneCipher)
+	if err != nil || phoneE164 == "" {
+		return p, errAuthFlowBad
+	}
+	p.PhoneE164 = phoneE164
+	return p, nil
+}
+
 func recordSMSFlowFailedAttempt(rawToken string, match model.AuthFlowMatch, currentPayload string, maxAttempts int) (int, bool) {
 	cur := currentPayload
 	for range 4 {
@@ -308,6 +323,9 @@ func ApiduoPhoneAuthPreflight() error {
 	if strings.TrimSpace(common.SessionSecret) == "" {
 		return errors.New("SESSION_SECRET must be explicitly configured")
 	}
+	if strings.TrimSpace(os.Getenv("APIDUO_PHONE_PEPPER")) == "" {
+		return errors.New("APIDUO_PHONE_PEPPER is required when phone or WeChat login is enabled")
+	}
 	if cfg.SMSEnabled {
 		if !common.RedisEnabled || common.RDB == nil {
 			return errors.New("SMS login requires REDIS_CONN_STRING (Redis enabled)")
@@ -330,7 +348,10 @@ func ApiduoPhoneAuthPreflight() error {
 // ─────────────────────────────────────────────────────────────────────────────
 
 type smsFlowPayload struct {
-	PhoneE164        string `json:"phone_e164"`
+	// PhoneCipher stores AES-256-GCM(base64) of E.164 so plaintext phone numbers never
+	// sit in auth_flows.payload. PhoneE164 is in-memory only (`json:"-"`).
+	PhoneCipher      string `json:"phone_cipher,omitempty"`
+	PhoneE164        string `json:"-"`
 	SubjectHash      string `json:"subject_hash"`
 	Gen              int64  `json:"gen"`
 	FailedAttempts   int    `json:"failed_attempts"`
@@ -399,7 +420,12 @@ func sendSMSFlowForScene(c *gin.Context, phoneE164, intent, cookiePrefix string,
 		release()
 		return "", "", err
 	}
-	meta.PhoneE164 = phoneE164
+	cipherPhone, err := model.EncryptAuthFlowSecret(phoneE164)
+	if err != nil {
+		release()
+		return "", "", err
+	}
+	meta.PhoneCipher = cipherPhone
 	meta.SubjectHash = model.MobileSubjectHash(phoneE164)
 	meta.Gen = gen
 	meta.FailedAttempts = 0
@@ -488,19 +514,23 @@ func verifySMSFlowShared(c *gin.Context, rawToken string, match model.AuthFlowMa
 		}
 		return nil, errAuthFlowBad
 	}
+	phoneE164, err := model.DecryptAuthFlowSecret(p.PhoneCipher)
+	if err != nil || phoneE164 == "" {
+		return nil, errAuthFlowBad
+	}
 	clientIP := c.ClientIP()
-	if service.IsSMSVerifySourceBlocked(p.PhoneE164, clientIP) {
+	if service.IsSMSVerifySourceBlocked(phoneE164, clientIP) {
 		return nil, service.ErrSMSTooFrequent
 	}
 	// Cloud verification first (3.5s timeout): transient cloud/network errors do NOT burn user attempts.
 	cctx, cancel := context.WithTimeout(c.Request.Context(), 3500*time.Millisecond)
-	res := service.CheckSMSVerificationCode(cctx, p.PhoneE164, code, p.SchemeName)
+	res := service.CheckSMSVerificationCode(cctx, phoneE164, code, p.SchemeName)
 	cancel()
 	if res.Err != nil {
 		return nil, common.NewMessage("SMS verification service temporarily unavailable. Please retry.")
 	}
 	if !res.Pass {
-		service.RecordSMSVerifyFailure(p.PhoneE164, clientIP)
+		service.RecordSMSVerifyFailure(phoneE164, clientIP)
 		attempts, exhausted := recordSMSFlowFailedAttempt(rawToken, match, flow.Payload, 5)
 		if exhausted || attempts >= 5 {
 			model.MarkAuthFlowConsumedBestEffort(rawToken, match.Purpose)
@@ -515,12 +545,14 @@ func verifySMSFlowShared(c *gin.Context, rawToken string, match model.AuthFlowMa
 		return nil, errResponseAlreadyWritten
 	}
 	// Re-check generation right before business transaction to close the TOCTOU window.
-	latestGen, err := service.GetSMSGeneration(context.Background(), p.PurposeKey, p.PhoneE164)
+	latestGen, err := service.GetSMSGeneration(context.Background(), p.PurposeKey, phoneE164)
 	if err != nil || latestGen != p.Gen {
 		model.MarkAuthFlowConsumedBestEffort(rawToken, match.Purpose)
 		return nil, errAuthFlowBad
 	}
-	service.ClearSMSVerifyFailures(p.PhoneE164, clientIP)
+	service.ClearSMSVerifyFailures(phoneE164, clientIP)
+	p.PhoneE164 = phoneE164
+	p.SubjectHash = model.MobileSubjectHash(phoneE164)
 	return &p, nil
 }
 
