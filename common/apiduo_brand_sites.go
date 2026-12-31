@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -178,27 +179,45 @@ func TrustedBrandOriginSet() map[string]bool {
 }
 
 // PhoneAuthSettings holds runtime-tunable anti-abuse parameters persisted under an apiduo option key.
+//
+// Switch layering (cost-control model: "WeChat first, phone as anchor"):
+//   - SMSEnabled ("sms_enabled"): SMS infrastructure master switch (requires PNVS credentials).
+//     Controls non-anonymous SMS too (WeChat phone binding, session bind/rebind, step-up, device SMS).
+//     Turn this off only to cut ALL SMS cost (e.g. abuse emergency).
+//   - WechatEnabled ("wechat_enabled"): WeChat QR login switch (requires WeChat credentials).
+//   - WechatBindPhoneEnabled ("wechat_bind_phone_enabled"): post-WeChat phone binding / verification.
+//     Users must have passed real WeChat OAuth (pending ticket from handoff) to send bind SMS.
+//   - AnonymousPhoneLoginEnabled ("anonymous_phone_login_enabled"): anonymous /sms/send + /sms/verify
+//     direct phone login/registration. Defaults to FALSE so bots cannot burn SMS without a WeChat identity.
+//   - BlockVirtualPrefixes ("block_virtual_prefixes"): block MVNO / high-abuse prefix segments
+//     (3-digit national segment like "170" or 7-digit prefix like "1701234"). Empty by default.
 type PhoneAuthSettings struct {
-	SMSEnabled             bool `json:"sms_enabled"`
-	WechatEnabled          bool `json:"wechat_enabled"`
-	MobileRegisterEnabled  bool `json:"mobile_register_enabled"`
-	ResendCooldownSeconds  int  `json:"resend_cooldown_seconds"`
-	DailyPerPhoneLimit     int  `json:"daily_per_phone_limit"`
-	DailyGlobalBudgetCount int  `json:"daily_global_budget_count"`
-	DormantDaysThreshold   int  `json:"dormant_days_threshold"`
-	NewDeviceSMSRequired   bool `json:"new_device_sms_required"`
+	SMSEnabled                 bool     `json:"sms_enabled"`
+	WechatEnabled              bool     `json:"wechat_enabled"`
+	WechatBindPhoneEnabled     bool     `json:"wechat_bind_phone_enabled"`
+	AnonymousPhoneLoginEnabled bool     `json:"anonymous_phone_login_enabled"`
+	BlockVirtualPrefixes       []string `json:"block_virtual_prefixes,omitempty"`
+	MobileRegisterEnabled      bool     `json:"mobile_register_enabled"`
+	ResendCooldownSeconds      int      `json:"resend_cooldown_seconds"`
+	DailyPerPhoneLimit         int      `json:"daily_per_phone_limit"`
+	DailyGlobalBudgetCount     int      `json:"daily_global_budget_count"`
+	DormantDaysThreshold       int      `json:"dormant_days_threshold"`
+	NewDeviceSMSRequired       bool     `json:"new_device_sms_required"`
 }
 
 func DefaultPhoneAuthSettings() PhoneAuthSettings {
 	return PhoneAuthSettings{
-		SMSEnabled:             true,
-		WechatEnabled:          true,
-		MobileRegisterEnabled:  true,
-		ResendCooldownSeconds:  60,
-		DailyPerPhoneLimit:     10,
-		DailyGlobalBudgetCount: 2000,
-		DormantDaysThreshold:   90,
-		NewDeviceSMSRequired:   true,
+		SMSEnabled:                 true,
+		WechatEnabled:              true,
+		WechatBindPhoneEnabled:     true,
+		AnonymousPhoneLoginEnabled: false,
+		BlockVirtualPrefixes:       nil,
+		MobileRegisterEnabled:      true,
+		ResendCooldownSeconds:      60,
+		DailyPerPhoneLimit:         10,
+		DailyGlobalBudgetCount:     2000,
+		DormantDaysThreshold:       90,
+		NewDeviceSMSRequired:       true,
 	}
 }
 
@@ -283,4 +302,35 @@ func PhoneDormantCutoffUnix(days int) int64 {
 		days = 90
 	}
 	return time.Now().Add(-time.Duration(days) * 24 * time.Hour).Unix()
+}
+
+// NormalizeBlockedPhonePrefixes validates, splits (comma/space separated), deduplicates and sorts
+// national mobile prefixes (3-7 digits starting with 1, matching +86 national numbers).
+func NormalizeBlockedPhonePrefixes(raw []string) ([]string, error) {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		for _, tok := range strings.FieldsFunc(item, func(r rune) bool {
+			return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == ';' || r == '、'
+		}) {
+			p := strings.TrimSpace(tok)
+			if len(p) < 3 || len(p) > 7 || p[0] != '1' {
+				return nil, fmt.Errorf("invalid phone prefix %q: must be 3-7 digits starting with 1 (e.g. 170 or 1701234)", p)
+			}
+			for i := 0; i < len(p); i++ {
+				if p[i] < '0' || p[i] > '9' {
+					return nil, fmt.Errorf("invalid phone prefix %q: digits only", p)
+				}
+			}
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	if len(out) > 128 {
+		return nil, fmt.Errorf("too many blocked phone prefixes (max 128)")
+	}
+	sort.Strings(out)
+	return out, nil
 }

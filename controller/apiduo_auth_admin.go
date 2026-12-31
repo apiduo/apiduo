@@ -2,9 +2,13 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -51,9 +55,36 @@ func commonMaskSecret(s string) string {
 }
 
 func ApiduoAdminAuthConfigUpdate(c *gin.Context) {
-	var cfg common.PhoneAuthSettings
-	if !strictAuthJSON(c, &cfg) {
+	// Merge-patch semantics: start from stored raw settings (or defaults) and overlay fields
+	// present in the request. Prevents old cached admin UI bundles from clobbering newly added
+	// switches (e.g. anonymous_phone_login_enabled=false reverting to a default) on partial save.
+	refreshPhoneAuthSettings()
+	cfg := common.GetPhoneAuthAdminSettings()
+	if raw := cfgRaw(); strings.TrimSpace(raw) != "" {
+		_ = common.Unmarshal([]byte(raw), &cfg)
+	}
+	rawBody, ok := readStrictAuthRawBody(c)
+	if !ok {
 		return
+	}
+	var patch map[string]json.RawMessage
+	if err := common.Unmarshal(rawBody, &patch); err != nil || len(patch) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid JSON object body"})
+		return
+	}
+	if baseJSON, mErr := common.Marshal(cfg); mErr == nil {
+		var merged map[string]json.RawMessage
+		if common.Unmarshal(baseJSON, &merged) == nil {
+			for k, v := range patch {
+				merged[k] = v
+			}
+			if nb, mErr2 := common.Marshal(merged); mErr2 == nil {
+				if uErr := common.Unmarshal(nb, &cfg); uErr != nil {
+					common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid field type"))
+					return
+				}
+			}
+		}
 	}
 	if cfg.ResendCooldownSeconds < 10 || cfg.ResendCooldownSeconds > 600 {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("resend_cooldown_seconds must be between 10 and 600"))
@@ -71,13 +102,17 @@ func ApiduoAdminAuthConfigUpdate(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("dormant_days_threshold must be between 1 and 3650"))
 		return
 	}
+	normPrefixes, err := common.NormalizeBlockedPhonePrefixes(cfg.BlockVirtualPrefixes)
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(err.Error()))
+		return
+	}
+	cfg.BlockVirtualPrefixes = normPrefixes
 	b, err := common.Marshal(cfg)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	// Do not allow admin API to set SMSEnabled/WechatEnabled while sandbox holds them open artificially;
-	// runtime credential gating still applies in GetPhoneAuthSettings.
 	_, err = model.MutateOption(apiduoPhoneOptionKey, func(current string) (string, error) {
 		return string(b), nil
 	})
@@ -87,6 +122,31 @@ func ApiduoAdminAuthConfigUpdate(c *gin.Context) {
 	}
 	refreshPhoneAuthSettings()
 	writeAuthFlowSuccess(c, common.GetPhoneAuthAdminSettings())
+}
+
+func cfgRaw() string {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	return common.OptionMap[apiduoPhoneOptionKey]
+}
+
+func readStrictAuthRawBody(c *gin.Context) ([]byte, bool) {
+	ct := c.GetHeader("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil || mediaType != "application/json" {
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"success": false, "message": "Content-Type must be application/json"})
+		return nil, false
+	}
+	if !checkAuthOrigin(c) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Origin not allowed"})
+		return nil, false
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, phoneMaxBodyBytes))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid body"})
+		return nil, false
+	}
+	return raw, true
 }
 
 // adminMobileBindingType encodes a phone blind-index prefix into BindingType.

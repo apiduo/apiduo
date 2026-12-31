@@ -36,10 +36,13 @@ const (
 var (
 	ErrSMSTooFrequent     = errors.New("发送过于频繁，请稍后再试")
 	ErrSMSDailyLimit      = errors.New("今日验证码使用次数已达上限，请明日再试或使用密码登录")
-	ErrSMSBudgetExhausted = errors.New("今日短信验证码额度已用完，请使用密码登录或明日再试")
+	ErrSMSBudgetExhausted = errors.New("今日短信验证码额度已用完，请使用微信扫码或密码登录，或明日再试")
 	ErrSMSAuthUnavailable = errors.New("短信服务暂时不可用，请稍后重试")
 	ErrCaptchaRejected    = errors.New("人机验证未通过，请重试")
 	ErrPowRequired        = errors.New("需要完成额外安全校验")
+	ErrPhonePrefixBlocked = errors.New("该号段暂不支持接收验证码，请使用常用运营商手机号或微信扫码登录")
+	ErrWechatBindSMSQuota = errors.New("本次微信绑定可发送的验证码次数已达上限，请重新扫码后再试")
+	ErrPhoneSceneDisabled = errors.New("当前登录方式未开放，请使用微信扫码或密码登录")
 )
 
 // PhoneHashForRateLimit computes a keyed hash for rate-limit keys (no raw phone in Redis keys).
@@ -96,39 +99,39 @@ func incrSMSGeneration(ctx context.Context, purposeKey, phoneHash string) (int64
 // Atomic SMS rate-limit + budget + cooldown reservation (Redis Lua)
 // ─────────────────────────────────────────────────────────────────────────────
 
-// luaReserveSMSReservation checks & atomically reserves:
+// luaReserveSMS checks & atomically reserves:
 // KEYS[1] = phone cooldown key (SET NX EX cooldownSec)
-// KEYS[2] = phone daily counter key (INCR + EXPIREAT midnight+1d)
-// KEYS[3] = global daily counter key (INCR + EXPIREAT midnight+1d)
+// KEYS[2] = phone daily counter key (INCR + EXPIRE 86400)
+// KEYS[3] = global daily counter key (INCR + EXPIRE 86400)
 // KEYS[4] = ip(/64) hourly counter key (INCR + EXPIRE 3600)
-// Returns {statusCode, retryAfterSec}
+// Returns {statusCode, retryAfterSec, globalDailyCountAfter}
 // statusCode: 1 ok, 2 cooldown, 3 phone daily limit, 4 global budget, 5 ip hourly limit.
 const luaReserveSMS = `
 if redis.call('EXISTS', KEYS[1]) == 1 then
   local ttl = redis.call('TTL', KEYS[1])
   if ttl < 0 then ttl = 60 end
-  return {2, ttl}
+  return {2, ttl, 0}
 end
 local g = tonumber(redis.call('GET', KEYS[3]) or '0')
 if g >= tonumber(ARGV[3]) then
-  return {4, 3600}
+  return {4, 3600, g}
 end
 local p = tonumber(redis.call('GET', KEYS[2]) or '0')
 if p >= tonumber(ARGV[2]) then
-  return {3, 3600}
+  return {3, 3600, g}
 end
 local ipn = tonumber(redis.call('GET', KEYS[4]) or '0')
 if ipn >= tonumber(ARGV[4]) then
-  return {5, 1800}
+  return {5, 1800, g}
 end
 redis.call('SET', KEYS[1], '1', 'NX', 'EX', tonumber(ARGV[1]))
 redis.call('INCR', KEYS[2])
 redis.call('EXPIRE', KEYS[2], 86400)
-redis.call('INCR', KEYS[3])
+local gn = redis.call('INCR', KEYS[3])
 redis.call('EXPIRE', KEYS[3], 86400)
 redis.call('INCR', KEYS[4])
 redis.call('EXPIRE', KEYS[4], 3600)
-return {1, tonumber(ARGV[1])}
+return {1, tonumber(ARGV[1]), gn}
 `
 
 type smsReservation struct {
@@ -136,7 +139,79 @@ type smsReservation struct {
 	reserved    bool
 }
 
-func reserveSMSSendQuota(ctx context.Context, phoneE164, schemeName, clientIP string, bypassCooldown bool) (*smsReservation, error) {
+// IsPhonePrefixBlocked checks normalized +86 E.164 number national part against admin prefixes.
+func IsPhonePrefixBlocked(phoneE164 string, prefixes []string) bool {
+	if len(prefixes) == 0 || !strings.HasPrefix(phoneE164, "+86") {
+		return false
+	}
+	nat := phoneE164[3:]
+	for _, p := range prefixes {
+		if p != "" && strings.HasPrefix(nat, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsPoWFallbackActive reports (cached 15s per instance) whether recent SMS captcha verification
+// fell back to PoW (either SceneId missing or Aliyun captcha degraded).
+func IsPoWFallbackActive(ctx context.Context) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	powStateCacheMu.RLock()
+	if time.Now().Before(powStateCacheExp) {
+		v := powStateCacheVal
+		powStateCacheMu.RUnlock()
+		return v
+	}
+	powStateCacheMu.RUnlock()
+	if !common.RedisEnabled || common.RDB == nil {
+		return false
+	}
+	cctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	n, err := common.RDB.Exists(cctx, powActiveRedisKey()).Result()
+	cancel()
+	powStateCacheMu.Lock()
+	powStateCacheVal = err == nil && n > 0
+	powStateCacheExp = time.Now().Add(15 * time.Second)
+	powStateCacheMu.Unlock()
+	return err == nil && n > 0
+}
+
+var (
+	powStateCacheMu  sync.RWMutex
+	powStateCacheVal bool
+	powStateCacheExp time.Time
+)
+
+func powActiveRedisKey() string {
+	return "captcha:pow_active:" + time.Now().Format("2006010215")
+}
+
+func markPoWFallbackActive(ctx context.Context) {
+	if !common.RedisEnabled || common.RDB == nil {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, time.Second)
+	_ = common.RDB.Set(cctx, powActiveRedisKey(), "1", 2*time.Hour).Err()
+	cancel()
+	powStateCacheMu.Lock()
+	powStateCacheVal = true
+	powStateCacheExp = time.Now().Add(15 * time.Second)
+	powStateCacheMu.Unlock()
+}
+
+// SMSIPHourlyLimit returns per-IP(/64) hourly SMS send cap: 20 normally, 5 in PoW fallback mode
+// (tightened anti-bot while Captcha 2.0 is unconfigured or degraded).
+func SMSIPHourlyLimit(ctx context.Context) int {
+	if IsPoWFallbackActive(ctx) {
+		return 5
+	}
+	return 20
+}
+
+func reserveSMSSendQuota(ctx context.Context, phoneE164, schemeName, clientIP string, ipLimit ...int) (*smsReservation, error) {
 	if !common.RedisEnabled || common.RDB == nil {
 		return nil, ErrSMSAuthUnavailable
 	}
@@ -156,42 +231,77 @@ func reserveSMSSendQuota(ctx context.Context, phoneE164, schemeName, clientIP st
 	globalDayKey := "sms:day:global:" + day
 	ipHourKey := "sms:hour:ip:" + day + ":" + ipKey
 
-	ipLimit := 20
-	if !bypassCooldown {
-		// Normal path: full atomic reservation
-		res, err := common.RDB.Eval(ctx, luaReserveSMS,
-			[]string{cooldownKey, phoneDayKey, globalDayKey, ipHourKey},
-			cooldownSec, cfg.DailyPerPhoneLimit, cfg.DailyGlobalBudgetCount, ipLimit).Result()
-		if err != nil {
-			common.SysError("SMS rate limit Redis error (fail-closed): " + err.Error())
-			return nil, ErrSMSAuthUnavailable
-		}
-		arr, ok := res.([]any)
-		if !ok || len(arr) != 2 {
-			return nil, ErrSMSAuthUnavailable
-		}
-		code, _ := toInt64(arr[0])
-		switch code {
-		case 1:
-			return &smsReservation{cooldownKey: cooldownKey, reserved: true}, nil
-		case 2:
-			return nil, ErrSMSTooFrequent
-		case 3:
-			return nil, ErrSMSDailyLimit
-		case 4:
-			go NotifySMSBudgetAlert()
-			return nil, ErrSMSBudgetExhausted
-		case 5:
-			return nil, ErrSMSTooFrequent
-		}
-		return nil, ErrSMSAuthUnavailable
+	limit := 20
+	if len(ipLimit) > 0 && ipLimit[0] > 0 {
+		limit = ipLimit[0]
 	}
-
-	// Step-up / protected flows: cooldown is still enforced globally per phone unless bypass allowed,
-	// here we still use the same reservation with cooldown to prevent any cross-endpoint SMS bombing.
+	budget := cfg.DailyGlobalBudgetCount
 	res, err := common.RDB.Eval(ctx, luaReserveSMS,
 		[]string{cooldownKey, phoneDayKey, globalDayKey, ipHourKey},
-		cooldownSec, cfg.DailyPerPhoneLimit, cfg.DailyGlobalBudgetCount, ipLimit).Result()
+		cooldownSec, cfg.DailyPerPhoneLimit, budget, limit).Result()
+	if err != nil {
+		common.SysError("SMS rate limit Redis error (fail-closed): " + err.Error())
+		return nil, ErrSMSAuthUnavailable
+	}
+	arr, ok := res.([]any)
+	if !ok || len(arr) < 2 {
+		return nil, ErrSMSAuthUnavailable
+	}
+	code, _ := toInt64(arr[0])
+	switch code {
+	case 1:
+		var gn int64
+		if len(arr) >= 3 {
+			gn, _ = toInt64(arr[2])
+		}
+		if budget > 0 && gn >= int64(budget)*7/10 {
+			notifySMSBudgetThresholdOnce(ctx, day, gn, budget)
+		}
+		return &smsReservation{cooldownKey: cooldownKey, reserved: true}, nil
+	case 2:
+		return nil, ErrSMSTooFrequent
+	case 3:
+		return nil, ErrSMSDailyLimit
+	case 4:
+		go NotifySMSBudgetAlert()
+		return nil, ErrSMSBudgetExhausted
+	case 5:
+		return nil, ErrSMSTooFrequent
+	}
+	return nil, ErrSMSAuthUnavailable
+}
+
+// ReserveWechatPendingBindSMS enforces per-WeChat-pending-ticket anti-abuse:
+// cooldown per pending ticket and at most maxPerTicket (default 3) SMS sends per pending ticket
+// (regardless of how many different phone numbers the caller tries). Returns a release closure
+// that refunds the ticket counter if sending the SMS fails.
+func ReserveWechatPendingBindSMS(ctx context.Context, pendingID string, maxPerTicket int) (func(), error) {
+	if !common.RedisEnabled || common.RDB == nil {
+		return nil, ErrSMSAuthUnavailable
+	}
+	if maxPerTicket <= 0 {
+		maxPerTicket = 3
+	}
+	cooldownKey := "sms:wxpend:cd:" + pendingID
+	countKey := "sms:wxpend:cnt:" + pendingID
+	lua := `
+if redis.call('EXISTS', KEYS[1]) == 1 then
+  return {2, redis.call('TTL', KEYS[1])}
+end
+local c = tonumber(redis.call('GET', KEYS[2]) or '0')
+if c >= tonumber(ARGV[2]) then
+  return {3, 0}
+end
+redis.call('SET', KEYS[1], '1', 'EX', tonumber(ARGV[1]))
+local nc = redis.call('INCR', KEYS[2])
+redis.call('EXPIRE', KEYS[2], 1800)
+return {1, nc}
+`
+	cooldownSec := common.GetPhoneAuthSettings().ResendCooldownSeconds
+	if cooldownSec < 10 {
+		cooldownSec = 60
+	}
+	res, err := common.RDB.Eval(ctx, lua, []string{cooldownKey, countKey}, cooldownSec, maxPerTicket).Result()
 	if err != nil {
 		return nil, ErrSMSAuthUnavailable
 	}
@@ -200,10 +310,25 @@ func reserveSMSSendQuota(ctx context.Context, phoneE164, schemeName, clientIP st
 		return nil, ErrSMSAuthUnavailable
 	}
 	code, _ := toInt64(arr[0])
-	if code != 1 {
+	switch code {
+	case 2:
 		return nil, ErrSMSTooFrequent
+	case 3:
+		return nil, ErrWechatBindSMSQuota
+	case 1:
+		var used sync.Once
+		return func() {
+			used.Do(func() {
+				cctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				pipe := common.RDB.TxPipeline()
+				pipe.Del(cctx, cooldownKey)
+				pipe.Decr(cctx, countKey)
+				_, _ = pipe.Exec(cctx)
+				cancel()
+			})
+		}, nil
 	}
-	return &smsReservation{cooldownKey: cooldownKey, reserved: true}, nil
+	return nil, ErrSMSAuthUnavailable
 }
 
 func (r *smsReservation) release(ctx context.Context) {
@@ -301,6 +426,8 @@ func VerifyActionCaptcha(ctx context.Context, captchaParam, powToken, powNonce, 
 	sceneID := ResolveAuthCredentials().CaptchaSceneID
 	if sceneID == "" {
 		// Captcha 2.0 SceneId not configured: require PoW proof-of-work fallback (never bare send).
+		// Also flag fallback-active for 1h so IP hourly SMS limit tightens (20 -> 5) while bots only face PoW.
+		markPoWFallbackActive(ctx)
 		return verifyPoWFallback(ctx, powToken, powNonce, clientIP, ipPowDifficultyBits())
 	}
 	// Retry once on transient failure (1.5s per attempt budget).
@@ -340,6 +467,7 @@ func VerifyActionCaptcha(ctx context.Context, captchaParam, powToken, powNonce, 
 	if !degraded {
 		return ErrCaptchaRejected
 	}
+	markPoWFallbackActive(ctx)
 	common.SysError(fmt.Sprintf("Aliyun captcha unprotected/degraded (code=%s err=%v), entering PoW fallback mode", lastCode, lastErr))
 	go NotifySMSDegradedAlert(lastCode)
 	return verifyPoWFallback(ctx, powToken, powNonce, clientIP, ipPowDifficultyTightened())
@@ -356,17 +484,18 @@ func claimCertifyIDOnce(certifyID string) bool {
 }
 
 func ipPowDifficultyTightened() int {
-	return ipPowDifficultyBits()
+	return 22
 }
 
 func ipPowDifficultyBits() int {
-	// 16 bits averages ~65k SHA-256 hashes (<0.5s in browser JS/Worker) while still deterring naive spam.
-	return 16
+	// 20 bits averages ~1M SHA-256 hashes: ~0.5-1.5s in browser JS, ~0.5s per core native.
+	// (Old 16 bits took ~0.03s in native scripts and was effectively free for SMS bots.)
+	return 20
 }
 
-func verifyPoWFallback(ctx context.Context, powToken, powNonce, clientIP string, bits int) error {
-	// PoW token is self-contained HMAC-signed challenge bound to client IP prefix:
-	// format: base64url(challengeId|exp|ipKey) + "." + hex(HMAC)
+func verifyPoWFallback(ctx context.Context, powToken, powNonce, clientIP string, minBits int) error {
+	// PoW token is self-contained HMAC-signed challenge bound to client IP prefix AND signed difficulty:
+	// format: base64url(challengeId|exp|ipKey|bits) + "." + hex(HMAC)
 	parts := strings.Split(powToken, ".")
 	if len(parts) != 2 {
 		return ErrPowRequired
@@ -376,11 +505,15 @@ func verifyPoWFallback(ctx context.Context, powToken, powNonce, clientIP string,
 		return ErrPowRequired
 	}
 	fields := strings.Split(string(raw), "|")
-	if len(fields) != 3 || fields[2] != NormalizeClientIPKey(clientIP) {
+	if len(fields) != 4 || fields[2] != NormalizeClientIPKey(clientIP) {
 		return ErrPowRequired
 	}
 	exp, err := strconv.ParseInt(fields[1], 10, 64)
 	if err != nil || time.Now().Unix() > exp {
+		return ErrPowRequired
+	}
+	signedBits, err := strconv.Atoi(fields[3])
+	if err != nil || signedBits < 16 || signedBits > 32 {
 		return ErrPowRequired
 	}
 	key := []byte(osPhonePepper() + ":pow")
@@ -390,11 +523,16 @@ func verifyPoWFallback(ctx context.Context, powToken, powNonce, clientIP string,
 	if !hmac.Equal([]byte(expectedSig), []byte(parts[1])) {
 		return ErrPowRequired
 	}
-	// Verify PoW hash leading zero bits (use the requested difficulty parameter; challenge issuance
-	// returns the exact `bits` value to the client so they stay in sync).
-	_ = bits
+	// Enforce difficulty embedded in HMAC payload: caller passes the minimum difficulty
+	// required for its flow (20 for unconfigured SceneId, 22 for degraded captcha fallback).
+	if minBits > 0 && signedBits < minBits {
+		return ErrPowRequired
+	}
+	if powNonce == "" || len(powNonce) > 32 {
+		return ErrPowRequired
+	}
 	digest := sha256.Sum256([]byte(string(raw) + ":" + powNonce))
-	if !hasLeadingZeroBits(digest[:], ipPowDifficultyBits()) {
+	if !hasLeadingZeroBits(digest[:], signedBits) {
 		return ErrPowRequired
 	}
 	// Atomically burn the challenge id in Redis so one PoW solution cannot be reused for SMS bombing.
@@ -425,15 +563,22 @@ func hasLeadingZeroBits(b []byte, bits int) bool {
 	return true
 }
 
-// IssuePoWForDegraded generates a signed PoW token + difficulty for frontend JS worker.
+// IssuePoWForDegraded generates a signed PoW token + difficulty for frontend JS solver.
+// Difficulty is tightened (22 bits) when Aliyun captcha is configured and degraded/unprotected,
+// and uses standard anti-bot PoW difficulty (20 bits) when SceneId is not configured at all.
 func IssuePoWForDegraded(clientIP string) (string, int, error) {
-	raw := fmt.Sprintf("%s|%d|%s", common.GetRandomString(16), time.Now().Add(5*time.Minute).Unix(), NormalizeClientIPKey(clientIP))
+	bits := ipPowDifficultyBits()
+	if ResolveAuthCredentials().CaptchaSceneID != "" {
+		// When Captcha 2.0 is configured, a PoW challenge is only issued on explicit degraded fallback -> tightened.
+		bits = ipPowDifficultyTightened()
+	}
+	raw := fmt.Sprintf("%s|%d|%s|%d", common.GetRandomString(16), time.Now().Add(5*time.Minute).Unix(), NormalizeClientIPKey(clientIP), bits)
 	key := []byte(osPhonePepper() + ":pow")
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(raw))
 	sig := hex.EncodeToString(mac.Sum(nil))
 	token := base64.RawURLEncoding.EncodeToString([]byte(raw)) + "." + sig
-	return token, ipPowDifficultyBits(), nil
+	return token, bits, nil
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -644,18 +789,97 @@ func WechatAppIDForContext(ctx context.Context) string {
 }
 
 // NotifySMSBudgetAlert / NotifySMSDegradedAlert reuse existing apiduo alert path (async best-effort).
+func currentGlobalSMSDailyCount(ctx context.Context) int64 {
+	if !common.RedisEnabled || common.RDB == nil {
+		return 0
+	}
+	cctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	n, err := common.RDB.Get(cctx, "sms:day:global:"+time.Now().Format("20060102")).Int64()
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func notifySMSBudgetThresholdOnce(ctx context.Context, day string, count int64, budget int) {
+	go sendSMSOpsAlertOnce("budget70:"+day, 6*time.Hour, fmt.Sprintf(
+		"[apiduo-cn Passport] 短信日用量已达预算 70%%：%d/%d 条（全局短信仍在发送，请关注是否存在异常刷量）",
+		count, budget))
+}
+
 func NotifySMSBudgetAlert() {
-	common.SysError("CRITICAL: SMS daily budget exhausted; anonymous SMS sending is now circuit-broken")
+	common.SysError("CRITICAL: SMS daily budget exhausted; SMS sending is now circuit-broken")
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	used := currentGlobalSMSDailyCount(ctx)
+	sendSMSOpsAlertOnce("budget100:"+time.Now().Format("20060102"), 2*time.Hour, fmt.Sprintf(
+		"[apiduo-cn Passport][CRITICAL] 今日短信预算已耗尽并触发熔断：已用 %d 条，全局预算 %d 条。后续所有验证码短信已停止发送（微信扫码与密码登录不受影响）。如需恢复请在后台调大预算或次日自动重置。",
+		used, common.GetPhoneAuthSettings().DailyGlobalBudgetCount))
 }
 
 func NotifySMSDegradedAlert(code string) {
 	common.SysError(fmt.Sprintf("WARN: Aliyun Captcha degraded/unprotected (code=%s); PoW fallback active", code))
+	sendSMSOpsAlertOnce("captcha_degraded:"+time.Now().Format("2006010215"), 2*time.Hour, fmt.Sprintf(
+		"[apiduo-cn Passport] 阿里云验证码 2.0 降级/免验（code=%s），已切换至高强度 PoW 兜底并将单 IP 每小时短信上限收紧至 5 条。",
+		code))
+}
+
+func sendSMSOpsAlertOnce(dedupKey string, ttl time.Duration, msg string) {
+	if common.RedisEnabled && common.RDB != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ok, err := common.RDB.SetNX(ctx, "sms:alert_sent:"+dedupKey, "1", ttl).Result()
+		cancel()
+		if err == nil && !ok {
+			return // already alerted within dedup window
+		}
+	}
+	wecomKey := strings.TrimSpace(os.Getenv("APIDUO_ALERT_WECOM_KEY"))
+	genericWebhook := strings.TrimSpace(os.Getenv("APIDUO_ALERT_WEBHOOK"))
+	if wecomKey == "" && genericWebhook == "" {
+		common.SysError("SMS ops alert has no APIDUO_ALERT_WECOM_KEY / APIDUO_ALERT_WEBHOOK configured: " + msg)
+		return
+	}
+	postJSON := func(rawURL string, body []byte) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, strings.NewReader(string(body)))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return fmt.Errorf("webhook HTTP %d", resp.StatusCode)
+		}
+		return nil
+	}
+	if wecomKey != "" {
+		b, _ := json.Marshal(map[string]any{
+			"msgtype": "text",
+			"text":    map[string]string{"content": msg},
+		})
+		if err := postJSON("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key="+url.QueryEscape(wecomKey), b); err != nil {
+			common.SysError("SMS ops WeCom alert delivery failed: " + err.Error())
+		}
+	}
+	if genericWebhook != "" {
+		b, _ := json.Marshal(map[string]string{"text": msg})
+		if err := postJSON(genericWebhook, b); err != nil {
+			common.SysError("SMS ops webhook alert delivery failed: " + err.Error())
+		}
+	}
 }
 
 // ReserveSMSQuota reserves global cooldown + per-phone daily + per-IP hourly + global budget.
 // Returned release closure cancels the cooldown if upstream cloud SMS send fails.
 func ReserveSMSQuota(ctx context.Context, phoneE164, schemeName, clientIP string) (func(), error) {
-	r, err := reserveSMSSendQuota(ctx, phoneE164, schemeName, clientIP, false)
+	r, err := reserveSMSSendQuota(ctx, phoneE164, schemeName, clientIP, SMSIPHourlyLimit(ctx))
 	if err != nil {
 		return nil, err
 	}

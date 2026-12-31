@@ -1836,3 +1836,12 @@ files	495
 blocks	2452
 added	28480
 deleted	8961
+
+# 2026-12-31 Passport 短信防作弊三开关解耦与过期票据小批清理预算：496/2453/28510/8963。
+# 唯一上游文件改动 model/auth_flow.go +1 块（1 块 <= 3）、+30/-2：DeleteExpiredAuthFlows 原本每小时以无 LIMIT
+# 带 OR 的单事务 DELETE 全表扫（50 万行实测 15.3s 大事务），必须在原入口改为按主键 keyset 2000 行/批（含 25s 上限 + 20ms 批间休眠），
+# 若另起清理函数不替换原函数则上游 service/auth_cleanup.go 仍每小时执行大 DELETE；函数签名与清理语义完全不变。其余全部改动位于 OWN 文件。
+files	496
+blocks	2453
+added	28510
+deleted	8963

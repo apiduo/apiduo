@@ -2092,6 +2092,22 @@
     "— submit a video job and get a task_id immediately": "動画ジョブを投入し、すぐに task_id を返す",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— 呼び出し側が Accept ヘッダーを送っていません。curl は既定で */* を送るので通りますが、他のツールでは Accept: application/json, text/event-stream を明示してください。",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— エラー本文がそのまま返ります。多いのは 3 つ：能力登録に有効なモデルが無い（models.list が 0 件）、トークンの残高不足かモデル制限、モデルの宣言範囲外のパラメータ（これはローカルで拒否され、課金されません）。",
-    "— the token is missing or dead. Check the space after Bearer.": "— トークンが無いか失効しています。Bearer の後の空白を確認してください。"
+    "— the token is missing or dead. Check the space after Bearer.": "— トークンが無いか失効しています。Bearer の後の空白を確認してください。",
+    "Allow anonymous phone SMS login": "匿名の電話番号SMS直接ログインを許可",
+    "Applies to new phone numbers completing WeChat phone binding (and anonymous SMS login when enabled). Does not affect global password registration.": "WeChatスキャン後の新規番号紐付け（および匿名SMSがONの場合は匿名SMS）による自動作成に適用されます。パスワード登録の全体設定には影響しません。",
+    "Bind or verify phone number after WeChat sign-in": "WeChatログイン後の電話番号の紐付け・確認",
+    "Blocked mobile number prefixes (optional)": "ブロックする電話番号の接頭辞（任意）",
+    "Comma-separated 3-7 digit prefixes after country code +86 (e.g. 170 blocks 170xxxx). Leave empty to allow all mobile numbers. Blocks anonymous login, WeChat binding and rebind SMS.": "+86以降の3〜7桁の接頭辞をカンマ区切りで指定（例: 170 は 170xxxx をブロック）。空欄ですべて許可。管理者のテストSMSを除く全送信に適用されます。",
+    "Controls SMS infrastructure (requires PNVS credentials). Turn off to cut ALL SMS costs in an emergency — even WeChat phone binding and signed-in phone changes will stop sending SMS.": "SMS基盤の総スイッチです（PNVS資格情報が必要）。緊急時のみOFFにしてください。WeChat紐付けやログイン中の番号変更を含む全SMS送信が即座に停止します。",
+    "High SMS abuse risk · Off by default": "SMS悪用リスク高 · 初期値OFF",
+    "Only users who completed real WeChat OAuth can send binding SMS. Each WeChat QR session can send at most 3 SMS messages total. New phone numbers link to the WeChat identity and create an account.": "実際のWeChat OAuth認証を完了したユーザーのみ紐付けSMSを送信できます。1回のQRスキャンセッションにつき最大3通まで送信可能です。未登録の番号はWeChatに紐づき、アカウントが作成されます。",
+    "Phone binding after WeChat sign-in is currently disabled. Only WeChat accounts already linked to an account can sign in.": "現在、WeChat後の電話番号紐付けは無効です。すでにWeChatを紐付け済みのアカウントのみQRログインできます。",
+    "Recommended primary": "推奨メイン入口",
+    "SMS channel & account security": "SMSチャネルとアカウントセキュリティ",
+    "SMS channel master switch (service messages)": "SMSマスタースイッチ（緊急停止）",
+    "Sign in / Register with WeChat": "WeChatでログイン / 登録",
+    "WeChat sign-in is free and secure. First-time WeChat users will be guided to bind a phone number to protect account recovery.": "WeChatログインは無料で安全です。初めてのWeChatログイン時は、アカウント復旧用の電話番号の紐付けをご案内します。",
+    "WeChat-first login switches": "WeChat優先ログインの切り替え",
+    "When off, POST /sms/send and /sms/verify reject anonymous phone login and outstanding login flows stop working immediately. Signed-in bind/rebind and WeChat phone binding still work.": "OFFの場合、サーバーが匿名の /sms/send と /sms/verify を拒否し、発行済みのログインflowも即時失効します。ログイン済みの電話変更とWeChat後の電話紐付けは引き続き利用可能です。"
   }
 }

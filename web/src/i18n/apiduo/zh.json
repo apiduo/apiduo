@@ -2092,6 +2092,22 @@
     "— submit a video job and get a task_id immediately": "提交视频任务，立即返回 task_id",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— 调用方没发 Accept 头。curl 默认发 */*，照上面那条能过；别的工具得自己加 Accept: application/json, text/event-stream。",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— 错误原文会带回来。最常见三种：能力注册里没有启用的模型（models.list 返回 0）、令牌额度不足或限了模型、参数超出该模型的声明（这种本地就拒了，不计费）。",
-    "— the token is missing or dead. Check the space after Bearer.": "— 令牌没带上或已失效，看看 Bearer 后面有没有空格。"
+    "— the token is missing or dead. Check the space after Bearer.": "— 令牌没带上或已失效，看看 Bearer 后面有没有空格。",
+    "Allow anonymous phone SMS login": "开放匿名手机号短信直接登录",
+    "Applies to new phone numbers completing WeChat phone binding (and anonymous SMS login when enabled). Does not affect global password registration.": "作用于「微信扫码后绑定新手机号」自动建号（匿名短信开启时也生效），不影响系统密码注册总开关。",
+    "Bind or verify phone number after WeChat sign-in": "微信登录后绑定 / 补绑手机号",
+    "Blocked mobile number prefixes (optional)": "拦截手机号段前缀（可选）",
+    "Comma-separated 3-7 digit prefixes after country code +86 (e.g. 170 blocks 170xxxx). Leave empty to allow all mobile numbers. Blocks anonymous login, WeChat binding and rebind SMS.": "用英文逗号分隔，填写去掉 +86 后的 3–7 位号段前缀（如 170 即拦截 170xxxx 号段）。留空不拦截。对所有短信发码场景生效（超管测试短信除外）。",
+    "Controls SMS infrastructure (requires PNVS credentials). Turn off to cut ALL SMS costs in an emergency — even WeChat phone binding and signed-in phone changes will stop sending SMS.": "控制短信基础设施（需已配置 PNVS 凭据）。仅在紧急止损时关闭：关闭后所有短信（含微信补绑与已登录换绑）立即停止发送。日常防刷请用上面三条独立开关。",
+    "High SMS abuse risk · Off by default": "高接码风险 · 默认关闭",
+    "Only users who completed real WeChat OAuth can send binding SMS. Each WeChat QR session can send at most 3 SMS messages total. New phone numbers link to the WeChat identity and create an account.": "只有通过真实微信 OAuth 授权的用户才能触发补绑短信；单次微信扫码会话累计最多发送 3 条短信。新手机号将绑定到该微信身份并自动创建账号。",
+    "Phone binding after WeChat sign-in is currently disabled. Only WeChat accounts already linked to an account can sign in.": "当前未开放微信后补绑手机号，仅已绑定过微信的账号可直接扫码登录。",
+    "Recommended primary": "推荐主入口",
+    "SMS channel & account security": "短信通道与账号安全",
+    "SMS channel master switch (service messages)": "短信服务总开关（紧急止血闸）",
+    "Sign in / Register with WeChat": "微信扫码登录 / 注册",
+    "WeChat sign-in is free and secure. First-time WeChat users will be guided to bind a phone number to protect account recovery.": "微信扫码免费安全登录；首次使用微信登录将引导绑定手机号，防止微信异常后无法找回账号。",
+    "WeChat-first login switches": "微信优先登录开关",
+    "When off, POST /sms/send and /sms/verify reject anonymous phone login and outstanding login flows stop working immediately. Signed-in bind/rebind and WeChat phone binding still work.": "关闭后，服务端直接拒绝匿名 /sms/send 与 /sms/verify，已发出的登录票据也立即失效；已登录用户的换绑手机号与微信后补绑手机号不受影响。"
   }
 }

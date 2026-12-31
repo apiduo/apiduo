@@ -2092,6 +2092,22 @@
     "— submit a video job and get a task_id immediately": "— отправить задачу на видео и сразу получить task_id",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— вызывающая сторона не отправила заголовок Accept. curl по умолчанию шлёт */* и проходит; остальным инструментам нужно указать Accept: application/json, text/event-stream.",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— текст ошибки возвращается как есть. Чаще всего: в реестре нет включённых моделей (models.list возвращает 0), не хватает квоты или на токене ограничение по моделям, либо параметр вне объявленного диапазона (такой запрос отклоняется локально и не тарифицируется).",
-    "— the token is missing or dead. Check the space after Bearer.": "— токен не передан или недействителен. Проверьте пробел после Bearer."
+    "— the token is missing or dead. Check the space after Bearer.": "— токен не передан или недействителен. Проверьте пробел после Bearer.",
+    "Allow anonymous phone SMS login": "Разрешить анонимный вход по SMS без WeChat",
+    "Applies to new phone numbers completing WeChat phone binding (and anonymous SMS login when enabled). Does not affect global password registration.": "Применяется к новым номерам при привязке после сканирования WeChat (и к анонимному SMS-входу, если он включён). Не влияет на общую регистрацию по паролю.",
+    "Bind or verify phone number after WeChat sign-in": "Привязка / проверка телефона после входа в WeChat",
+    "Blocked mobile number prefixes (optional)": "Блокируемые префиксы номеров (необязательно)",
+    "Comma-separated 3-7 digit prefixes after country code +86 (e.g. 170 blocks 170xxxx). Leave empty to allow all mobile numbers. Blocks anonymous login, WeChat binding and rebind SMS.": "Префиксы из 3–7 цифр после +86 через запятую (например, 170 блокирует 170xxxx). Пусто — без ограничений. Действует на все пользовательские отправки SMS (кроме тестовых админом).",
+    "Controls SMS infrastructure (requires PNVS credentials). Turn off to cut ALL SMS costs in an emergency — even WeChat phone binding and signed-in phone changes will stop sending SMS.": "Управляет инфраструктурой SMS (требует ключи PNVS). Отключайте только в аварийной ситуации: все SMS (привязка после WeChat и смена номера) немедленно прекращаются.",
+    "High SMS abuse risk · Off by default": "Высокий риск злоупотреблений · По умолчанию выкл.",
+    "Only users who completed real WeChat OAuth can send binding SMS. Each WeChat QR session can send at most 3 SMS messages total. New phone numbers link to the WeChat identity and create an account.": "SMS для привязки отправляется только после реального OAuth WeChat. Одна сессия сканирования QR WeChat может отправить не более 3 SMS. Новый номер привязывается к WeChat и создаёт аккаунт.",
+    "Phone binding after WeChat sign-in is currently disabled. Only WeChat accounts already linked to an account can sign in.": "Привязка телефона после WeChat сейчас отключена. Войти по QR могут только аккаунты, уже привязанные к WeChat.",
+    "Recommended primary": "Рекомендуемый основной",
+    "SMS channel & account security": "SMS-канал и безопасность аккаунта",
+    "SMS channel master switch (service messages)": "Общий выключатель SMS (аварийный стоп)",
+    "Sign in / Register with WeChat": "Вход / Регистрация через WeChat",
+    "WeChat sign-in is free and secure. First-time WeChat users will be guided to bind a phone number to protect account recovery.": "Вход через WeChat бесплатный и безопасный. При первом входе мы предложим привязать номер телефона для восстановления доступа.",
+    "WeChat-first login switches": "Переключатели входа через WeChat (приоритет)",
+    "When off, POST /sms/send and /sms/verify reject anonymous phone login and outstanding login flows stop working immediately. Signed-in bind/rebind and WeChat phone binding still work.": "В выключенном состоянии /sms/send и /sms/verify отклоняют анонимный вход, а ранее выданные потоки сразу перестают работать. Смена номера авторизованным пользователем и привязка после WeChat продолжают работать."
   }
 }

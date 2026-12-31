@@ -82,8 +82,18 @@ func setupApiduoAuthTestEnv(t *testing.T) (*gorm.DB, *miniredis.Miniredis, *mock
 	t.Setenv("PNVS_SIGN_NAME", "test-sign")
 	t.Setenv("PNVS_TEMPLATE_CODE", "test-tpl")
 
+	common.OptionMapRWMutex.Lock()
+	prevOptionMap := common.OptionMap
+	common.OptionMap = map[string]string{
+		apiduoPhoneOptionKey: `{"sms_enabled":true,"wechat_enabled":true,"wechat_bind_phone_enabled":true,"anonymous_phone_login_enabled":true,"mobile_register_enabled":true,"resend_cooldown_seconds":60,"daily_per_phone_limit":10,"daily_global_budget_count":2000,"dormant_days_threshold":90,"new_device_sms_required":true}`,
+	}
+	common.OptionMapRWMutex.Unlock()
+	service.InvalidateAuthCredentialsCache()
+	common.ResetBrandSitesForTest()
+
 	cfg := common.DefaultPhoneAuthSettings()
 	cfg.SMSEnabled = true
+	cfg.AnonymousPhoneLoginEnabled = true
 	common.SetPhoneAuthSettings(cfg)
 
 	t.Cleanup(func() {
@@ -93,8 +103,35 @@ func setupApiduoAuthTestEnv(t *testing.T) (*gorm.DB, *miniredis.Miniredis, *mock
 		common.RDB = prevRDB
 		common.SessionSecret = prevSecret
 		service.SetSMSSenderForTest(nil)
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = prevOptionMap
+		common.OptionMapRWMutex.Unlock()
+		refreshPhoneAuthSettings()
+		service.InvalidateAuthCredentialsCache()
 	})
 	return db, mr, sender
+}
+
+// setPhoneAuthTestFlags writes explicit phone auth switch flags into OptionMap and refreshes cache.
+func setPhoneAuthTestFlags(t *testing.T, smsEnabled, wxBindPhoneEnabled, anonLoginEnabled bool) {
+	t.Helper()
+	cfg := common.GetPhoneAuthAdminSettings()
+	refreshPhoneAuthSettings()
+	cfg = common.GetPhoneAuthAdminSettings()
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}))
+	_, err := model.MutateOption(apiduoPhoneOptionKey, func(cur string) (string, error) {
+		c := cfg
+		if strings.TrimSpace(cur) != "" {
+			_ = common.Unmarshal([]byte(cur), &c)
+		}
+		c.SMSEnabled = smsEnabled
+		c.WechatBindPhoneEnabled = wxBindPhoneEnabled
+		c.AnonymousPhoneLoginEnabled = anonLoginEnabled
+		b, mErr := common.Marshal(c)
+		return string(b), mErr
+	})
+	require.NoError(t, err)
+	refreshPhoneAuthSettings()
 }
 
 func newApiduoAuthEngine() *gin.Engine {
@@ -399,6 +436,7 @@ func TestApiduoAuthStepUpPolicyNeverDowngradesTOTP(t *testing.T) {
 
 func TestApiduoAuthWechatBranchBNeverWritesBindingBeforeMFALogin(t *testing.T) {
 	_, _, _ = setupApiduoAuthTestEnv(t)
+	t.Setenv("WECHAT_OPEN_APP_ID", "wxappid")
 	e := newApiduoAuthEngine()
 
 	// Existing account A with mobile bound.
@@ -740,7 +778,7 @@ func TestApiduoAuthAdminConfigRoundTripDoesNotPolluteStoredToggles(t *testing.T)
 	}
 	defer common.SetPhoneAuthSettings(common.DefaultPhoneAuthSettings())
 
-	rawCfg := `{"sms_enabled":true,"wechat_enabled":true,"mobile_register_enabled":true,"resend_cooldown_seconds":60,"daily_per_phone_limit":10,"daily_global_budget_count":2000,"dormant_days_threshold":90,"new_device_sms_required":true}`
+	rawCfg := `{"sms_enabled":true,"wechat_enabled":true,"wechat_bind_phone_enabled":true,"anonymous_phone_login_enabled":false,"mobile_register_enabled":true,"resend_cooldown_seconds":60,"daily_per_phone_limit":10,"daily_global_budget_count":2000,"dormant_days_threshold":90,"new_device_sms_required":true}`
 	_, err := model.MutateOption(apiduoPhoneOptionKey, func(cur string) (string, error) { return rawCfg, nil })
 	require.NoError(t, err)
 	common.SetPhoneAuthSettings(common.DefaultPhoneAuthSettings())
@@ -783,6 +821,22 @@ func TestApiduoAuthAdminConfigRoundTripDoesNotPolluteStoredToggles(t *testing.T)
 	require.NoError(t, common.Unmarshal([]byte(storedOpt.Value), &afterReboot))
 	assert.True(t, afterReboot.SMSEnabled, "sms_enabled=true must survive GET->PUT round-trip even without PNVS creds")
 	assert.Equal(t, 45, afterReboot.ResendCooldownSeconds)
+	assert.False(t, afterReboot.AnonymousPhoneLoginEnabled, "stored anonymous_phone_login_enabled=false must never be flipped by round-trip PUT")
+
+	// Partial PUT from an older cached admin UI that does NOT send the new switch fields:
+	_, _ = model.MutateOption(apiduoPhoneOptionKey, func(cur string) (string, error) {
+		return `{"sms_enabled":true,"wechat_enabled":true,"wechat_bind_phone_enabled":true,"anonymous_phone_login_enabled":false,"resend_cooldown_seconds":45,"daily_per_phone_limit":10,"daily_global_budget_count":2000,"dormant_days_threshold":90}`, nil
+	})
+	reqLegacy := httptest.NewRequest(http.MethodPut, "/cfg", bytes.NewBufferString(`{"resend_cooldown_seconds":50}`))
+	reqLegacy.Header.Set("Content-Type", "application/json")
+	recLegacy := httptest.NewRecorder()
+	eg.ServeHTTP(recLegacy, reqLegacy)
+	require.Equal(t, http.StatusOK, recLegacy.Code, recLegacy.Body.String())
+	require.NoError(t, model.DB.Where("`key` = ?", apiduoPhoneOptionKey).First(&storedOpt).Error)
+	var legacyMerged common.PhoneAuthSettings
+	require.NoError(t, common.Unmarshal([]byte(storedOpt.Value), &legacyMerged))
+	assert.False(t, legacyMerged.AnonymousPhoneLoginEnabled, "partial PUT without field must preserve stored false")
+	assert.Equal(t, 50, legacyMerged.ResendCooldownSeconds)
 }
 
 func TestApiduoAuthSiteConfigMobileRegisterConsistentWithSelfUse(t *testing.T) {
@@ -1165,6 +1219,7 @@ func TestApiduoAuthMigrationNeverAutoMigratesLegacyTable(t *testing.T) {
 
 func TestApiduoWechatCompleteBindPhoneExplicitBranchMarkers(t *testing.T) {
 	_, _, sender := setupApiduoAuthTestEnv(t)
+	t.Setenv("WECHAT_OPEN_APP_ID", "wxappid")
 	sender.pass = true
 	t.Setenv("WECHAT_OPEN_APP_ID", "wxappid_test")
 	e := gin.New()

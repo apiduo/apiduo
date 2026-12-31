@@ -28,6 +28,7 @@ export interface PhoneAuthSiteConfig {
   auth_methods: string[]
   mobile_register_enabled: boolean
   password_login_enabled: boolean
+  wechat_bind_phone_enabled?: boolean
   captcha_scene_id: string
   captcha_prefix?: string
   captcha_region?: string
@@ -484,6 +485,9 @@ export async function sendSessionPhoneSMS(
 export interface PhoneAuthAdminSettings {
   sms_enabled: boolean
   wechat_enabled: boolean
+  wechat_bind_phone_enabled: boolean
+  anonymous_phone_login_enabled: boolean
+  block_virtual_prefixes?: string[]
   mobile_register_enabled: boolean
   resend_cooldown_seconds: number
   daily_per_phone_limit: number

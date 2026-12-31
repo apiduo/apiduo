@@ -42,9 +42,12 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 		mobileReg = site.MobileRegisterEnabled && mobileReg
 		passwordLogin = site.PasswordLoginEnabled
 	}
-	smsAvailable := smsAvailableForRequest(c)
 	wechatAvailable := wechatAvailableForRequest(c)
-	if !smsAvailable {
+	anonymousSMSAvailable := anonymousPhoneLoginAvailableForRequest(c)
+	wechatBindPhoneAvailable := wechatBindPhoneAvailableForRequest(c)
+	// Mobile tab (anonymous SMS login) requires anonymous_phone_login_enabled; do NOT show
+	// a broken SMS login tab when only WeChat phone binding is enabled.
+	if !anonymousSMSAvailable {
 		authMethods = filterStrings(authMethods, "mobile")
 	}
 	if !wechatAvailable {
@@ -53,26 +56,27 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 	if !passwordLogin {
 		authMethods = filterStrings(authMethods, "password")
 	}
-	if len(authMethods) == 0 && !smsAvailable {
+	if len(authMethods) == 0 && !anonymousSMSAvailable {
 		authMethods = []string{}
 	}
 	captchaSceneID, captchaPrefix, captchaRegion := service.CaptchaPublicConfig()
 	sandboxMode := service.IsAuthSandboxContext(c.Request.Context())
 	captchaEnabled := captchaSceneID != "" && !sandboxMode
 	writeAuthFlowSuccess(c, gin.H{
-		"site_name":               siteName,
-		"logo":                    logo,
-		"icp_number":              icp,
-		"auth_methods":            authMethods,
-		"mobile_register_enabled": mobileReg && smsAvailable,
-		"password_login_enabled":  passwordLogin,
-		"captcha_scene_id":        captchaSceneID,
-		"captcha_prefix":          captchaPrefix,
-		"captcha_region":          captchaRegion,
-		"captcha_enabled":         captchaEnabled,
-		"sandbox_mode":            sandboxMode,
-		"resend_cooldown":         smsResendCooldownSeconds(),
-		"passkey_enabled":         system_setting.PasskeySettingsSnapshot().Enabled,
+		"site_name":                 siteName,
+		"logo":                      logo,
+		"icp_number":                icp,
+		"auth_methods":              authMethods,
+		"mobile_register_enabled":   mobileReg && anonymousSMSAvailable,
+		"password_login_enabled":    passwordLogin,
+		"wechat_bind_phone_enabled": wechatBindPhoneAvailable,
+		"captcha_scene_id":          captchaSceneID,
+		"captcha_prefix":            captchaPrefix,
+		"captcha_region":            captchaRegion,
+		"captcha_enabled":           captchaEnabled,
+		"sandbox_mode":              sandboxMode,
+		"resend_cooldown":           smsResendCooldownSeconds(),
+		"passkey_enabled":           system_setting.PasskeySettingsSnapshot().Enabled,
 	})
 }
 
@@ -180,18 +184,15 @@ func ApiduoAuthSMSSend(c *gin.Context) {
 		return
 	}
 	brandSite := common.FindBrandSiteByHost(c.Request.Host)
-	if brandSite != nil {
-		hasMobile := false
-		for _, m := range brandSite.AuthMethods {
-			if m == "mobile" {
-				hasMobile = true
-			}
-		}
-		if !hasMobile {
-			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("SMS login is not enabled on this site"))
-			return
-		}
+	if err := enforceSMSIntentPolicy(c, model.PhoneSceneLogin); err != nil {
+		writeAuthFlowError(c, err)
+		return
 	}
+	if service.IsPhonePrefixBlocked(phoneE164, common.GetPhoneAuthAdminSettings().BlockVirtualPrefixes) {
+		writeAuthFlowError(c, service.ErrPhonePrefixBlocked)
+		return
+	}
+	_ = brandSite
 	if err := service.VerifyActionCaptcha(c.Request.Context(), req.CaptchaParam, req.PowToken, req.PowNonce, c.ClientIP()); err != nil {
 		writeAuthFlowError(c, err)
 		return
@@ -230,6 +231,12 @@ func ApiduoAuthSMSVerify(c *gin.Context) {
 	}
 	if !validCookieID(req.FlowID) {
 		writeAuthFlowError(c, errAuthFlowBad)
+		return
+	}
+	// Re-check anonymous switch at verify time: turning off anonymous_phone_login_enabled must
+	// immediately refuse outstanding SMS flows too (not just new sends).
+	if err := enforceSMSIntentPolicy(c, model.PhoneSceneLogin); err != nil {
+		writeAuthFlowError(c, err)
 		return
 	}
 	rawToken := readApiduoCookie(c, "__Host-sms_flow_"+req.FlowID)
@@ -319,7 +326,7 @@ func ApiduoAuthSMSVerify(c *gin.Context) {
 	}
 
 	// Phone not registered: check registration allowed (post-verification so no pre-check enumeration).
-	if !isMobileRegistrationAllowed(brandSite) {
+	if !isMobileRegistrationAllowedForRequest(c, brandSite) {
 		model.MarkAuthFlowConsumedBestEffort(rawToken, model.AuthFlowPurposeApiduoSMS)
 		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Mobile registration is currently disabled"))
 		return
