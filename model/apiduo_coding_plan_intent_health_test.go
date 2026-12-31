@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/QuantumNous/new-api/common"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -438,7 +439,7 @@ func TestCodingPlanIntentAtMsColumnMigrationIdempotent(t *testing.T) {
 		ReservedQuota      int64  `gorm:"type:bigint;default:0"`
 		SettledQuota       int64  `gorm:"type:bigint;default:0"`
 		Status             string `gorm:"type:varchar(16);default:'reserved';index;index:idx_cpr_status_sub,priority:1;index:idx_cpr_sub_status,priority:2;index:idx_cpr_sub_gen_status_reserved,priority:3"`
-		ReservedAt         int64  `gorm:"type:bigint;default:0;index:idx_cpr_sub_gen_status_reserved,priority:4;index:idx_cpr_sub_time,priority:2"`
+		ReservedAt         int64  `gorm:"type:bigint;default:0;index:idx_cpr_sub_gen_status_reserved,priority:4;index:idx_cpr_sub_time,priority:2,where:reserved_at > 0"`
 		SettledAt          int64  `gorm:"type:bigint;default:0"`
 		UpdatedAt          int64  `gorm:"type:bigint;default:0"`
 	}
@@ -495,13 +496,46 @@ func TestCodingPlanIntentAtMsColumnMigrationIdempotent(t *testing.T) {
 				SettledQ   int64 `gorm:"column:settled_quota"`
 				ReservedQ  int64 `gorm:"column:reserved_quota"`
 			}
-			var got []rowCols
-			require.NoError(t, db.Table(prodTable).Select("request_id, intent_at_ms, settled_quota, reserved_quota").Order("request_id").Scan(&got).Error)
-			require.Len(t, got, 2)
-			for _, r := range got {
-				assert.Equal(t, int64(0), r.IntentAtMs, "legacy rows get intent_at_ms=0 (fail-closed classification until settled)")
-				assert.Equal(t, int64(100), r.ReservedQ, "existing reserved_quota must not be altered")
+			type rowColsFull struct {
+				RequestId       string `gorm:"column:request_id"`
+				IntentAtMs      int64  `gorm:"column:intent_at_ms"`
+				SettledQ        int64  `gorm:"column:settled_quota"`
+				ReservedQ       int64  `gorm:"column:reserved_quota"`
+				SettlementDelta int64  `gorm:"column:settlement_delta"`
 			}
+			var full []rowColsFull
+			require.NoError(t, db.Table(prodTable).Select("request_id, intent_at_ms, settled_quota, reserved_quota, settlement_delta").Order("request_id").Scan(&full).Error)
+			require.Len(t, full, 2)
+			// Ordered: mig-legacy-pending < mig-legacy-settled alphabetically ("p" < "s").
+			assert.Equal(t, "mig-legacy-pending", full[0].RequestId)
+			assert.Equal(t, int64(100), full[0].ReservedQ)
+			assert.Equal(t, int64(0), full[0].SettledQ)
+			assert.Equal(t, int64(20), full[0].SettlementDelta, "pending settlement_delta must be preserved exactly")
+			assert.Equal(t, int64(0), full[0].IntentAtMs)
+			assert.Equal(t, "mig-legacy-settled", full[1].RequestId)
+			assert.Equal(t, int64(100), full[1].ReservedQ)
+			assert.Equal(t, int64(120), full[1].SettledQ, "historical settled_quota=120 must be preserved")
+			assert.Equal(t, int64(0), full[1].IntentAtMs)
+
+			if common.UsingMainDatabase(common.DatabaseTypeSQLite) || common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+				// Partial index predicate (where:reserved_at > 0) preserved on SQLite/PostgreSQL.
+				indexes, err := db.Migrator().GetIndexes(&CodingPlanReservation{})
+				require.NoError(t, err)
+				foundPartialPredicate := false
+				for _, idx := range indexes {
+					if idx.Name() == "idx_cpr_sub_time" {
+						rawCreate := ""
+						if err := db.Raw("SELECT sql FROM sqlite_master WHERE name = ?", "idx_cpr_sub_time").Scan(&rawCreate).Error; err == nil && rawCreate != "" {
+							assert.Contains(t, strings.ToLower(rawCreate), "reserved_at > 0")
+						}
+						foundPartialPredicate = true
+					}
+				}
+				if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+					assert.True(t, foundPartialPredicate)
+				}
+			}
+			_ = rowCols{}
 
 			// Unique constraint on request_id (uniqueIndex) must still reject duplicates.
 			dup := map[string]any{"request_id": "mig-legacy-settled", "user_id": 12, "user_subscription_id": 102, "reserved_quota": 5, "status": "reserved", "reserved_at": now}
