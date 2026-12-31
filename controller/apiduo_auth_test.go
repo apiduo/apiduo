@@ -1161,3 +1161,46 @@ func TestApiduoAuthMigrationNeverAutoMigratesLegacyTable(t *testing.T) {
 		assert.Equal(t, "varchar", colType, "legacy provider column must remain varchar, never longtext")
 	}
 }
+
+func TestApiduoWechatCompleteBindPhoneExplicitBranchMarkers(t *testing.T) {
+	_, _, sender := setupApiduoAuthTestEnv(t)
+	sender.pass = true
+	t.Setenv("WECHAT_OPEN_APP_ID", "wxappid_test")
+	e := gin.New()
+	e.POST("/api/apiduo/auth/wechat/complete-bind-phone", ApiduoAuthWechatCompleteBindPhone)
+
+	// Branch A: unregistered phone -> new user created, response carries wechat_bound=true and no pending_bind_id.
+	phoneA := "138" + strings.TrimLeft(common.GetRandomString(12), "abcdefghijklmnopqrstuvwxyz")
+	// deterministic valid phone:
+	phoneA = "13800005555"
+	pendID := "PendA123"
+	pp := wechatPendingPayload{Status: "awaiting_phone", OpenID: "oBranchA_wx", AppID: "wxappid_test", CookieID: pendID}
+	pToken, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
+		Purpose: model.AuthFlowPurposeWechatPending, Intent: model.PhoneSceneWechatBind,
+		Payload: mustJSONForTest(pp), ExpiresAt: time.Now().Add(5 * time.Minute),
+	})
+	require.NoError(t, err)
+	flowID := "FlowA123"
+	phoneHash := model.MobileSubjectHash("+86" + phoneA)
+	sp := smsFlowPayload{PhoneCipher: mustEncryptFlowSecretForTest("+86" + phoneA), SubjectHash: phoneHash, CookieID: flowID, SchemeName: "apiduo_wxbind", PurposeKey: "wxbind", ParentPendingID: pendID}
+	sToken, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
+		Purpose: model.AuthFlowPurposeApiduoSMS, Intent: model.PhoneSceneWechatBind,
+		Payload: mustJSONForTest(sp), ExpiresAt: time.Now().Add(5 * time.Minute),
+	})
+	require.NoError(t, err)
+	cks := []*http.Cookie{
+		{Name: "__Host-wx_pending_" + pendID, Value: pToken},
+		{Name: "__Host-wx_sms_" + flowID, Value: sToken},
+	}
+	recA, _ := doJSON(e, http.MethodPost, "/api/apiduo/auth/wechat/complete-bind-phone",
+		`{"pending_id":"`+pendID+`","flow_id":"`+flowID+`","code":"246810"}`, cks, nil)
+	require.Equal(t, http.StatusOK, recA.Code, recA.Body.String())
+	var bodyA map[string]any
+	require.NoError(t, json.Unmarshal(recA.Body.Bytes(), &bodyA))
+	require.Equal(t, true, bodyA["success"], recA.Body.String())
+	dA := bodyA["data"].(map[string]any)
+	assert.Equal(t, true, dA["wechat_bound"], "branch A must mark wechat_bound=true")
+	_, hasPendB := dA["pending_bind_id"]
+	assert.False(t, hasPendB, "branch A must NOT carry pending_bind_id (flow is consumed)")
+	assert.NotEmpty(t, dA["access_token"])
+}

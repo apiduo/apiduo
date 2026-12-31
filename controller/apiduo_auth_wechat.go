@@ -545,6 +545,74 @@ func ApiduoAuthWechatPendingSMSSend(c *gin.Context) {
 	writeAuthFlowSuccess(c, resp)
 }
 
+// setupLoginWithExtraData runs upstream setupLogin and merges extra fields into its JSON data
+// object (or error data) before sending to the client. Keeps response shape consistent with
+// upstream bundle/challenge contracts while letting the client distinguish branch A (new phone
+// account, wechat already bound & pending consumed) from branch B (existing account A, pending
+// still awaiting post-login confirmation).
+func setupLoginWithExtraData(user *model.User, extra map[string]any, c *gin.Context) {
+	origWriter := c.Writer
+	cw := &captureAuthResponseWriter{ResponseWriter: origWriter}
+	c.Writer = cw
+	setupLogin(user, nil, c)
+	c.Writer = origWriter
+
+	raw := []byte(cw.body.String())
+	if cw.status == 0 || (cw.status >= 200 && cw.status < 300) {
+		var obj map[string]any
+		if err := common.Unmarshal(raw, &obj); err == nil {
+			if dataMap, ok := obj["data"].(map[string]any); ok {
+				for k, v := range extra {
+					dataMap[k] = v
+				}
+				if nb, err := common.Marshal(obj); err == nil {
+					raw = nb
+				}
+			}
+		}
+	}
+	// origWriter.Header() already holds headers written by setupLogin (Set-Cookie, no-store).
+	// Remove any captured Content-Length since body length changed.
+	origWriter.Header().Del("Content-Length")
+	if origWriter.Header().Get("Content-Type") == "" {
+		origWriter.Header().Set("Content-Type", "application/json; charset=utf-8")
+	}
+	status := cw.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	origWriter.WriteHeader(status)
+	_, _ = origWriter.Write(raw)
+}
+
+type captureAuthResponseWriter struct {
+	gin.ResponseWriter
+	body   strings.Builder
+	status int
+}
+
+func (w *captureAuthResponseWriter) WriteHeader(code int) {
+	w.status = code
+}
+
+func (w *captureAuthResponseWriter) WriteHeaderNow() {}
+
+func (w *captureAuthResponseWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.body.Write(b)
+}
+
+func (w *captureAuthResponseWriter) WriteString(s string) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.body.WriteString(s)
+}
+
+func (w *captureAuthResponseWriter) Flush() {}
+
 func ApiduoAuthWechatCompleteBindPhone(c *gin.Context) {
 	var req struct {
 		PendingID string `json:"pending_id"`
@@ -614,7 +682,9 @@ func ApiduoAuthWechatCompleteBindPhone(c *gin.Context) {
 		setApiduoAuthCookie(c, "__Host-wx_sms_"+req.FlowID, "", -1, true)
 		setApiduoAuthCookie(c, "__Host-known_dev", service.SignTrustedDeviceCookie(newUser.Id), 180*24*3600, true)
 		c.Set("login_method", "wechat")
-		setupLogin(newUser, nil, c)
+		setupLoginWithExtraData(newUser, map[string]any{
+			"wechat_bound": true,
+		}, c)
 		return
 	}
 
@@ -693,7 +763,11 @@ func ApiduoAuthWechatCompleteBindPhone(c *gin.Context) {
 		return
 	}
 	c.Set("login_method", "sms")
-	setupLogin(userA, nil, c)
+	// Branch B (existing account A): pending flow remains unconsumed (awaiting_login) so
+	// client must explicitly use this pending_bind_id after A's session is established.
+	setupLoginWithExtraData(userA, map[string]any{
+		"pending_bind_id": req.PendingID,
+	}, c)
 }
 
 func ApiduoAuthWechatPendingBind(c *gin.Context) {

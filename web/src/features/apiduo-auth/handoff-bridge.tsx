@@ -118,6 +118,21 @@ function stripQueryParams(names: string[]): void {
       changed = true
     }
   }
+  // Also strip wx_handoff nested inside ?redirect=/console?wx_handoff=...
+  const redir = url.searchParams.get('redirect')
+  if (redir && redir.includes('wx_handoff=')) {
+    try {
+      const base = window.location.origin
+      const ru = new URL(redir, base)
+      ru.searchParams.delete('wx_handoff')
+      if (ru.searchParams.has('wx_handoff')) ru.searchParams.delete('wx_handoff')
+      url.searchParams.set('redirect', ru.pathname + ru.search + ru.hash)
+      changed = true
+    } catch {
+      url.searchParams.delete('redirect')
+      changed = true
+    }
+  }
   if (changed) {
     window.history.replaceState(null, '', url.pathname + url.search + url.hash)
   }
@@ -174,8 +189,19 @@ export function AuthHandoffBridge() {
         setInput2('')
         return true
       }
-      // Standard AuthBundle or LoginChallenge from setupLogin (branch B MFA):
+      // Standard AuthBundle or LoginChallenge from setupLogin:
       if (d && (isAuthBundle(d) || d.require_verification === true)) {
+        // Branch A (new phone account): WeChat is already bound and pending flow consumed.
+        if (d.wechat_bound === true) {
+          sessionStorage.removeItem('resume_pending_id')
+          sessionStorage.removeItem('active_wx_pending_id')
+          sessionStorage.removeItem('active_wx_bind_pending_id')
+        } else if (typeof d.pending_bind_id === 'string' && FLOW_ID_RE.test(d.pending_bind_id)) {
+          // Branch B (existing account A): pending flow is still valid for post-login confirm.
+          sessionStorage.setItem('resume_pending_id', d.pending_bind_id)
+        } else {
+          sessionStorage.removeItem('resume_pending_id')
+        }
         setSharedModalState(null)
         await handleLoginResult(d)
         return true
@@ -191,6 +217,10 @@ export function AuthHandoffBridge() {
       const existing = inflightHandoffs.get(key)
       if (existing) return existing
       setBusy(true)
+      // Remove handoff trigger from URL/storage IMMEDIATELY so re-renders while the request
+      // is in flight (or right after it finishes) never re-consume a one-time handoff token.
+      stripQueryParams(['wx_handoff'])
+      sessionStorage.removeItem('wx_cid')
       const task = (async () => {
         try {
           const res = await consumeWechatHandoff(handoffId, confirmSwitch)
@@ -379,7 +409,6 @@ export function AuthHandoffBridge() {
     setBusy(true)
     try {
       if (state.kind === 'verify_phone_for_wechat' && state.pendingId && flowId) {
-        sessionStorage.setItem('active_wx_pending_id', state.pendingId)
         const res = await completeWechatBindPhone(
           state.pendingId,
           flowId,
@@ -404,13 +433,17 @@ export function AuthHandoffBridge() {
           return
         }
         const d = res.data as Record<string, unknown> | undefined
-        if (d && (d.access_token || d.require_verification)) {
-          // Branch B: handoff into target account login (possibly MFA); keep pendingId for post-login confirm.
-          sessionStorage.setItem('resume_pending_id', state.pendingId)
-        } else if (d?.next_step === 'dormant_verify') {
-          sessionStorage.setItem('resume_pending_id', state.pendingId)
-        } else {
-          sessionStorage.removeItem('resume_pending_id')
+        if (d && (d.access_token || d.require_verification || typeof d.next_step === 'string')) {
+          // Only keep resume_pending_id when server explicitly indicates an unconsumed
+          // branch-B pending flow (or dormant_verify where server keeps pending alive).
+          if (typeof d.pending_bind_id === 'string' && FLOW_ID_RE.test(d.pending_bind_id)) {
+            sessionStorage.setItem('resume_pending_id', d.pending_bind_id)
+          } else if (d.next_step === 'dormant_verify') {
+            sessionStorage.setItem('resume_pending_id', state.pendingId)
+          } else {
+            sessionStorage.removeItem('resume_pending_id')
+          }
+          sessionStorage.removeItem('active_wx_pending_id')
         }
         await routeEnvelope(res)
         setInput2('')
