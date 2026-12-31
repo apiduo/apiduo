@@ -1,7 +1,8 @@
 package model
 
 import (
-	"strconv"
+	"context"
+	"fmt"
 	"sync/atomic"
 	"time"
 
@@ -9,16 +10,16 @@ import (
 	"gorm.io/gorm"
 )
 
-// codingHealthyIntentAge bounds how old an unconfirmed positive-settlement intent
-// may be while still treated as normal in-flight pipeline work at the moment the
-// admission wait budget expires. It is strictly below codingAdmissionIntentBudget
-// (3.5s) so genuinely stuck intents age past this window inside one budget window.
-const codingHealthyIntentAge = 2 * time.Second
+// codingHealthyIntentAgeMs bounds how old an unconfirmed positive-settlement intent
+// may be (in epoch milliseconds, computed with statement clock, never transaction
+// start time) while still treated as normal in-flight pipeline work at the moment
+// the admission wait budget expires. Strictly below codingAdmissionIntentBudget (3.5s).
+const codingHealthyIntentAgeMs int64 = 2000
 
-// codingGateIntentFailClosed counts fail-closed 503 rejections caused by stuck
-// positive-settlement intents. It is counted separately from (and excluded from)
-// codingGateUnavailable so financial fail-closed protection is distinguishable
-// from Redis/database infrastructure unavailability in node health logs.
+// codingGateIntentFailClosed counts fail-closed 503 rejections where a genuinely
+// stuck positive-settlement intent was confirmed present at budget expiry. It is
+// counted separately from (and excluded from) codingGateUnavailable so financial
+// fail-closed protection is distinguishable from Redis/DB unavailability.
 var codingGateIntentFailClosed atomic.Uint64
 
 // TakeCodingPlanIntentFailClosedCounter returns and resets the number of
@@ -27,67 +28,84 @@ func TakeCodingPlanIntentFailClosedCounter() uint64 {
 	return codingGateIntentFailClosed.Swap(0)
 }
 
+// codingIntentClockExpr yields epoch milliseconds on the DB server using
+// statement/current time (PG clock_timestamp(), NOT now() which is frozen at
+// transaction start) so lock-wait time never skews intent age.
 func codingIntentClockExpr() any {
 	switch {
 	case common.UsingMainDatabase(common.DatabaseTypePostgreSQL):
-		return gorm.Expr("EXTRACT(EPOCH FROM NOW())::bigint")
+		return gorm.Expr("CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp()) * 1000) AS BIGINT)")
 	case common.UsingMainDatabase(common.DatabaseTypeSQLite):
-		return gorm.Expr("CAST(strftime('%s','now') AS INTEGER)")
+		return gorm.Expr("(CAST(strftime('%s','now') AS INTEGER) * 1000 + CAST(substr(strftime('%f','now'), 4, 3) AS INTEGER))")
 	default:
-		return gorm.Expr("UNIX_TIMESTAMP()")
+		return gorm.Expr("CAST(FLOOR(UNIX_TIMESTAMP(NOW(3)) * 1000) AS SIGNED)")
 	}
 }
 
-// hasStuckCodingPlanIntentNow runs a single point-in-time read (invoked ONLY when
-// the positive-intent wait budget has already expired — zero cost on normal
-// admissions) to determine whether currently unconfirmed positive intents are
-// genuinely stuck versus freshly published healthy pipeline work.
-//
-// Fail-closed rules:
-//   - Any task billing_settle_pending with billing_pending_target > quota is stuck
-//     (its lifecycle spans upstream task execution and is never a sub-second
-//     transaction pipeline).
-//   - Any positive-settlement reservation intent whose original publish time
-//     (intent_at, falling back to updated_at for legacy rows) is older than
-//     codingHealthyIntentAge is stuck.
-//   - Legacy rows with intent_at IS NULL and unsettled pending state conservatively
-//     fall back to updated_at; they age out on the same 2s threshold.
-//   - If the check itself cannot read DB, caller treats it as stuck (503).
-func hasStuckCodingPlanIntentNow(sid int) (bool, error) {
-	if DB == nil {
-		return true, nil
-	}
-	clockSQL := ""
+func codingIntentNowMsSQLExpr() string {
 	switch {
 	case common.UsingMainDatabase(common.DatabaseTypePostgreSQL):
-		clockSQL = "(EXTRACT(EPOCH FROM NOW())::bigint - " + strconv.FormatInt(int64(codingHealthyIntentAge/time.Second), 10) + ")"
+		return "CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp()) * 1000) AS BIGINT)"
 	case common.UsingMainDatabase(common.DatabaseTypeSQLite):
-		clockSQL = "(CAST(strftime('%s','now') AS INTEGER) - " + strconv.FormatInt(int64(codingHealthyIntentAge/time.Second), 10) + ")"
+		return "(CAST(strftime('%s','now') AS INTEGER) * 1000 + CAST(substr(strftime('%f','now'), 4, 3) AS INTEGER))"
 	default:
-		clockSQL = "(UNIX_TIMESTAMP() - " + strconv.FormatInt(int64(codingHealthyIntentAge/time.Second), 10) + ")"
+		return "CAST(FLOOR(UNIX_TIMESTAMP(NOW(3)) * 1000) AS SIGNED)"
 	}
-	var stuck int64
-	q := DB.Model(&CodingPlanReservation{}).
-		Where("user_subscription_id = ? AND settlement_pending = ? AND settled_at = 0", sid, true).
-		Where("((status = ? AND settlement_delta > 0) OR (status = ? AND settlement_delta > -reserved_quota))",
-			CodingReservationStatusReserved, CodingReservationStatusRefunded).
-		// intent_at = 0 (rows written before this version while still pending) is
-		// conservatively treated as stuck: never fall back to updated_at which gets
-		// refreshed by background retry touches and could mask a stuck intent.
-		Where("(COALESCE(intent_at, 0) = 0 OR intent_at < " + clockSQL + ")").
-		Limit(1).Count(&stuck)
+}
+
+// dryRunSubquery compiles a GORM subquery without executing it, returning SQL and bound vars.
+func dryRunSubquery(build func(*gorm.DB) *gorm.DB, dest any) (string, []any) {
+	base := build(DB.Session(&gorm.Session{DryRun: true}))
+	stmt := base.Limit(1).Select("1").Find(dest).Statement
+	return stmt.SQL.String(), stmt.Vars
+}
+
+// readCodingPlanIntentStateSnapshot returns a single-snapshot (stuck, young) pair
+// via ONE table-less scalar SELECT and an independent 1500ms query timeout.
+//
+// It is ONLY invoked after the admission positive-intent wait budget has expired
+// (zero extra queries on normal admission or during budget polling).
+func readCodingPlanIntentStateSnapshot(sid int) (stuck bool, young bool, err error) {
+	if DB == nil {
+		return false, false, fmt.Errorf("database not initialized")
+	}
+	cutoffExpr := "(" + codingIntentNowMsSQLExpr() + " - " + fmt.Sprint(codingHealthyIntentAgeMs) + ")"
+
+	tsql, tvars := dryRunSubquery(func(d *gorm.DB) *gorm.DB {
+		return d.Model(&Task{}).
+			Where("billing_pending_subscription_id = ? AND billing_settle_pending = ? AND billing_pending_target > quota", sid, true)
+	}, &Task{})
+	ssql, svars := dryRunSubquery(func(d *gorm.DB) *gorm.DB {
+		return d.Model(&CodingPlanReservation{}).
+			Where("user_subscription_id = ? AND settlement_pending = ? AND settled_at = 0", sid, true).
+			Where("((status = ? AND settlement_delta > 0) OR (status = ? AND settlement_delta > -reserved_quota))",
+				CodingReservationStatusReserved, CodingReservationStatusRefunded).
+			Where("(COALESCE(intent_at_ms, 0) <= " + cutoffExpr + ")")
+	}, &CodingPlanReservation{})
+	ysql, yvars := dryRunSubquery(func(d *gorm.DB) *gorm.DB {
+		return d.Model(&CodingPlanReservation{}).
+			Where("user_subscription_id = ? AND settlement_pending = ? AND settled_at = 0", sid, true).
+			Where("((status = ? AND settlement_delta > 0) OR (status = ? AND settlement_delta > -reserved_quota))",
+				CodingReservationStatusReserved, CodingReservationStatusRefunded)
+	}, &CodingPlanReservation{})
+
+	vars := make([]any, 0, len(tvars)+len(svars)+len(yvars))
+	vars = append(vars, tvars...)
+	vars = append(vars, svars...)
+	vars = append(vars, yvars...)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+
+	var row struct {
+		StuckTask int64 `gorm:"column:stuck_task"`
+		StuckRes  int64 `gorm:"column:stuck_res"`
+		HasYoung  int64 `gorm:"column:has_young"`
+	}
+	query := fmt.Sprintf("SELECT (EXISTS (%s)) AS stuck_task, (EXISTS (%s)) AS stuck_res, (EXISTS (%s)) AS has_young", tsql, ssql, ysql)
+	q := DB.WithContext(ctx).Raw(query, vars...).Scan(&row)
 	if q.Error != nil {
-		return false, q.Error
+		return false, false, q.Error
 	}
-	if stuck > 0 {
-		return true, nil
-	}
-	var taskPending int64
-	tq := DB.Model(&Task{}).
-		Where("billing_pending_subscription_id = ? AND billing_settle_pending = ? AND billing_pending_target > quota", sid, true).
-		Limit(1).Count(&taskPending)
-	if tq.Error != nil {
-		return false, tq.Error
-	}
-	return taskPending > 0, nil
+	return row.StuckTask > 0 || row.StuckRes > 0, row.HasYoung > 0, nil
 }
