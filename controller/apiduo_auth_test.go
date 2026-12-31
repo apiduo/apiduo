@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -771,4 +772,39 @@ func TestApiduoAuthAdminConfigRoundTripDoesNotPolluteStoredToggles(t *testing.T)
 	require.NoError(t, common.Unmarshal([]byte(storedOpt.Value), &afterReboot))
 	assert.True(t, afterReboot.SMSEnabled, "sms_enabled=true must survive GET->PUT round-trip even without PNVS creds")
 	assert.Equal(t, 45, afterReboot.ResendCooldownSeconds)
+}
+
+func TestApiduoAuthSiteConfigMobileRegisterConsistentWithSelfUse(t *testing.T) {
+	_, _, _ = setupApiduoAuthTestEnv(t)
+	e := newApiduoAuthEngine()
+
+	prevReg, prevSelfUse := common.RegisterEnabled, operation_setting.SelfUseModeEnabled
+	defer func() {
+		common.RegisterEnabled = prevReg
+		operation_setting.SelfUseModeEnabled = prevSelfUse
+	}()
+
+	common.RegisterEnabled = true
+	operation_setting.SelfUseModeEnabled = true
+	recSelfUse, _ := doJSON(e, http.MethodGet, "/api/apiduo/auth/site-config", "", nil, nil)
+	require.Equal(t, http.StatusOK, recSelfUse.Code)
+	var bodySelfUse struct {
+		Success bool `json:"success"`
+		Data    struct {
+			MobileRegisterEnabled bool `json:"mobile_register_enabled"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recSelfUse.Body.Bytes(), &bodySelfUse))
+	assert.False(t, bodySelfUse.Data.MobileRegisterEnabled, "site-config must not advertise mobile_register_enabled in SelfUseMode")
+
+	operation_setting.SelfUseModeEnabled = false
+	common.RegisterEnabled = false
+	recRegOff, _ := doJSON(e, http.MethodGet, "/api/apiduo/auth/site-config", "", nil, nil)
+	require.NoError(t, common.Unmarshal(recRegOff.Body.Bytes(), &bodySelfUse))
+	assert.False(t, bodySelfUse.Data.MobileRegisterEnabled, "site-config must not advertise mobile_register_enabled when RegisterEnabled=false")
+
+	common.RegisterEnabled = true
+	recOK, _ := doJSON(e, http.MethodGet, "/api/apiduo/auth/site-config", "", nil, nil)
+	require.NoError(t, common.Unmarshal(recOK.Body.Bytes(), &bodySelfUse))
+	assert.True(t, bodySelfUse.Data.MobileRegisterEnabled, "site-config reports mobile_register_enabled=true when registration open")
 }

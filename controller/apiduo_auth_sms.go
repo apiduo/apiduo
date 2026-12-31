@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -30,7 +31,9 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 	siteName := ""
 	logo := ""
 	icp := ""
-	mobileReg := cfg.MobileRegisterEnabled
+	// Keep site-config consistent with isMobileRegistrationAllowed: self-use mode or
+	// globally disabled registration must not advertise automatic account creation.
+	mobileReg := cfg.MobileRegisterEnabled && common.RegisterEnabled && !operation_setting.SelfUseModeEnabled
 	passwordLogin := common.PasswordLoginEnabled
 	if site != nil {
 		authMethods = site.AuthMethods
