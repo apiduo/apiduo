@@ -61,6 +61,9 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	if s.reserveUnresolved {
 		return model.ErrQuotaCommitUnknown
 	}
+	if s.refunded {
+		return ErrBillingSessionRefunded
+	}
 	if s.tokenConsumed > s.preConsumedQuota {
 		return s.settleWithTokenHold(actualQuota)
 	}
@@ -278,6 +281,13 @@ func (s *BillingSession) refund(c *gin.Context, wait bool, decision *model.Submi
 					socket.ReportRequest(requestID, model.RecordWebSocketGap)
 				} else {
 					refundInfo.SetOutcome(out)
+					// 双腿预扣可能不同（如钱包信任预扣 0、令牌持有保证金），退款净变化分别记录（负号表示返还）。
+					refundInfo.FundingAttempt = -s.preConsumedQuota
+					if out.Token != "not_attempted" {
+						refundInfo.TokenAttempt = -tokenConsumed
+					} else {
+						refundInfo.TokenAttempt = 0
+					}
 					model.RecordBillingGap(refundInfo)
 				}
 			}
@@ -353,7 +363,16 @@ func (s *BillingSession) reserve(targetQuota int, requireAvailableQuota bool) er
 		_, imageRequest := s.relayInfo.Request.(*dto.ImageRequest)
 		requireAvailableQuota = requireAvailableQuota || imageRequest || s.relayInfo.ImageRequestCount > 0
 	}
-	if s.settled || s.refunded || s.trusted && !requireAvailableQuota || targetQuota <= s.preConsumedQuota {
+	if s.settled || s.refunded {
+		return nil
+	}
+	if s.trusted && !requireAvailableQuota {
+		if s.tokenOutputHoldNeeded() {
+			return s.reserveTrustedTokenOnly(nil, targetQuota)
+		}
+		return nil
+	}
+	if targetQuota <= s.preConsumedQuota {
 		return nil
 	}
 
@@ -463,10 +482,15 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		ws.ReservationStep(id, "not_attempted", "pending", effectiveQuota, false)
 	}
 	// ---- 1) 预扣令牌额度 ----
-	if effectiveQuota > 0 || s.tokenOutputHoldNeeded() {
-		if err := s.preConsumeTokenLegWithHold(c, effectiveQuota); err != nil {
+	tokenBaseQuota := s.tokenLegBaseQuota(quota, effectiveQuota)
+	if tokenBaseQuota > 0 || s.tokenOutputHoldNeeded() {
+		if err := s.preConsumeTokenLegWithHold(c, tokenBaseQuota); err != nil {
 			// APIDUO:ws-reserve:END
 			// APIDUO:ws-reserve:BEGIN
+			tokenAttempt := s.preConsumeTarget
+			if tokenAttempt <= 0 {
+				tokenAttempt = tokenBaseQuota
+			}
 			if model.RecordPriorQuotaGap(err, s.relayInfo.UserId, s.socketRequest) {
 				if tracked {
 					ws.ReservationRejected(id)
@@ -478,14 +502,17 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 				s.relayInfo.Billing = s
 			}
 			if !tracked && errors.Is(err, model.ErrQuotaCommitUnknown) {
+				// 保持 attempted 字段为原 effectiveQuota 口径不变（兼容既有 gap 断言），
+				// 单独在 TokenAttempt 中记录完整令牌保证金目标 tokenAttempt。
 				evidence := s.billingEvidence("reservation", effectiveQuota, effectiveQuota)
 				evidence.Funding, evidence.Token = "not_attempted", "unknown"
-				evidence.TokenAttempt = effectiveQuota
+				evidence.FundingAttempt = 0
+				evidence.TokenAttempt = tokenAttempt
 				model.RecordBillingGap(evidence)
 			}
 			if tracked {
 				if errors.Is(err, model.ErrQuotaCommitUnknown) {
-					ws.ReservationStep(id, "not_attempted", "unknown", effectiveQuota, true)
+					ws.ReservationStep(id, "not_attempted", "unknown", tokenAttempt, true)
 					ws.ReportRequest(id, model.RecordWebSocketGap)
 				} else {
 					ws.ReservationRejected(id)

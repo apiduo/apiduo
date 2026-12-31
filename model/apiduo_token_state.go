@@ -213,8 +213,12 @@ func writeTokenBatch(ctx context.Context, id, delta int, last tokenBatchAttempt)
 				return err
 			}
 			attempt = tokenBatchAttempt{before: before, after: after, delta: delta, unknown: true, deferred: last.deferred}
+			fields := map[string]any{"remain_quota": after.Remaining, "used_quota": after.Used, "accessed_time": common.GetTimestamp()}
+			if delta > 0 && after.Remaining > 0 {
+				fields["status"] = gorm.Expr("CASE WHEN status = ? AND unlimited_quota = ? THEN ? ELSE status END", common.TokenStatusExhausted, false, common.TokenStatusEnabled)
+			}
 			update := tx.Unscoped().Model(&Token{}).Where("id = ? AND remain_quota = ? AND used_quota = ?", id, before.Remaining, before.Used).
-				Updates(map[string]any{"remain_quota": after.Remaining, "used_quota": after.Used, "accessed_time": common.GetTimestamp()})
+				Updates(fields)
 			if update.Error != nil {
 				return update.Error
 			}
@@ -351,7 +355,11 @@ func SettleTokenDelta(userID, id int, key string, delta int) error {
 		} else {
 			q = q.Where(map[string]any{"key": key})
 		}
-		result := q.Updates(map[string]any{"remain_quota": gorm.Expr("remain_quota + ?", delta), "used_quota": gorm.Expr("used_quota - ?", delta), "accessed_time": common.GetTimestamp()})
+		fields := map[string]any{"remain_quota": gorm.Expr("remain_quota + ?", delta), "used_quota": gorm.Expr("used_quota - ?", delta), "accessed_time": common.GetTimestamp()}
+		if delta > 0 {
+			fields["status"] = exhaustedRecoveryStatusExpr(delta)
+		}
+		result := q.Updates(fields)
 		if err := receipt.outcome(result); err != nil {
 			distrustTokenQuota(id)
 			return err
@@ -363,6 +371,14 @@ func SettleTokenDelta(userID, id int, key string, delta int) error {
 	}
 	syncTokenQuotaLocked(id, key, delta)
 	return nil
+}
+
+// 临时保证金/并发预扣可把有限额令牌余额短暂扣到 0，触发鉴权在无 Redis 模式下把状态落库为 Exhausted。
+// 当结算找零或退款（delta>0）把余额加回正数时，在同一条 UPDATE 中原子恢复 Enabled：
+// 只恢复 status=Exhausted 的行，绝不触碰管理员手动禁用（Disabled）或过期（Expired）的令牌，也不增加 SQL 条数。
+func exhaustedRecoveryStatusExpr(delta int) any {
+	return gorm.Expr("CASE WHEN status = ? AND unlimited_quota = ? AND (remain_quota + ?) > 0 THEN ? ELSE status END",
+		common.TokenStatusExhausted, false, delta, common.TokenStatusEnabled)
 }
 
 func applyTokenQuotaDelta(id int, key string, delta int) error {

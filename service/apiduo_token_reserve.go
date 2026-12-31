@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"math"
+	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -11,6 +12,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/gin-gonic/gin"
@@ -27,6 +29,10 @@ const (
 	// so a validated max_tokens is never silently truncated below the allowed value.
 	limitedTokenMaxOutputTokensCap = math.MaxInt32 / 2
 )
+
+// ErrBillingSessionRefunded rejects Settle after the session has entered the
+// refunded terminal state, preventing a second token-hold release.
+var ErrBillingSessionRefunded = errors.New("billing session already refunded")
 
 func isTokenOutputReserveRequest(info *relaycommon.RelayInfo) bool {
 	if info == nil || info.TokenUnlimited || info.IsPlayground || info.TokenId <= 0 {
@@ -150,10 +156,11 @@ func limitedTokenPreConsumeTarget(c *gin.Context, info *relaycommon.RelayInfo, f
 		if cErr != nil {
 			return fundingQuota, nil
 		}
-		// If the expression still resolves to a per-request fixed price at C=outTokens,
-		// output length adds no charge. Otherwise reserve the full cost at outTokens
-		// (covers both higher output price and tier switches driven by c).
-		if res.BillingUnit != billingexpr.BillingUnitToken {
+		// Reserve the full evaluated cost at C=outTokens (covers higher output price,
+		// tier switches driven by C, and token->fixed branch switches priced higher
+		// than input). If output at max_tokens resolves to a fixed price cheaper than
+		// or equal to fundingQuota, keep fundingQuota as the token pre-consume target.
+		if res.BillingUnit != billingexpr.BillingUnitToken && res.ActualQuotaAfterGroup <= fundingQuota {
 			return fundingQuota, nil
 		}
 		fullEst := res.ActualQuotaAfterGroup
@@ -198,12 +205,58 @@ func limitedTokenPreConsumeTarget(c *gin.Context, info *relaycommon.RelayInfo, f
 }
 
 // tokenOutputHoldNeeded reports whether the token leg must reserve output quota
-// even when the input funding pre-consume rounded down to 0 (BUG-1 residual bypass).
+// even when the funding pre-consume is 0 (BUG-1 zero-input bypass, or wallet-only
+// trust bypass). TrustQuotaUSD exempts only the wallet leg: a limited API token
+// with balance above the trust threshold must still hold worst-case output so
+// concurrent requests cannot overdraw remain_quota (P0-2).
 func (s *BillingSession) tokenOutputHoldNeeded() bool {
-	if s.trusted || s.relayInfo == nil || s.relayInfo.IsPlayground {
+	if s.relayInfo == nil || s.relayInfo.IsPlayground {
 		return false
 	}
 	return isTokenOutputReserveRequest(s.relayInfo)
+}
+
+// tokenLegBaseQuota returns the base pre-consume amount for the token leg.
+// When the wallet leg is trusted (funding pre-consume skipped, effectiveQuota=0),
+// the token leg still bases its hold on the original input estimate quota.
+func (s *BillingSession) tokenLegBaseQuota(quota, effectiveQuota int) int {
+	if s.trusted && s.tokenOutputHoldNeeded() {
+		return quota
+	}
+	return effectiveQuota
+}
+
+// reserveTrustedTokenOnly supplements only the token leg for a trusted wallet
+// session when a retry/group change reprices the request (e.g. tiered group ratio
+// 1 -> 2). The wallet stays exempt (trusted stays true), while tokenConsumed is
+// raised to cover targetQuota plus the current output worst case so switching to a
+// more expensive group cannot overdraw a limited token.
+// Caller holds s.mu and guarantees s.trusted && !requireAvailableQuota.
+func (s *BillingSession) reserveTrustedTokenOnly(c *gin.Context, targetQuota int) error {
+	if s.settled || s.refunded {
+		return nil
+	}
+	tokenTarget, err := limitedTokenPreConsumeTarget(c, s.relayInfo, targetQuota)
+	if err != nil {
+		return err
+	}
+	tokenNeed := tokenTarget - s.tokenConsumed
+	if tokenNeed <= 0 {
+		return nil
+	}
+	if err := PreConsumeTokenQuota(s.relayInfo, tokenNeed); err != nil {
+		prior := model.RecordPriorQuotaGap(err, s.relayInfo.UserId, s.socketRequest)
+		uncertain := errors.Is(err, model.ErrQuotaCommitUnknown)
+		if !prior && uncertain {
+			s.reserveUnresolved = true
+		}
+		if prior {
+			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+		}
+		return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+	}
+	s.tokenConsumed += tokenNeed
+	return nil
 }
 
 // preConsumeTokenLegWithHold reserves the token leg inside preConsume BEFORE

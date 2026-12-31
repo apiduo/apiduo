@@ -107,9 +107,27 @@ func (s *BillingSession) failedSettlement(actual int, funding bool, err error) {
 	if s.socket != nil {
 		return
 	}
-	evidence := s.billingEvidence("settlement", actual, actual-s.preConsumedQuota)
+	// 参数 funding 表示资金来源腿是否已成功提交（true=资金已扣、令牌调整失败；false=资金扣款失败、令牌尚未调整）。
+	// 钱包差额（actual-preConsumedQuota）与令牌净消耗差额（actual-tokenConsumed）方向可能相反，
+	// 例如信任额度钱包预扣 0、令牌预扣 8,000,200、实消 500,000：钱包尝试扣 +500,000，令牌尝试退 -7,500,200。
+	fundingAttempt := actual - s.preConsumedQuota
+	evidence := s.billingEvidence("settlement", actual, fundingAttempt)
 	out, _ := confirmCharge(s.relayInfo, funding, false, err)
 	evidence.SetOutcome(out)
+	evidence.FundingAttempt = fundingAttempt
+	if out.Funding == "confirmed" {
+		evidence.FundingConfirmed = fundingAttempt
+	} else {
+		evidence.FundingConfirmed = 0
+	}
+	if funding {
+		// 资金已提交，令牌调整（SettleTokenDelta 入参为 tokenConsumed-actual）已尝试但失败，净消耗增量为 actual-tokenConsumed。
+		evidence.TokenAttempt = actual - s.tokenConsumed
+		evidence.TokenConfirmed = 0
+	} else {
+		// 资金未提交，流程未走到令牌调整。
+		evidence.Token, evidence.TokenAttempt, evidence.TokenConfirmed = "not_attempted", 0, 0
+	}
 	model.RecordBillingGap(evidence)
 }
 
