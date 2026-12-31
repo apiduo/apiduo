@@ -77,9 +77,46 @@ func schemaProperties(params map[string]EffectiveParam) map[string]any {
 		if p.Note != "" {
 			prop["description"] = p.Note
 		}
+		applySchemaUIExtensions(prop, p)
 		props[name] = prop
 	}
 	return props
+}
+
+// applySchemaUIExtensions adds non-standard UI metadata keywords alongside standard
+// JSON Schema keywords. JSON Schema 2020-12 validators ignore unknown keywords, while
+// MCP clients and form renderers can read the same snake_case keys as MCPParameters.
+func applySchemaUIExtensions(prop map[string]any, p EffectiveParam) {
+	if p.UIControl != "" {
+		prop["ui_control"] = p.UIControl
+	}
+	if p.Semantic != "" {
+		prop["semantic"] = p.Semantic
+	}
+	if p.ValueFormat != "" {
+		prop["value_format"] = p.ValueFormat
+	}
+	if p.EnumOpen {
+		prop["enum_open"] = true
+	}
+	if len(p.EnumLabels) > 0 {
+		prop["enum_labels"] = p.EnumLabels
+	}
+	if p.MinPixels != nil {
+		prop["min_pixels"] = *p.MinPixels
+	}
+	if p.MaxPixels != nil {
+		prop["max_pixels"] = *p.MaxPixels
+	}
+	if p.MaxAspectRatio != nil {
+		prop["max_aspect_ratio"] = *p.MaxAspectRatio
+	}
+	if p.MinSidePixels != nil {
+		prop["min_side_pixels"] = *p.MinSidePixels
+	}
+	if p.MaxSidePixels != nil {
+		prop["max_side_pixels"] = *p.MaxSidePixels
+	}
 }
 
 // MCPParameters projects effective parameters into MCP model card parameter specs.

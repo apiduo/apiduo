@@ -103,7 +103,6 @@ func responseFor(eff Effective) *ResponseSpec {
 		}
 		if eff.Async {
 			r.TaskIDPaths = []string{"task_id", "id", "data.task_id"}
-			r.ArtifactPaths = append(r.ArtifactPaths, "content.video_url")
 		}
 		return r
 	case "task":

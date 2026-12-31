@@ -215,6 +215,9 @@ func TestMCPContractThreeWayConsistencyAndNoSilentParamDrop(t *testing.T) {
 		EnumOpen:          map[string]bool{"size": true},
 		ParameterExamples: map[string]any{"size": "1K"},
 		MaxItems:          map[string]int{"image": 5},
+		EnumLabels: map[string]map[string]modelregistry.LocalizedText{
+			"size": {"1K": {"zh": "1K 标清", "en": "1K"}},
+		},
 	}
 	eff, issues, _ := modelregistry.ResolveForModel(tpl, modelregistry.Delta{}, facts)
 	require.Empty(t, issues)
@@ -235,6 +238,13 @@ func TestMCPContractThreeWayConsistencyAndNoSilentParamDrop(t *testing.T) {
 	sizeSchema := props["size"].(map[string]any)
 	assert.NotContains(t, sizeSchema, "enum", "open enum must not render a closed enum key")
 	assert.Contains(t, sizeSchema, "anyOf", "open enum renders anyOf in JSON schema")
+
+	// UI metadata must be readable in both MCP input_schema and MCPParameters (same snake_case keys).
+	mcpFields := modelregistry.MCPParameters(*eff)
+	for _, key := range []string{"ui_control", "semantic", "value_format", "enum_open", "enum_labels", "min_pixels", "max_pixels"} {
+		assert.Equal(t, mcpFields["size"].(map[string]any)[key], sizeSchema[key], "input_schema vs MCPParameters mismatch on %s", key)
+		assert.NotNil(t, sizeSchema[key], "expected %s in input_schema", key)
+	}
 
 	// 2. Valid pixel size (1360x768, outside preset enum) must compile and pass through!
 	bodyPx, errPx := buildPayloadFromContract(v, generateInput{Prompt: "cat", Size: "1360x768"}, nil)
