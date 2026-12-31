@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/common"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -186,115 +186,129 @@ func TestCodingPlanPositiveIntentStuckReturns503AndHealthyPipelineReturns429(t *
 }
 
 func TestCodingPlanIntentRetryTouchCannotMaskStuckIntent(t *testing.T) {
-	fx := seedCodingAdmissionFixture(t, func(sub *UserSubscription, plan *SubscriptionPlan) {
-		sub.CodingConcurrencyLimit = 8
-		sub.CodingWindow5hQuota = 100_000_000
-		sub.CodingWindowWeekQuota = 400_000_000
-		sub.AmountTotal = 100_000_000_000
-		plan.CodingConcurrencyLimit = 8
-		plan.CodingWindow5hQuota = sub.CodingWindow5hQuota
-		plan.CodingWindowWeekQuota = sub.CodingWindowWeekQuota
-	})
-	_, err := EnsureCodingPlanGateRecoveryState()
-	require.NoError(t, err)
-	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "touch-warm", 10))
-	require.NoError(t, err)
-	require.NoError(t, SettleCodingPlanReservation("touch-warm", 0))
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openCodingPlanMatrixDB(t, dialect)
+			migrateCodingPlanMatrixTables(t, db)
+			require.NoError(t, db.AutoMigrate(&Channel{}))
+			t.Cleanup(func() { _ = db.Migrator().DropTable(&Channel{}) })
+			nowInit := GetDBTimestamp()
+			plan := SubscriptionPlan{
+				Title: "touch", PriceAmount: 99, Currency: "USD", DurationUnit: SubscriptionDurationMonth, DurationValue: 1,
+				TotalAmount: 100_000_000_000, Enabled: true, CodingEnabled: true, CodingConcurrencyLimit: 8,
+				CodingWindow5hQuota: 100_000_000, CodingWindowWeekQuota: 400_000_000, CodingVersion: "v1", CodingModelPrefixes: `["gpt-test"]`,
+			}
+			require.NoError(t, db.Create(&plan).Error)
+			sub := UserSubscription{
+				UserId: 96001, PlanId: plan.Id, AmountTotal: 100_000_000_000, StartTime: nowInit - 10, EndTime: nowInit + 86400, Status: "active",
+				CodingEnabled: true, CodingWindow5hQuota: 100_000_000, CodingWindowWeekQuota: 400_000_000,
+				CodingConcurrencyLimit: 8, CodingTokenLimit: 8, CodingVersion: "v1",
+			}
+			require.NoError(t, db.Create(&sub).Error)
+			PurgeSubscriptionPlanCache()
+			_ = useCodingAdmissionMiniRedis(t)
+			_, err := EnsureCodingPlanGateRecoveryState()
+			require.NoError(t, err)
+			_, err = PreConsumeCodingPlanSubscription(admissionRequest(sub, "touch-warm", 10))
+			require.NoError(t, err)
+			require.NoError(t, SettleCodingPlanReservation("touch-warm", 0))
 
-	nowMs := func() int64 {
-		var ms int64
-		require.NoError(t, DB.Raw("SELECT "+codingIntentNowMsSQLExpr()).Scan(&ms).Error)
-		return ms
+			nowMs := func() int64 {
+				var ms int64
+				require.NoError(t, DB.Raw("SELECT "+codingIntentNowMsSQLExpr()).Scan(&ms).Error)
+				return ms
+			}
+			nowS := GetDBTimestamp()
+
+			// Case A: recent intent_at_ms + stale updated_at -> NOT stuck
+			rowA := CodingPlanReservation{
+				RequestId: "touch-case-a", UserId: sub.UserId, UserSubscriptionId: sub.Id,
+				ReservedQuota: 10, Window5hReserved: 10, WindowWeekReserved: 10,
+				Status: CodingReservationStatusReserved, ReservedAt: nowS, UpdatedAt: nowS - 300,
+				SettlementPending: true, SettlementDelta: 5, IntentAtMs: nowMs(),
+			}
+			require.NoError(t, DB.Create(&rowA).Error)
+			stuck, hasPending, err := readCodingPlanIntentStateSnapshot(sub.Id)
+			require.NoError(t, err)
+			assert.False(t, stuck)
+			assert.True(t, hasPending, "recent intent_at_ms with stale updated_at must be classified as healthy young intent")
+
+			// Boundary precision check (Codex P1): an intent that is 2500ms old must be stuck even if
+			// whole-second timestamps would truncate it below 2000ms. Simulate exact ms age = 2100ms.
+			require.NoError(t, DB.Model(&rowA).Update("intent_at_ms", nowMs()-2100).Error)
+			stuck, hasPending, err = readCodingPlanIntentStateSnapshot(sub.Id)
+			require.NoError(t, err)
+			assert.True(t, stuck, "intent 2100ms old must be classified stuck (no second-truncation blind spot)")
+			assert.True(t, hasPending, "pending intent still exists so hasPending is true, but stuck=true takes priority -> 503")
+			require.NoError(t, DB.Where("request_id = ?", "touch-case-a").Delete(&CodingPlanReservation{}).Error)
+
+			// Case B (REAL background retry function touch): create a genuinely stuck positive intent
+			// via real SettleCodingPlanReservation with an injected persistent settlement failure,
+			// then run the real RetryPendingCodingPlanSettlements and verify intent_at_ms is NOT refreshed.
+			_, err = PreConsumeCodingPlanSubscription(admissionRequest(sub, "touch-real-intent", 10))
+			require.NoError(t, err)
+
+			const hook = "opt1_inject_persistent_settle_fail"
+			var failCount atomic.Int32
+			require.NoError(t, DB.Callback().Create().Before("gorm:create").Register(hook, func(tx *gorm.DB) {
+				if e, ok := tx.Statement.Dest.(*CodingPlanUsageEvent); ok && e.EventType == "settle" && e.RequestId == "touch-real-intent" {
+					failCount.Add(1)
+					tx.AddError(errors.New("injected persistent settle failure"))
+				}
+			}))
+			t.Cleanup(func() { _ = DB.Callback().Create().Remove(hook) })
+
+			_ = SettleCodingPlanReservation("touch-real-intent", 50)
+			var before CodingPlanReservation
+			require.NoError(t, DB.Where("request_id = ?", "touch-real-intent").First(&before).Error)
+			require.True(t, before.SettlementPending)
+			require.Greater(t, before.IntentAtMs, int64(0), "real publish must stamp intent_at_ms")
+
+			// Make intent aged > 2s to guarantee it is stuck at snapshot time, keep original intent_at_ms untouched.
+			require.NoError(t, DB.Model(&before).Updates(map[string]any{"intent_at_ms": nowMs() - 5000, "updated_at": nowS - 600}).Error)
+			beforeTouchUpdated := int64(nowS - 600)
+
+			// Record exact intent_at_ms we set and verify retry never changes it.
+			var preRetry CodingPlanReservation
+			require.NoError(t, DB.Where("request_id = ?", "touch-real-intent").First(&preRetry).Error)
+			beforeIntentMs := preRetry.IntentAtMs
+
+			_ = RetryPendingCodingPlanSettlements(20)
+			require.GreaterOrEqual(t, failCount.Load(), int32(2), "real retry worker must have attempted the settlement and failed")
+
+			var after CodingPlanReservation
+			require.NoError(t, DB.Where("request_id = ?", "touch-real-intent").First(&after).Error)
+			require.True(t, after.SettlementPending)
+			assert.Greater(t, after.UpdatedAt, beforeTouchUpdated, "real retry failure touch must have refreshed updated_at")
+			assert.Equal(t, beforeIntentMs, after.IntentAtMs, "real retry failure touch must NOT change intent_at_ms")
+
+			require.NoError(t, DB.Callback().Create().Remove(hook))
+
+			TakeCodingPlanGateCounters()
+			TakeCodingPlanIntentFailClosedCounter()
+			_, err = PreConsumeCodingPlanSubscription(admissionRequest(sub, "touch-e2e-req", 10))
+			assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
+			unavail, _ := TakeCodingPlanGateCounters()
+			closed := TakeCodingPlanIntentFailClosedCounter()
+			assert.Zero(t, unavail)
+			assert.GreaterOrEqual(t, closed, uint64(1))
+
+			require.NoError(t, SettleCodingPlanReservation("touch-real-intent", 50))
+
+			// Case C: intent_at_ms = 0 legacy row with fresh updated_at -> STILL stuck
+			rowC := CodingPlanReservation{
+				RequestId: "touch-case-c", UserId: sub.UserId, UserSubscriptionId: sub.Id,
+				ReservedQuota: 10, Window5hReserved: 10, WindowWeekReserved: 10,
+				Status: CodingReservationStatusReserved, ReservedAt: nowS, UpdatedAt: nowS,
+				SettlementPending: true, SettlementDelta: 5, IntentAtMs: 0,
+			}
+			require.NoError(t, DB.Create(&rowC).Error)
+			stuck, hasPending, err = readCodingPlanIntentStateSnapshot(sub.Id)
+			require.NoError(t, err)
+			assert.True(t, stuck, "intent_at_ms=0 legacy pending rows must be treated as stuck")
+			require.NoError(t, DB.Where("request_id = ?", "touch-case-c").Delete(&CodingPlanReservation{}).Error)
+		})
 	}
-	nowS := GetDBTimestamp()
-
-	// Case A: recent intent_at_ms + stale updated_at -> NOT stuck
-	rowA := CodingPlanReservation{
-		RequestId: "touch-case-a", UserId: fx.sub.UserId, UserSubscriptionId: fx.sub.Id,
-		ReservedQuota: 10, Window5hReserved: 10, WindowWeekReserved: 10,
-		Status: CodingReservationStatusReserved, ReservedAt: nowS, UpdatedAt: nowS - 300,
-		SettlementPending: true, SettlementDelta: 5, IntentAtMs: nowMs(),
-	}
-	require.NoError(t, DB.Create(&rowA).Error)
-	stuck, hasPending, err := readCodingPlanIntentStateSnapshot(fx.sub.Id)
-	require.NoError(t, err)
-	assert.False(t, stuck)
-	assert.True(t, hasPending, "recent intent_at_ms with stale updated_at must be classified as healthy young intent")
-
-	// Boundary precision check (Codex P1): an intent that is 2500ms old must be stuck even if
-	// whole-second timestamps would truncate it below 2000ms. Simulate exact ms age = 2100ms.
-	require.NoError(t, DB.Model(&rowA).Update("intent_at_ms", nowMs()-2100).Error)
-	stuck, hasPending, err = readCodingPlanIntentStateSnapshot(fx.sub.Id)
-	require.NoError(t, err)
-	assert.True(t, stuck, "intent 2100ms old must be classified stuck (no second-truncation blind spot)")
-	assert.True(t, hasPending, "pending intent still exists so hasPending is true, but stuck=true takes priority -> 503")
-	require.NoError(t, DB.Where("request_id = ?", "touch-case-a").Delete(&CodingPlanReservation{}).Error)
-
-	// Case B (REAL background retry function touch): create a genuinely stuck positive intent
-	// via real SettleCodingPlanReservation with an injected persistent settlement failure,
-	// then run the real RetryPendingCodingPlanSettlements and verify intent_at_ms is NOT refreshed.
-	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "touch-real-intent", 10))
-	require.NoError(t, err)
-
-	const hook = "opt1_inject_persistent_settle_fail"
-	var failCount atomic.Int32
-	require.NoError(t, DB.Callback().Create().Before("gorm:create").Register(hook, func(tx *gorm.DB) {
-		if e, ok := tx.Statement.Dest.(*CodingPlanUsageEvent); ok && e.EventType == "settle" && e.RequestId == "touch-real-intent" {
-			failCount.Add(1)
-			tx.AddError(errors.New("injected persistent settle failure"))
-		}
-	}))
-	t.Cleanup(func() { _ = DB.Callback().Create().Remove(hook) })
-
-	_ = SettleCodingPlanReservation("touch-real-intent", 50)
-	var before CodingPlanReservation
-	require.NoError(t, DB.Where("request_id = ?", "touch-real-intent").First(&before).Error)
-	require.True(t, before.SettlementPending)
-	require.Greater(t, before.IntentAtMs, int64(0), "real publish must stamp intent_at_ms")
-
-	// Make intent aged > 2s to guarantee it is stuck at snapshot time, keep original intent_at_ms untouched.
-	require.NoError(t, DB.Model(&before).Updates(map[string]any{"intent_at_ms": nowMs() - 5000, "updated_at": nowS - 600}).Error)
-	beforeTouchUpdated := int64(nowS - 600)
-
-	// Record exact intent_at_ms we set and verify retry never changes it.
-	var preRetry CodingPlanReservation
-	require.NoError(t, DB.Where("request_id = ?", "touch-real-intent").First(&preRetry).Error)
-	beforeIntentMs := preRetry.IntentAtMs
-
-	_ = RetryPendingCodingPlanSettlements(20)
-	require.GreaterOrEqual(t, failCount.Load(), int32(2), "real retry worker must have attempted the settlement and failed")
-
-	var after CodingPlanReservation
-	require.NoError(t, DB.Where("request_id = ?", "touch-real-intent").First(&after).Error)
-	require.True(t, after.SettlementPending)
-	assert.Greater(t, after.UpdatedAt, beforeTouchUpdated, "real retry failure touch must have refreshed updated_at")
-	assert.Equal(t, beforeIntentMs, after.IntentAtMs, "real retry failure touch must NOT change intent_at_ms")
-
-	require.NoError(t, DB.Callback().Create().Remove(hook))
-
-	TakeCodingPlanGateCounters()
-	TakeCodingPlanIntentFailClosedCounter()
-	_, err = PreConsumeCodingPlanSubscription(admissionRequest(fx.sub, "touch-e2e-req", 10))
-	assertCodingGateError(t, err, codingplan.CodeGateUnavailable, 503)
-	unavail, _ := TakeCodingPlanGateCounters()
-	closed := TakeCodingPlanIntentFailClosedCounter()
-	assert.Zero(t, unavail)
-	assert.GreaterOrEqual(t, closed, uint64(1))
-
-	require.NoError(t, SettleCodingPlanReservation("touch-real-intent", 50))
-
-	// Case C: intent_at_ms = 0 legacy row with fresh updated_at -> STILL stuck
-	rowC := CodingPlanReservation{
-		RequestId: "touch-case-c", UserId: fx.sub.UserId, UserSubscriptionId: fx.sub.Id,
-		ReservedQuota: 10, Window5hReserved: 10, WindowWeekReserved: 10,
-		Status: CodingReservationStatusReserved, ReservedAt: nowS, UpdatedAt: nowS,
-		SettlementPending: true, SettlementDelta: 5, IntentAtMs: 0,
-	}
-	require.NoError(t, DB.Create(&rowC).Error)
-	stuck, hasPending, err = readCodingPlanIntentStateSnapshot(fx.sub.Id)
-	require.NoError(t, err)
-	assert.True(t, stuck, "intent_at_ms=0 legacy pending rows must be treated as stuck")
-	require.NoError(t, DB.Where("request_id = ?", "touch-case-c").Delete(&CodingPlanReservation{}).Error)
 }
 
 // TestCodingPlanRealHighChurnPositivePipelineHasNo5xx drives REAL PreConsume + positive-delta
@@ -404,45 +418,107 @@ func TestCodingPlanRealHighChurnPositivePipelineHasNo5xx(t *testing.T) {
 }
 
 func TestCodingPlanIntentAtMsColumnMigrationIdempotent(t *testing.T) {
+	type priorCodingPlanReservation struct {
+		ExecutionState     string `gorm:"type:varchar(16);not null;default:''"`
+		SettlementPending  bool   `gorm:"column:settlement_pending;not null;default:false;index:idx_cpr_pending_id,priority:1"`
+		SettlementDelta    int64  `gorm:"column:settlement_delta;type:bigint;not null;default:0"`
+		WindowGeneration   int    `gorm:"type:int;not null;default:0;index:idx_cpr_sub_gen_status_reserved,priority:2"`
+		Revision           int    `gorm:"not null;default:0"`
+		ModelName          string `gorm:"type:varchar(128);default:''"`
+		SeatId             int    `gorm:"column:seat_id;default:0"`
+		Id                 int    `gorm:"primaryKey;index:idx_cpr_pending_id,priority:2;index:idx_cpr_sub_time,priority:3"`
+		RequestId          string `gorm:"type:varchar(128);uniqueIndex"`
+		UserId             int    `gorm:"index"`
+		UserSubscriptionId int    `gorm:"index;index:idx_cpr_status_sub,priority:2;index:idx_cpr_sub_status,priority:1;index:idx_cpr_sub_gen_status_reserved,priority:1;index:idx_cpr_sub_time,priority:1"`
+		TokenId            int    `gorm:"default:0"`
+		Window5hReserved   int64  `gorm:"type:bigint;default:0"`
+		WindowWeekReserved int64  `gorm:"type:bigint;default:0"`
+		Window5hBucket     string `gorm:"type:varchar(32);default:''"`
+		WindowWeekBucket   string `gorm:"type:varchar(32);default:''"`
+		ReservedQuota      int64  `gorm:"type:bigint;default:0"`
+		SettledQuota       int64  `gorm:"type:bigint;default:0"`
+		Status             string `gorm:"type:varchar(16);default:'reserved';index;index:idx_cpr_status_sub,priority:1;index:idx_cpr_sub_status,priority:2;index:idx_cpr_sub_gen_status_reserved,priority:3"`
+		ReservedAt         int64  `gorm:"type:bigint;default:0;index:idx_cpr_sub_gen_status_reserved,priority:4;index:idx_cpr_sub_time,priority:2"`
+		SettledAt          int64  `gorm:"type:bigint;default:0"`
+		UpdatedAt          int64  `gorm:"type:bigint;default:0"`
+	}
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
 			db := openCodingPlanMatrixDB(t, dialect)
-			// Create legacy table schema WITHOUT intent_at_ms (all other columns via struct then drop column)
-			require.NoError(t, db.AutoMigrate(&CodingPlanReservation{}))
-			require.NoError(t, db.Migrator().DropColumn(&CodingPlanReservation{}, "intent_at_ms"))
+			require.NoError(t, db.AutoMigrate(&Task{}))
+			t.Cleanup(func() { _ = db.Migrator().DropTable(&Task{}) })
+			prodTable := db.NamingStrategy.TableName("CodingPlanReservation")
+			// 1. Build prior-release table schema (0.0.442 columns & indexes) under exact production table name.
+			require.NoError(t, db.Table(prodTable).AutoMigrate(&priorCodingPlanReservation{}))
 			assert.False(t, db.Migrator().HasColumn(&CodingPlanReservation{}, "intent_at_ms"))
 
-			// Insert a legacy row before migration (simulating upgrade with existing data)
+			// 2. Insert representative pre-upgrade rows: one settled historical row and one in-flight pending row.
 			now := GetDBTimestamp()
-			legacy := CodingPlanReservation{
-				RequestId: "mig-legacy-row", UserId: 1, UserSubscriptionId: 1, ReservedQuota: 10,
-				Status: CodingReservationStatusReserved, ReservedAt: now, UpdatedAt: now,
+			seedRows := []map[string]any{
+				{"request_id": "mig-legacy-settled", "user_id": 11, "user_subscription_id": 101, "reserved_quota": 100, "settled_quota": 120, "status": "settled", "reserved_at": now - 60, "settled_at": now - 30, "updated_at": now - 30},
+				{"request_id": "mig-legacy-pending", "user_id": 11, "user_subscription_id": 101, "reserved_quota": 100, "settled_quota": 0, "status": "reserved", "reserved_at": now - 10, "updated_at": now - 10, "settlement_pending": true, "settlement_delta": 20},
 			}
-			// Create via map to avoid unknown column in struct insert
-			require.NoError(t, db.Table("coding_it_coding_plan_reservations").Create(map[string]any{
-				"request_id": "mig-legacy-row", "user_id": 1, "user_subscription_id": 1,
-				"reserved_quota": 10, "status": "reserved", "reserved_at": now, "updated_at": now,
-			}).Error)
-			_ = legacy
+			for _, r := range seedRows {
+				require.NoError(t, db.Table(prodTable).Create(r).Error)
+			}
 
-			// Run AutoMigrate twice (first adds column, second must be a no-op)
-			require.NoError(t, db.AutoMigrate(&CodingPlanReservation{}))
-			require.NoError(t, db.AutoMigrate(&CodingPlanReservation{}))
+			if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+				// ensureCodingPlanSQLiteColumns addresses real unprefixed table names (production has no TablePrefix).
+				// Verify our coding_plan_reservations entry using a standalone unprefixed session on a throwaway table name check.
+				var cols []struct {
+					Name string `gorm:"column:name"`
+				}
+				_ = cols
+				_ = db.Exec("CREATE TABLE IF NOT EXISTS `coding_plan_reservations` (`id` integer PRIMARY KEY, `request_id` varchar(128))").Error
+				require.NoError(t, ensureCodingPlanSQLiteColumns(), "SQLite startup column-diff migration alone must succeed")
+				var hasRaw int64
+				require.NoError(t, db.Raw("SELECT COUNT(*) FROM pragma_table_info('coding_plan_reservations') WHERE name = ?", "intent_at_ms").Scan(&hasRaw).Error)
+				assert.Equal(t, int64(1), hasRaw, "intent_at_ms must be added by SQLite column-diff migration on real table name")
+				_ = db.Exec("DROP TABLE `coding_plan_reservations`").Error
+			}
+
+			// 3. Run real startup migration entrypoints TWICE: production DB.AutoMigrate(&CodingPlanReservation{})
+			//    (exact call inside migrateDB in model/main.go) + EnsureCodingPlanSchema() if prerequisites exist.
+			for pass := 1; pass <= 2; pass++ {
+				require.NoError(t, db.AutoMigrate(&CodingPlanReservation{}), "pass %d AutoMigrate must succeed", pass)
+				if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+					// Verify the real SQLite startup column-diff path also covers intent_at_ms
+					require.NoError(t, ensureCodingPlanSQLiteColumns(), "pass %d SQLite startup column migration must succeed", pass)
+				}
+			}
+
+			// 4. Verify column, data preservation, defaults, and uniqueness constraints after migration.
 			assert.True(t, db.Migrator().HasColumn(&CodingPlanReservation{}, "intent_at_ms"))
+			type rowCols struct {
+				RequestId  string
+				IntentAtMs int64
+				SettledQ   int64 `gorm:"column:settled_quota"`
+				ReservedQ  int64 `gorm:"column:reserved_quota"`
+			}
+			var got []rowCols
+			require.NoError(t, db.Table(prodTable).Select("request_id, intent_at_ms, settled_quota, reserved_quota").Order("request_id").Scan(&got).Error)
+			require.Len(t, got, 2)
+			for _, r := range got {
+				assert.Equal(t, int64(0), r.IntentAtMs, "legacy rows get intent_at_ms=0 (fail-closed classification until settled)")
+				assert.Equal(t, int64(100), r.ReservedQ, "existing reserved_quota must not be altered")
+			}
 
-			var got IntentAtOnlyRow
-			require.NoError(t, db.Table("coding_it_coding_plan_reservations").Select("intent_at_ms").Where("request_id = ?", "mig-legacy-row").Scan(&got).Error)
-			assert.Equal(t, int64(0), got.IntentAtMs, "legacy rows must get intent_at_ms default 0 (treated as stuck until settled)")
+			// Unique constraint on request_id (uniqueIndex) must still reject duplicates.
+			dup := map[string]any{"request_id": "mig-legacy-settled", "user_id": 12, "user_subscription_id": 102, "reserved_quota": 5, "status": "reserved", "reserved_at": now}
+			require.Error(t, db.Table(prodTable).Create(dup).Error, "uniqueIndex on request_id must survive upgrade migration")
 
-			// Verify existing data & PK/index intact
-			assert.True(t, db.Migrator().HasIndex(&CodingPlanReservation{}, "idx_cpr_pending_id"))
-			var cnt int64
-			require.NoError(t, db.Table("coding_it_coding_plan_reservations").Where("request_id = ?", "mig-legacy-row").Count(&cnt).Error)
-			assert.Equal(t, int64(1), cnt)
+			// Composite and key indexes must survive.
+			for _, idx := range []string{"idx_cpr_pending_id", "idx_cpr_sub_gen_status_reserved", "idx_cpr_sub_time", "idx_cpr_status_sub", "idx_cpr_sub_status"} {
+				assert.True(t, db.Migrator().HasIndex(&CodingPlanReservation{}, idx), "index %s must exist after migration", idx)
+			}
+
+			// And verify a legacy pending row (intent_at_ms=0) is classified stuck (fail-closed) after upgrade, never healthy 429.
+			stuck, young, err := readCodingPlanIntentStateSnapshot(101)
+			require.NoError(t, err)
+			assert.True(t, stuck, "pre-upgrade legacy pending intent with intent_at_ms=0 must be treated as stuck on upgraded code")
+			assert.True(t, young)
+
+			t.Cleanup(func() { _ = db.Migrator().DropTable(&CodingPlanReservation{}) })
 		})
 	}
-}
-
-type IntentAtOnlyRow struct {
-	IntentAtMs int64 `gorm:"column:intent_at_ms"`
 }

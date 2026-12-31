@@ -538,6 +538,7 @@ var codingPlanSQLiteTableColumns = []struct {
 	{
 		table: "coding_plan_reservations",
 		columns: []codingPlanSQLiteColumn{
+			{"intent_at_ms", "`intent_at_ms` bigint NOT NULL DEFAULT 0"},
 			{"window_generation", "`window_generation` integer NOT NULL DEFAULT 0"},
 			{"revision", "`revision` integer NOT NULL DEFAULT 0"},
 			{"model_name", "`model_name` varchar(128) DEFAULT ''"},
