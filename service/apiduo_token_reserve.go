@@ -36,7 +36,7 @@ func isTokenOutputReserveRequest(info *relaycommon.RelayInfo) bool {
 		return false
 	}
 	switch info.Request.(type) {
-	case *dto.GeneralOpenAIRequest, *dto.ClaudeRequest, *dto.OpenAIResponsesRequest, *dto.GeminiChatRequest:
+	case *dto.GeneralOpenAIRequest, *dto.ClaudeRequest, *dto.OpenAIResponsesRequest, *dto.GeminiChatRequest, *dto.OpenAIResponsesCompactionRequest:
 		return true
 	}
 	if info.Request == nil {
@@ -76,6 +76,9 @@ func limitedTokenOutputTokens(c *gin.Context, info *relaycommon.RelayInfo) uint6
 	case *dto.ClaudeRequest:
 		if req.MaxTokens != nil && *req.MaxTokens > 0 {
 			maxTokens = min(uint64(*req.MaxTokens), uint64(limitedTokenMaxOutputTokensCap))
+		}
+		if req.MaxTokensToSample != nil && *req.MaxTokensToSample > 0 {
+			maxTokens = max(maxTokens, min(uint64(*req.MaxTokensToSample), uint64(limitedTokenMaxOutputTokensCap)))
 		}
 	case *dto.OpenAIResponsesRequest:
 		maxOutputTokens = uint64FromUintPtr(req.MaxOutputTokens)
@@ -194,6 +197,15 @@ func limitedTokenPreConsumeTarget(c *gin.Context, info *relaycommon.RelayInfo, f
 	return fundingQuota + extraQuota, nil
 }
 
+// tokenOutputHoldNeeded reports whether the token leg must reserve output quota
+// even when the input funding pre-consume rounded down to 0 (BUG-1 residual bypass).
+func (s *BillingSession) tokenOutputHoldNeeded() bool {
+	if s.trusted || s.relayInfo == nil || s.relayInfo.IsPlayground {
+		return false
+	}
+	return isTokenOutputReserveRequest(s.relayInfo)
+}
+
 // preConsumeTokenLegWithHold reserves the token leg inside preConsume BEFORE
 // funding.PreConsume runs. Keeping token reservation first preserves the original
 // rollback invariant: if funding pre-consume fails (or is rejected), the existing
@@ -253,19 +265,15 @@ func (s *BillingSession) settleWithTokenHold(actualQuota int) error {
 	}
 
 	// 2) Token leg (release surplus hold or charge excess)
+	// Mirror upstream Settle: on token leg failure still populate subscription
+	// post-delta snapshots below before returning, so log/notify values stay exact.
+	var tokenSettleErr error
 	if tokenDelta != 0 && !s.relayInfo.IsPlayground {
-		if tokenErr := model.SettleTokenDelta(s.relayInfo.UserId, s.relayInfo.TokenId, s.relayInfo.TokenKey, tokenDelta); tokenErr != nil {
-			// Mirror upstream BillingSession.Settle failure contract: failedSettlement
-			// sets reserveUnresolved (blocking any later Refund from double-refunding
-			// committed funds), and s.settled=true prevents re-applying tokenDelta on retry.
-			s.failedSettlement(actualQuota, true, tokenErr)
-			if s.reserveUnresolved {
-				tokenErr = errors.Join(ErrSettlementPending, tokenErr)
-			}
+		if err := model.SettleTokenDelta(s.relayInfo.UserId, s.relayInfo.TokenId, s.relayInfo.TokenKey, tokenDelta); err != nil {
+			s.failedSettlement(actualQuota, true, err)
+			tokenSettleErr = err
 			common.SysLog(common.LogText("error settling limited-token hold adjustment (userId=%d, tokenId=%d, tokenDelta=%d): %s",
-				s.relayInfo.UserId, s.relayInfo.TokenId, tokenDelta, tokenErr.Error()))
-			s.settled = true
-			return tokenErr
+				s.relayInfo.UserId, s.relayInfo.TokenId, tokenDelta, err.Error()))
 		}
 	}
 
@@ -279,5 +287,11 @@ func (s *BillingSession) settleWithTokenHold(actualQuota int) error {
 		}
 	}
 	s.settled = true
+	if tokenSettleErr != nil {
+		if s.reserveUnresolved {
+			return errors.Join(ErrSettlementPending, tokenSettleErr)
+		}
+		return tokenSettleErr
+	}
 	return nil
 }

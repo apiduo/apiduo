@@ -1267,7 +1267,9 @@ func codingCreditResult(result string, existing bool) (bool, error) {
 		return false, nil
 	case "LOST_WINDOW":
 		return false, errCodingGateLostWindow
-	case "STALE_GATE", "MISSING_ACTIVE":
+	case "STALE_GATE":
+		return false, fmt.Errorf("%w: %w", errCodingPlanWindowMemberMissing, errCodingPlanWindowStaleSentinel)
+	case "MISSING_ACTIVE":
 		return false, errCodingPlanWindowMemberMissing
 	case "COUNTER_MISSING":
 		return false, errCodingPlanWindowCounterMissing
@@ -1380,6 +1382,7 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 	intentDeadline := time.Now().Add(codingAdmissionIntentBudget)
 	var syncWindowDeadline time.Time
 	var reset, rebuild bool
+	staleCatchUps := 0
 	intentAttempts := 0
 	syncAttempts := 0
 	for {
@@ -1419,6 +1422,25 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 			poll := min(time.Duration(syncAttempts)*10*time.Millisecond, 80*time.Millisecond) + time.Duration(randJitterMs(10))*time.Millisecond
 			time.Sleep(min(poll, time.Duration(max(0, int64(time.Until(syncWindowDeadline))))))
 		case codingPlanWindowRecoveryRequired(err):
+			if errors.Is(err, errCodingPlanWindowStaleSentinel) {
+				caughtUp, forceRebuild, catchErr := catchUpStaleCodingPlanAppliedRev(req.SubscriptionId)
+				if catchErr != nil {
+					var gateBusy *CodingPlanGateError
+					if errors.As(catchErr, &gateBusy) && gateBusy.Code == codingplan.CodeGateBusy {
+						return nil, catchErr
+					}
+					return nil, errCodingGateRebuilding
+				}
+				if caughtUp && staleCatchUps < 2 {
+					staleCatchUps++
+					continue
+				}
+				if !forceRebuild {
+					if !caughtUp {
+						return nil, newCodingPlanGateBusyError("Coding Plan window revision converging, retry shortly")
+					}
+				}
+			}
 			if rebuild || RebuildCodingPlanGateState(req.SubscriptionId) != nil {
 				return nil, errCodingGateRebuilding
 			}

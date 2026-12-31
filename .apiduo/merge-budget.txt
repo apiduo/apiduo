@@ -1814,8 +1814,11 @@ deleted	8940
 # 路由注册表 router/apiduo_routes.go 为 OWN 文件，已去掉多余的 unified-metadata 标记块（0 块）。
 files	495
 blocks	2451
-added	28474
-deleted	8960
+added	28475
+deleted	8961
 # 2026-12-31 0.0.428 修复预算：基于线上 0.0.427（df51af6e5，495/2451 含 0.0.427 的 Passport 块基线）
 # 叠加本修复后实测为 495/2451/28474/8960：单文件超限块数全部零增长，仅 controller/topup.go +2 块（pid 与回调金额），
 # 替换上游函数调用产生少量 deleted 行，其余核心逻辑全部位于自有 apiduo_*.go 文件。
+# 2026-12-31 0.0.436 自审热修预算（High-1 零输入预扣跳过令牌保证金）：仅 service/billing_session.go 既有 ws-reserve 块内把
+# `if effectiveQuota > 0 {` 改为 `if effectiveQuota > 0 || s.tokenOutputHoldNeeded() {`（+0 块 / +1 added / +1 deleted），
+# 使非 trusted 有限额令牌在输入预扣截断为 0 时仍预扣输出保证金；核心逻辑全部落在自有 apiduo_token_reserve.go。

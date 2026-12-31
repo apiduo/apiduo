@@ -463,7 +463,7 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		ws.ReservationStep(id, "not_attempted", "pending", effectiveQuota, false)
 	}
 	// ---- 1) 预扣令牌额度 ----
-	if effectiveQuota > 0 {
+	if effectiveQuota > 0 || s.tokenOutputHoldNeeded() {
 		if err := s.preConsumeTokenLegWithHold(c, effectiveQuota); err != nil {
 			// APIDUO:ws-reserve:END
 			// APIDUO:ws-reserve:BEGIN
