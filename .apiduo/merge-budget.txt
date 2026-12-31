@@ -1866,7 +1866,7 @@ deleted	8963
 # 其余核心逻辑（tokenLegBaseQuota / reserveTrustedTokenOnly / 异常双腿 gap 金额 / Exhausted 状态原子恢复）
 # 均落在自有文件 service/apiduo_token_reserve.go、service/apiduo_ws_shutdown.go、model/apiduo_token_state.go，不计入上游合并面。
 # 2026-12-31 P0-2 R4 边界闭环（files 496 -> 496，blocks 2452 -> 2453 [+1]，added 28583 -> 28586 [+3 净增相对 28555 为 +31]，deleted 8963 -> 8964）：
-# 1) service/tiered_settle.go 新增唯一 1 个标记块（该文件原 0 块，符合单文件 <=3 约束）：ratio 计费跨组重试时重算有限额令牌保证金（+5 added）。
+# 1) service/tiered_settle.go 原有 1 个 model-lifecycle 块，本次新增第 2 个块 token-hold-group-retry（累计 2 块 <=3 上限）：ratio 计费跨组重试时重算有限额令牌保证金（+5 added）。
 # 2) service/billing_session.go 既有块内 +3 净行：钱包/令牌预扣不等时的 WS 登记与行初始化、refund 双腿上报单行封装（删 14 旧行），reserve 统一分派。
 # 3) service/billing.go 既有 ws-settlement 块内 +6 净行：trusted 令牌保证金在 WS 预扣/结算结果中的双腿登记（调自有文件 helper）。
 files	496

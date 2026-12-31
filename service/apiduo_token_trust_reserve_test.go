@@ -697,6 +697,10 @@ func TestTrustQuotaTokenTieredGroupRetryRealPrepare(t *testing.T) {
 
 	for i, e := range errs {
 		require.Error(t, e, "request %d cross-group upgrade must be rejected via PrepareTieredBillingForSelectedGroup", i)
+		var apiErr *types.NewAPIError
+		require.ErrorAs(t, e, &apiErr, "request %d rejection must be NewAPIError, got %v", i, e)
+		assert.Equal(t, http.StatusForbidden, apiErr.StatusCode, "request %d must fail with 403 token quota error", i)
+		assert.Equal(t, types.ErrorCodePreConsumeTokenQuotaFailed, apiErr.GetErrorCode(), "request %d must fail specifically on token quota insufficient", i)
 	}
 	// Both refund cleanly without overdraw.
 	require.NoError(t, infoA.Billing.(*BillingSession).refund(trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain), true, nil))
@@ -719,7 +723,12 @@ func TestTrustQuotaTokenTieredGroupRetryRealPrepare(t *testing.T) {
 	assert.Equal(t, 8_000_400, infoC.Billing.(*BillingSession).tokenConsumed)
 	infoC.PriceData.GroupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: 2}
 	infoC.TieredBillingSnapshot.GroupRatio = 1
-	require.NotNil(t, PrepareTieredBillingForSelectedGroup(trustTokenContext(t, u2.Id, t2.Id, t2.Key, 15_000_000), infoC), "remaining token insufficient to top up to 16M so non-trusted cross-group upgrade rejected")
+	nonTrustedErr := PrepareTieredBillingForSelectedGroup(trustTokenContext(t, u2.Id, t2.Id, t2.Key, 15_000_000), infoC)
+	require.Error(t, nonTrustedErr, "remaining token insufficient to top up to 16M so non-trusted cross-group upgrade rejected")
+	var ntAPIErr *types.NewAPIError
+	require.ErrorAs(t, nonTrustedErr, &ntAPIErr)
+	assert.Equal(t, http.StatusForbidden, ntAPIErr.StatusCode)
+	assert.Equal(t, types.ErrorCodePreConsumeTokenQuotaFailed, ntAPIErr.GetErrorCode())
 	require.NoError(t, infoC.Billing.(*BillingSession).refund(trustTokenContext(t, u2.Id, t2.Id, t2.Key, 15_000_000), true, nil))
 	flushTrustTokens(t)
 }
@@ -748,6 +757,10 @@ func TestRatioModeCrossGroupRetryTopsUpTokenHold(t *testing.T) {
 		inf.TieredBillingSnapshot = nil
 		err := PrepareTieredBillingForSelectedGroup(trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain), inf)
 		require.Error(t, err, "ratio-mode cross-group retry with insufficient token balance must reject new hold")
+		var apiErr *types.NewAPIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
+		assert.Equal(t, types.ErrorCodePreConsumeTokenQuotaFailed, apiErr.GetErrorCode())
 	}
 	require.NoError(t, infoA.Billing.(*BillingSession).refund(trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain), true, nil))
 	require.NoError(t, infoB.Billing.(*BillingSession).refund(trustTokenContext(t, user.Id, tok.Id, tok.Key, tokenRemain), true, nil))
