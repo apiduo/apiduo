@@ -462,13 +462,13 @@ export function CreditsSiteLanding() {
             <span className='wb-cs-eyebrow'>{t('Pricing')}</span>
             <h2>{t('Clear CNY pricing, transparent credit spending')}</h2>
             <p className='wb-cs-sub-p'>
-              {t('Plan prices are fixed in RMB. Credits are valid for the subscription period and never fall back to your wallet balance.')}
+              {t('Credit packs are priced in CNY with 1-year validity and top-up extension. Never fall back to your wallet balance.')}
             </p>
           </div>
           {pricingContent}
           <div className='wb-cs-note'>
             <b>{t('About multipliers:')}</b>{' '}
-            {t('The x multiplier label shows the relative credit consumption speed of each model in this site\'s plan, calculated directly from our published model credit price list. Custom model calls do not consume your official platform credits.')}
+            {t('The x multiplier label shows relative credit burn speed per model, derived from published model credit rates. Custom model calls do not consume your official platform credits.')}
           </div>
         </div>
       </section>

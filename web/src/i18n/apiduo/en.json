@@ -2350,6 +2350,8 @@
     "Official advanced monthly equivalent (¥1,344 billed yearly)": "Official advanced monthly equivalent (¥1,344 billed yearly)",
     "Official Flagship (monthly auto-renew)": "Official Flagship (monthly auto-renew)",
     "Official Standard (one-time monthly)": "Official Standard (one-time monthly)",
-    "Official credit top-up pack (pure credits)": "Official credit top-up pack (pure credits)"
+    "Official credit top-up pack (pure credits)": "Official credit top-up pack (pure credits)",
+    "Credit packs are priced in CNY with 1-year validity and top-up extension. Never fall back to your wallet balance.": "Credit packs are priced in CNY with 1-year validity and top-up extension. Never fall back to your wallet balance.",
+    "The x multiplier label shows relative credit burn speed per model, derived from published model credit rates. Custom model calls do not consume your official platform credits.": "The x multiplier label shows relative credit burn speed per model, derived from published model credit rates. Custom model calls do not consume your official platform credits."
   }
 }

@@ -2270,9 +2270,9 @@
     "Official Standard plan (one-time monthly)": "官方標準版（單月買斷）",
     "Auto-renew ¥70/mo (requires auto-billing; includes time-limited bonus credits)": "連續包月 ¥70/月（需開通自動扣費；含限時加贈積分）",
     "Plan & credit price comparison (CNY)": "套餐與積分單價對比（人民幣）",
-    "Plan": "套餐 / 方案",
+    "Plan": "積分包 / 方案",
     "Price (one-time monthly)": "價格（單月買斷）",
-    "Monthly credits": "月度積分",
+    "Monthly credits": "到賬積分",
     "Per 100 credits (one-time)": "每 100 積分（買斷）",
     "Per 100 credits (auto-renew)": "每 100 積分（自動續費）",
     "Notes": "說明",
@@ -2291,10 +2291,10 @@
     "Even compared against official annual auto-renew bundles with all promotional bonus credits included, our credits cost a fraction of the price — with no annual lock-in.": "哪怕直接拿官方「連續包年 5.6 折 + 吃滿全部限時加贈積分」的最低單價來比，我們的單次買斷積分依然便宜得多，而且不用被年付自動扣費綁住。",
     "Official absolute lowest credit price (benchmark)": "官方絕對最低積分單價（對比基準）",
     "Official Flagship annual auto-renew ¥6,720/yr (avg ¥560/mo) ÷ 50,000 monthly credits (requires auto-billing & includes 30,000 limited-time bonus credits)": "官方旗艦版連續包年 ¥6,720/年（月均 ¥560）÷ 每月 50,000 積分（需開啟自動扣費，且含每月 30,000 限時加贈積分）",
-    "Our cheapest plan unit price (one-time purchase)": "本站最低套餐積分單價（單次買斷）",
+    "Our cheapest plan unit price (one-time purchase)": "本站最低單價積分包（單次買斷）",
     "Save": "立省",
     "vs official lowest credit price": "對比官方最低積分單價",
-    "Our credit packages vs official lowest benchmark": "本站積分套餐 vs 官方最低價基準",
+    "Our credit packages vs official lowest benchmark": "本站積分包 vs 官方最低價基準",
     "One-time price": "單次買斷價",
     "Credits included": "包含積分",
     "Price per 1,000 credits": "每 1,000 積分單價",
@@ -2350,6 +2350,8 @@
     "Official advanced monthly equivalent (¥1,344 billed yearly)": "Official advanced monthly equivalent (¥1,344 billed yearly)",
     "Official Flagship (monthly auto-renew)": "官方旗艦版（連續包月 7 折）",
     "Official Standard (one-time monthly)": "官方標準版（單月買斷）",
-    "Official credit top-up pack (pure credits)": "官方個人加量包（純積分充值）"
+    "Official credit top-up pack (pure credits)": "官方個人加量包（純積分充值）",
+    "Credit packs are priced in CNY with 1-year validity and top-up extension. Never fall back to your wallet balance.": "積分包人民幣明碼標價，有效期 1 年（續充自動順延），絕不回退扣你的錢包餘額。",
+    "The x multiplier label shows relative credit burn speed per model, derived from published model credit rates. Custom model calls do not consume your official platform credits.": "x 倍率標籤表示各模型的相對積分消耗速度，直接由公開的模型積分單價表換算得出；自訂模型呼叫不消耗你的官方平台積分。"
   }
 }

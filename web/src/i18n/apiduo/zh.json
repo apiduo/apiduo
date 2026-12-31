@@ -2270,9 +2270,9 @@
     "Official Standard plan (one-time monthly)": "官方标准版（单月买断）",
     "Auto-renew ¥70/mo (requires auto-billing; includes time-limited bonus credits)": "连续包月 ¥70/月（需开通自动扣费；含限时加赠积分）",
     "Plan & credit price comparison (CNY)": "套餐与积分单价对比（人民币）",
-    "Plan": "套餐 / 方案",
+    "Plan": "积分包 / 方案",
     "Price (one-time monthly)": "价格（单月买断）",
-    "Monthly credits": "月度积分",
+    "Monthly credits": "到账积分",
     "Per 100 credits (one-time)": "每 100 积分（买断）",
     "Per 100 credits (auto-renew)": "每 100 积分（自动续费）",
     "Notes": "说明",
@@ -2291,10 +2291,10 @@
     "Even compared against official annual auto-renew bundles with all promotional bonus credits included, our credits cost a fraction of the price — with no annual lock-in.": "哪怕直接拿官方「连续包年 5.6 折 + 吃满全部限时加赠积分」的最低单价来比，我们的单次买断积分依然便宜得多，而且不用被年付自动扣费绑住。",
     "Official absolute lowest credit price (benchmark)": "官方绝对最低积分单价（对比基准）",
     "Official Flagship annual auto-renew ¥6,720/yr (avg ¥560/mo) ÷ 50,000 monthly credits (requires auto-billing & includes 30,000 limited-time bonus credits)": "官方旗舰版连续包年 ¥6,720/年（月均 ¥560）÷ 每月 50,000 积分（需开启自动扣费，且含每月 30,000 限时加赠积分）",
-    "Our cheapest plan unit price (one-time purchase)": "本站最低套餐积分单价（单次买断）",
+    "Our cheapest plan unit price (one-time purchase)": "本站最低单价积分包（单次买断）",
     "Save": "立省",
     "vs official lowest credit price": "对比官方最低积分单价",
-    "Our credit packages vs official lowest benchmark": "本站积分套餐 vs 官方最低价基准",
+    "Our credit packages vs official lowest benchmark": "本站积分包 vs 官方最低价基准",
     "One-time price": "单次买断价",
     "Credits included": "包含积分",
     "Price per 1,000 credits": "每 1,000 积分单价",
@@ -2350,6 +2350,8 @@
     "Official advanced monthly equivalent (¥1,344 billed yearly)": "Official advanced monthly equivalent (¥1,344 billed yearly)",
     "Official Flagship (monthly auto-renew)": "Official Flagship (monthly auto-renew)",
     "Official Standard (one-time monthly)": "Official Standard (one-time monthly)",
-    "Official credit top-up pack (pure credits)": "Official credit top-up pack (pure credits)"
+    "Official credit top-up pack (pure credits)": "Official credit top-up pack (pure credits)",
+    "Credit packs are priced in CNY with 1-year validity and top-up extension. Never fall back to your wallet balance.": "积分包人民币明码标价，有效期 1 年（续充自动顺延），绝不回退扣你的钱包余额。",
+    "The x multiplier label shows relative credit burn speed per model, derived from published model credit rates. Custom model calls do not consume your official platform credits.": "x 倍率标签表示各模型的相对积分消耗速度，直接由公开的模型积分单价表换算得出；自定义模型调用不消耗你的官方平台积分。"
   }
 }
