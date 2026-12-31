@@ -1836,3 +1836,12 @@ files	495
 blocks	2452
 added	28480
 deleted	8961
+
+# 2026-12-31 metadata-health 四桶治理面板挂载预算：495/2451/28489/8961。
+# 上游文件数不变（495），删除上游行数不变（8961）；web/src/features/models/index.tsx 将相邻的两个 APIDUO:model-lifecycle 块合并为 1 块
+# 并在其中挂载 MetadataHealthPanel（该文件 APIDUO 块数 4->3，满足单文件 ≤3 上限，因此总块数 2452->2451 净减 1）；
+# added +9 全部在该标记块内；四桶面板组件/API/类型与后端 MetadataHealthSearch 扩展全部落在 OWN 新文件（0 上游改动）。
+files	495
+blocks	2451
+added	28489
+deleted	8961

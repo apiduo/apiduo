@@ -162,7 +162,7 @@ func GetModelAuthoringGaps(c *gin.Context) {
 	}
 	if c.Query("view") == "metadata-health" {
 		viewLimit, viewOffset := limit, offset
-		report := model.MetadataHealthScan(c.Query("bucket"), viewLimit, viewOffset)
+		report := model.MetadataHealthSearch(c.Query("bucket"), c.Query("search"), viewLimit, viewOffset)
 		common.ApiSuccess(c, report)
 		return
 	}
