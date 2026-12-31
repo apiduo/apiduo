@@ -64,6 +64,11 @@ func InitChannelCache() {
 		}
 		groups := strings.SplitSeq(channel.Group, ",")
 		for group := range groups {
+			// APIDUO:channel-cache-safe:BEGIN
+			if newGroup2model2channels[group] == nil {
+				newGroup2model2channels[group] = make(map[string][]int)
+			}
+			// APIDUO:channel-cache-safe:END
 			models := channel.GetModels()
 			for _, model := range models {
 				if _, ok := newGroup2model2channels[group][model]; !ok {
@@ -112,13 +117,25 @@ func InitChannelCache() {
 	common.SysLog(common.LogText("channels synced from database"))
 }
 
+// APIDUO:channel-cache-safe:BEGIN
 func SyncChannelCache(frequency int) {
 	for {
 		time.Sleep(time.Duration(frequency) * time.Second)
 		common.SysLog(common.LogText("syncing channels from database"))
-		InitChannelCache()
+		// Per-iteration closure resets the defer/recover scope so a failed cache
+		// rebuild can never crash the background goroutine (and whole process).
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					common.SysError(common.LogText("SyncChannelCache tick panic recovered: %v", r))
+				}
+			}()
+			InitChannelCache()
+		}()
 	}
 }
+
+// APIDUO:channel-cache-safe:END
 
 func GetRandomSatisfiedChannel(
 	group string,

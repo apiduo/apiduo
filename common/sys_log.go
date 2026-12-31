@@ -51,7 +51,7 @@ func SingleLineLog(s string) string {
 // APIDUO:single-line-log:END
 func SysLog(s string) {
 	// APIDUO:single-line-log:BEGIN
-	s = SingleLineLog(s)
+	s = RedactSecretsText(SingleLineLog(s))
 	// APIDUO:single-line-log:END
 	t := time.Now()
 	LogWriterMu.RLock()
@@ -61,7 +61,7 @@ func SysLog(s string) {
 
 func SysError(s string) {
 	// APIDUO:single-line-log:BEGIN
-	s = SingleLineLog(s)
+	s = RedactSecretsText(SingleLineLog(s))
 	// APIDUO:single-line-log:END
 	t := time.Now()
 	LogWriterMu.RLock()

@@ -1775,7 +1775,15 @@ deleted	8904
 # 权限校验与日志 Other 脱敏。files +4 / added +53 / deleted +6，无新增标记块。
 # 2026-12-31 凌晨补：上述出口修改全部包进 APIDUO:public-error-redact 标记块，满足
 # markercheck 未标记行门禁（files=494，blocks +6=2440，各文件块数均 ≤3，added=28378）。
+# 2026-12-31 晨：0.0.424 三轮复测抓到生产级崩溃与 stdout 泄露。
+# 1) FixAbility 非事务 TRUNCATE abilities + 50/批重建期间，SyncChannelCache(15s) 并发读到
+#    部分 abilities 分组，InitChannelCache 写入未初始化的内层 map 触发 nil map panic，
+#    后台 goroutine 未 recover 导致整个网关进程退出（线上重启 2 次、Round3 全量 502）。
+#    model/channel_cache.go 内层 map 惰性初始化 + 定时同步循环 recover（块数 2->3，≤3）。
+# 2) SysLog/SysError 输出前过 RedactSecretsText（复用已有 single-line-log 块，0 新增块），
+#    封堵渠道测试上游 401 回显 Key 明文写入容器 stdout。
+# files 不变(494)，blocks +2=2442，added +18=28396，deleted +1=8922。
 files	494
-blocks	2440
-added	28378
-deleted	8921
+blocks	2442
+added	28396
+deleted	8922
