@@ -277,14 +277,8 @@ func TestP1RealClickHouseEndToEndVisibility(t *testing.T) {
 func TestP1ReadBarrierTimesOutWhileSlowInsertHoldsFlushLock(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
-	var once sync.Once
-
-	ins := &blockingProbeInserter{started: started, release: release}
-	_ = ins
-	// Use p13ProbeInserter-style inline custom struct via local type alias:
 	bins := &slowLockInserter{entered: started, release: release}
 	w := newP13LiveWriterWithInserter(t, 5*time.Second, 500, bins)
-	once.Do(func() {})
 
 	require.NoError(t, writeLogWithAdmission(&Log{UserId: 1, Type: LogTypeConsume, RequestId: common.GetUUID(), CreatedAt: common.GetTimestamp()}, nil))
 	select {
