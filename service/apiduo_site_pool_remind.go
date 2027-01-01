@@ -66,6 +66,11 @@ type SitePoolRemindRunResult struct {
 
 var sitePoolRemindNotifyFn = NotifyUser
 
+type sitePoolExpiryClaim struct {
+	item model.SitePoolExpiryCandidate
+	days int
+}
+
 // RunSitePoolRemindOnce sweeps all site pools (subscription, yearly, topup) for:
 //  1. Expiry reminders at 7 days and 1 day before end_time (only pools with remaining balance > 0).
 //  2. Low-balance reminders when remaining credits drop below 10% of pool total (rearmed on recharge/refund).
@@ -75,24 +80,24 @@ func RunSitePoolRemindOnce(ctx context.Context) (SitePoolRemindRunResult, error)
 	if !common.QuotaRemindEnabled {
 		return res, nil
 	}
-	// 1-day expiry pass first (most urgent), then 7-day, then low balance.
+	// Collect claimed items per user so multiple alerts in one pass send ONE combined notification
+	// (the platform notification limit is ~2 emails per 10 minutes per user).
+	byUserExp := map[int][]sitePoolExpiryClaim{}
+	byUserLow := map[int][]model.PoolLowBalanceItem{}
+	userOrder := []int{}
+
 	for _, days := range []int{1, 7} {
 		items, err := model.ClaimDueSitePoolExpiryReminders(ctx, days, sitePoolRemindBatchLimit)
 		if err != nil {
 			return res, err
 		}
 		for _, item := range items {
-			sent, attempted := sendPoolExpiryNotice(ctx, item, days)
-			if sent {
-				if days == 1 {
-					res.Expiry1dSent++
-				} else {
-					res.Expiry7dSent++
+			if _, seen := byUserExp[item.Sub.UserId]; !seen {
+				if _, hasLow := byUserLow[item.Sub.UserId]; !hasLow {
+					userOrder = append(userOrder, item.Sub.UserId)
 				}
 			}
-			if !sent && !attempted {
-				res.SkippedNoReach++
-			}
+			byUserExp[item.Sub.UserId] = append(byUserExp[item.Sub.UserId], sitePoolExpiryClaim{item: item, days: days})
 		}
 	}
 
@@ -101,12 +106,23 @@ func RunSitePoolRemindOnce(ctx context.Context) (SitePoolRemindRunResult, error)
 		return res, err
 	}
 	for _, item := range lows {
-		sent, attempted := sendPoolLowBalanceNotice(ctx, item)
-		if sent {
-			res.LowQuotaSent++
+		if _, seen := byUserLow[item.Sub.UserId]; !seen {
+			if _, hasExp := byUserExp[item.Sub.UserId]; !hasExp {
+				userOrder = append(userOrder, item.Sub.UserId)
+			}
 		}
+		byUserLow[item.Sub.UserId] = append(byUserLow[item.Sub.UserId], item)
+	}
+
+	for _, userId := range userOrder {
+		exps := byUserExp[userId]
+		lbs := byUserLow[userId]
+		sent, attempted, counts := sendCombinedPoolRemindNotice(ctx, userId, exps, lbs)
+		res.Expiry7dSent += counts[0]
+		res.Expiry1dSent += counts[1]
+		res.LowQuotaSent += counts[2]
 		if !sent && !attempted {
-			res.SkippedNoReach++
+			res.SkippedNoReach += len(exps) + len(lbs)
 		}
 	}
 	return res, nil
@@ -242,40 +258,6 @@ func renderPoolLowBalanceText(item model.PoolLowBalanceItem, lang string) (strin
 	}
 }
 
-func sendPoolExpiryNotice(ctx context.Context, item model.SitePoolExpiryCandidate, days int) (sent bool, attempted bool) {
-	user, setting, ok := loadSitePoolNotifyTarget(ctx, item.Sub.UserId)
-	if !ok {
-		return false, false
-	}
-	subject, body := renderPoolExpiryText(item, days, setting.Language)
-	notify := dto.NewNotify(notifyTypeSitePoolRemind, subject, body, nil)
-	if err := sitePoolRemindNotifyFn(user.Id, user.Email, setting, notify); err != nil {
-		common.SysLog(common.LogText("site pool expiry notify failed for user %d pool %d: %s", user.Id, item.Sub.Id, common.MaskSensitiveInfo(err.Error())))
-		// If rate-limited or failed, release the claimed bit so next tick can retry.
-		releasePoolExpiryClaim(item.Sub.Id, item.Sub.EndTime, days)
-		return false, true
-	}
-	return true, true
-}
-
-func sendPoolLowBalanceNotice(ctx context.Context, item model.PoolLowBalanceItem) (sent bool, attempted bool) {
-	user, setting, ok := loadSitePoolNotifyTarget(ctx, item.Sub.UserId)
-	if !ok {
-		return false, false
-	}
-	subject, body := renderPoolLowBalanceText(item, setting.Language)
-	notify := dto.NewNotify(notifyTypeSitePoolRemind, subject, body, nil)
-	if err := sitePoolRemindNotifyFn(user.Id, user.Email, setting, notify); err != nil {
-		common.SysLog(common.LogText("site pool low balance notify failed for user %d pool %d: %s", user.Id, item.Sub.Id, common.MaskSensitiveInfo(err.Error())))
-		// Clear low_balance_reminded latch so next sweep retries.
-		_ = model.DB.WithContext(ctx).Model(&model.SiteSubscriptionPoolMeta{}).
-			Where("user_subscription_id = ?", item.Sub.Id).
-			Update("low_balance_reminded", false).Error
-		return false, true
-	}
-	return true, true
-}
-
 func releasePoolExpiryClaim(subId int, endTime int64, days int) {
 	bit := 1
 	if days <= 1 {
@@ -284,6 +266,82 @@ func releasePoolExpiryClaim(subId int, endTime int64, days int) {
 	_ = model.DB.Model(&model.SiteSubscriptionPoolMeta{}).
 		Where("user_subscription_id = ? AND expiry_remind_end_time = ?", subId, endTime).
 		Update("expiry_remind_stage", gorm.Expr("expiry_remind_stage & ~?", bit)).Error
+}
+
+// sendCombinedPoolRemindNotice merges all claimed reminders for one user into a single notification.
+// Returns (sent, attempted, counts[exp7d, exp1d, low]).
+func sendCombinedPoolRemindNotice(ctx context.Context, userId int, exps []sitePoolExpiryClaim, lbs []model.PoolLowBalanceItem) (bool, bool, [3]int) {
+	counts := [3]int{}
+	user, setting, ok := loadSitePoolNotifyTarget(ctx, userId)
+	if !ok {
+		return false, false, counts
+	}
+	lang := normalizePoolLang(setting.Language)
+	type line struct{ text string }
+	lines := []string{}
+	c7, c1, cl := 0, 0, 0
+	for _, e := range exps {
+		subject, body := renderPoolExpiryText(e.item, e.days, lang)
+		// First line of body for clean bullet summary
+		lines = append(lines, "• "+subject+"："+strings.SplitN(body, "\n", 2)[0])
+		if e.days == 1 {
+			c1++
+		} else {
+			c7++
+		}
+	}
+	for _, l := range lbs {
+		_, body := renderPoolLowBalanceText(l, lang)
+		lines = append(lines, "• "+body)
+		cl++
+	}
+	if len(lines) == 0 {
+		return false, false, counts
+	}
+	link := poolConsoleLink(expsFirstSiteKey(exps, lbs))
+	var title string
+	switch lang {
+	case "zh-CN":
+		title = fmt.Sprintf("积分池到期/余额提醒（共 %d 项）", len(lines))
+	case "zh-TW":
+		title = fmt.Sprintf("積分池到期／餘額提醒（共 %d 項）", len(lines))
+	default:
+		title = fmt.Sprintf("Credit pool expiry & balance reminders (%d)", len(lines))
+	}
+	if len(lines) == 1 {
+		// Keep precise single-item subject when only one alert fires
+		if len(exps) == 1 {
+			title, _ = renderPoolExpiryText(exps[0].item, exps[0].days, lang)
+		} else {
+			title, _ = renderPoolLowBalanceText(lbs[0], lang)
+		}
+	}
+	body := strings.Join(lines, "\n\n") + "\n\n" + link
+	notify := dto.NewNotify(notifyTypeSitePoolRemind, title, body, nil)
+	if err := sitePoolRemindNotifyFn(user.Id, user.Email, setting, notify); err != nil {
+		common.SysLog(common.LogText("site pool remind notify failed for user %d: %s", user.Id, common.MaskSensitiveInfo(err.Error())))
+		// Release claimed latches so a later run retries once the limit window resets.
+		for _, e := range exps {
+			releasePoolExpiryClaim(e.item.Sub.Id, e.item.Sub.EndTime, e.days)
+		}
+		for _, l := range lbs {
+			_ = model.DB.WithContext(ctx).Model(&model.SiteSubscriptionPoolMeta{}).
+				Where("user_subscription_id = ?", l.Sub.Id).Update("low_balance_reminded", false).Error
+		}
+		return false, true, counts
+	}
+	counts[0], counts[1], counts[2] = c7, c1, cl
+	return true, true, counts
+}
+
+func expsFirstSiteKey(exps []sitePoolExpiryClaim, lbs []model.PoolLowBalanceItem) string {
+	if len(exps) > 0 {
+		return exps[0].item.Sub.SiteKey
+	}
+	if len(lbs) > 0 {
+		return lbs[0].Sub.SiteKey
+	}
+	return ""
 }
 
 const notifyTypeSitePoolRemind = "site_pool_remind"
