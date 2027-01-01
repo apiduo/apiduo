@@ -534,3 +534,23 @@ func ensureSitePoolTablesTx(tx *gorm.DB) {
 		_ = ensureSitePoolTables()
 	}
 }
+
+// ResolveSitePlanPoolKind normalizes pool_kind input with duration fallback so all validation/upsert paths agree.
+func ResolveSitePlanPoolKind(poolKindInput, durationUnit string) string {
+	switch strings.TrimSpace(poolKindInput) {
+	case CreditPoolKindSubscription:
+		return CreditPoolKindSubscription
+	case CreditPoolKindYearly:
+		return CreditPoolKindYearly
+	case CreditPoolKindTopup:
+		return CreditPoolKindTopup
+	}
+	switch durationUnit {
+	case SubscriptionDurationMonth:
+		return CreditPoolKindSubscription
+	case SubscriptionDurationYear:
+		return CreditPoolKindYearly
+	default:
+		return CreditPoolKindTopup
+	}
+}

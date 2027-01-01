@@ -1528,14 +1528,7 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 				}
 				sibKinds := poolKindsOfPlansTx(tx, sibIDs)
 				newPer := in.SalePriceCNY / (float64(in.TotalQuota) / float64(q))
-				newKind := strings.TrimSpace(in.PoolKind)
-				if newKind != CreditPoolKindSubscription && newKind != CreditPoolKindTopup {
-					if in.DurationUnit == SubscriptionDurationMonth {
-						newKind = CreditPoolKindSubscription
-					} else {
-						newKind = CreditPoolKindTopup
-					}
-				}
+				newKind := ResolveSitePlanPoolKind(in.PoolKind, in.DurationUnit)
 				for _, sib := range siblings {
 					if sibKinds[sib.Id] != newKind {
 						continue
@@ -1608,16 +1601,7 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 		out.CodingModelPrefixes = EncodeCodingStringList(prefixes)
 		// Both subscription pools and 1-year credit pack pools do not throttle by 5h/weekly windows:
 		// apply sentinel window limits and never-reset so each pool's own credit balance governs usage.
-		poolKind := strings.TrimSpace(in.PoolKind)
-		if poolKind != CreditPoolKindSubscription && poolKind != CreditPoolKindYearly && poolKind != CreditPoolKindTopup {
-			if in.DurationUnit == SubscriptionDurationMonth {
-				poolKind = CreditPoolKindSubscription
-			} else if in.DurationUnit == SubscriptionDurationYear {
-				poolKind = CreditPoolKindYearly
-			} else {
-				poolKind = CreditPoolKindTopup
-			}
-		}
+		poolKind := ResolveSitePlanPoolKind(in.PoolKind, in.DurationUnit)
 		ApplyPureCreditPackWindowDefaults(&out)
 		// Always apply the requested duration so updating an existing plan from day->month (or vice versa)
 		// never retains the previous row's duration_unit.
