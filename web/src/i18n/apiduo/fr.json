@@ -2477,6 +2477,10 @@
     "Average daily net usage over the last {{days}} days": "Consommation nette moyenne sur les {{days}} derniers jours",
     "Pool validity balance": "Solde de validité du pool",
     "{{days}} days left": "{{days}} jours restants",
-    "Window limits: none. Validity and credit balance are the only limits.": "Sans limite de fenêtre : seuls la validité et le solde comptent."
+    "Window limits: none. Validity and credit balance are the only limits.": "Sans limite de fenêtre : seuls la validité et le solde comptent.",
+    "Expiry & balance reminders": "Rappels d’expiration et de solde",
+    "Pool reminders enabled": "Rappels activés",
+    "Pool reminders disabled": "Rappels désactivés",
+    "Failed to update reminder preference": "Échec de la mise à jour du rappel"
   }
 }

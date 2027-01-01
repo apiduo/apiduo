@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
   Clock,
@@ -30,7 +30,14 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { formatTimestampToDate } from '@/lib/format'
 
-import { getSitePoolBalances } from '../api'
+import {
+  getSitePoolBalances,
+  getUserSiteRemindPref,
+  updateUserSiteRemindPref,
+} from '../api'
+import { Switch } from '@/components/ui/switch'
+import { Bell, BellOff } from 'lucide-react'
+import { toast } from 'sonner'
 import { useCodingPlanMoney } from '../lib/currency'
 import {
   sitePoolKindLabel,
@@ -40,6 +47,13 @@ import {
 } from '../lib/credit-pools'
 import type { SitePoolBalanceItem } from '../types'
 import type { CodingPlanTab } from '../lib/console-tab'
+
+function data_siteKey(
+  data: { site_key?: string } | undefined,
+  fallback?: string
+): string {
+  return data?.site_key || fallback || ''
+}
 
 function formatCredits(value: number, quotaPerCredit: number): string {
   const q = quotaPerCredit > 0 ? quotaPerCredit : 50000
@@ -62,6 +76,26 @@ export function SitePoolBalanceOverview(props: {
     meta: { errorPage: false, errorToast: false },
   })
 
+  const qc = useQueryClient()
+  const resolvedSiteKey = data_siteKey(balancesQuery.data, props.siteKey)
+  const prefQuery = useQuery({
+    queryKey: ['site-remind-pref', resolvedSiteKey],
+    queryFn: () => getUserSiteRemindPref(resolvedSiteKey || undefined),
+    enabled: creditMode,
+    staleTime: 60_000,
+    meta: { errorPage: false, errorToast: false },
+  })
+  const remindEnabled = prefQuery.data?.remind_enabled ?? true
+  const handleToggleRemind = async (next: boolean) => {
+    try {
+      await updateUserSiteRemindPref(resolvedSiteKey, next)
+      await qc.invalidateQueries({ queryKey: ['site-remind-pref'] })
+      toast.success(next ? t('Pool reminders enabled') : t('Pool reminders disabled'))
+    } catch {
+      toast.error(t('Failed to update reminder preference'))
+    }
+  }
+
   if (!creditMode) return null
   const data = balancesQuery.data
   if (!data || data.pools.length === 0) return null
@@ -81,6 +115,24 @@ export function SitePoolBalanceOverview(props: {
           <p className='text-muted-foreground text-xs'>
             {t('Balances of each pool are independent; deduction order is monthly pool → annual pool → top-up pool.')}
           </p>
+        </div>
+        <div className='flex flex-wrap items-center gap-x-4 gap-y-2'>
+          <label
+            className='text-muted-foreground flex cursor-pointer items-center gap-1.5 text-xs'
+            data-testid='site-remind-toggle-label'
+          >
+            {remindEnabled ? (
+              <Bell className='size-3.5 text-primary' aria-hidden />
+            ) : (
+              <BellOff className='size-3.5' aria-hidden />
+            )}
+            <span>{t('Expiry & balance reminders')}</span>
+            <Switch
+              checked={remindEnabled}
+              onCheckedChange={(v) => void handleToggleRemind(v)}
+              aria-label={t('Expiry & balance reminders')}
+            />
+          </label>
         </div>
         <div className='flex flex-wrap items-baseline gap-x-5 gap-y-1'>
           <span className='text-xs text-muted-foreground'>

@@ -26,6 +26,9 @@ func AdminSiteMatrixGuide(c *gin.Context) {
 		},
 		"endpoints": gin.H{
 			"guide":       "GET /api/apiduo/admin/site-matrix/guide",
+			"get_notify_config": "GET /api/apiduo/admin/sites/:site_key/notify-config (PAT site:read)",
+			"put_notify_config": "PUT /api/apiduo/admin/sites/:site_key/notify-config (PAT site:write; expected_revision optimistic lock)",
+			"test_notify_sms":   "POST /api/apiduo/admin/sites/:site_key/notify-config/test-sms (PAT site:write; supports dry_run:true)",
 			"schema":      "GET /api/apiduo/admin/site-matrix/schema",
 			"health":      "GET /api/apiduo/admin/site-matrix/health",
 			"list":        "GET /api/apiduo/admin/sites",
@@ -45,7 +48,9 @@ func AdminSiteMatrixGuide(c *gin.Context) {
 			"Deduction priority on the same sk-coding key: pool-type priority FIRST (subscription -> yearly -> topup), then earliest end_time within the same pool_kind. Top-up packs merge ONLY into the topup pool; monthly subscriptions merge ONLY into the monthly pool; yearly plans merge ONLY into the yearly pool. Renewals carry over unused credits and extend validity from max(now, end_time). Never mixes unit prices across pools: each pool bills with its own frozen model credit rates.",
 			"pool_kind must be one of 'subscription' | 'yearly' | 'topup' (or omitted to infer from duration_unit). Invalid pool_kind values return HTTP 400 code=SITE_POOL_KIND_INVALID; mismatched duration_unit (e.g. pool_kind=subscription with duration_unit=day) is also rejected. Each pool_kind has its own unit-price monotonic ladder (never compares subscription unit price against topup unit price).",
 			"Optimistic locking on upsert_plan: optional expected_lock_revision; mismatch returns HTTP 409 code=SITE_REVISION_CONFLICT with data.current_lock_revision. Response returns {plan, plan_id, pool_kind, duration_unit, duration_value, site_key, lock_revision, draft_plan_ids}.",
-			"Pool expiry & balance reminders: all three pool types (including the independent 'topup' credit pack pool) receive expiry reminders at 7 days and 1 day before end_time (only when remaining balance > 0), and a low-balance reminder when remaining drops below 10% of pool total. Latches live in apiduo_site_subscription_pool_meta and reset automatically on recharge/renewal (end_time extension or balance recovery). Runs via system_tasks handler 'site_pool_remind' every 5 minutes (SITE_POOL_REMIND_TASK_ENABLED=true, SITE_POOL_REMIND_TASK_INTERVAL_MINUTES=5), honoring site QuotaRemindEnabled and user QuotaWarningEnabled. Manual preview: GET /api/apiduo/admin/site-pools/remind/preview (PAT site:read); manual trigger: POST /api/apiduo/admin/site-pools/remind (PAT site:write). User balance statistics: GET /api/apiduo/coding-plan/pool-balances.",
+			"Per-site notification config (general for ALL independent sites, each configures its own): GET/PUT /api/apiduo/admin/sites/:site_key/notify-config (GET scope site:read, PUT scope site:write, optional expected_revision -> 409 SITE_REVISION_CONFLICT). Fields: enabled, expiry_days (int array e.g. [7,3,1]), low_balance_percent (0-90), daily_sms_limit_per_phone (default 5), allow_sms/allow_email/allow_webhook, sms_provider (inherit | volc | aliyun), site SMS credentials (volc_sms_account, volc_sign_name, volc_access_key_id, volc_access_key_secret, aliyun_sign_name, aliyun_access_key_id, aliyun_access_key_secret — SK encrypted at rest and never returned), expiry_template_id / low_balance_template_id (normal notification SMS SendSms templates), expiry_template_param_map / low_balance_template_param_map mapping semantic keys (days, credits, expire_date, pool_name, site_name) to your own SMS template variable names, and custom_expiry_title / custom_expiry_body / custom_low_title / custom_low_body supporting {{pool_name}}/{{days}}/{{credits}}/{{expire_date}}/{{site_name}}.",
+			"SMS templates must be ordinary notification SMS templates (NOT verification-code templates with fixed code variable), using the standard Volc SendSms or Aliyun SendSms API. Per-site delivery: SMS to user bound mobile first (when scene template_id configured and daily budget allows), fallback to user NotifyUser channel (email/webhook/bark/gotify). Users can opt out per site via GET/PUT /api/apiduo/coding-plan/remind-pref.",
+			"Test site SMS config: POST /api/apiduo/admin/sites/:site_key/notify-config/test-sms with {phone: \"13800138000\" or user_id: 123, scene: \"expiry|low_balance\", dry_run: true} to preview exact TemplateParam without sending, or dry_run: false to send a real test SMS.",
 			"unit.quota_per_unit (Q) is locked once the site has subscriptions (preflight code quota_per_credit_locked); default credits unit is 500000 quota per 1 credit.",
 			"Billing freezes per-model credit prices into each subscription at purchase time; later rate changes only affect future purchases. Model requests use a request-scoped BillingSnapshot with GroupRatio=1, never catalog ModelRatio.",
 			"Preflight returns HTTP 200 with data.ok=true/false and structured items[{level,code,text}]; publish returns HTTP 422 code=SITE_PREFLIGHT_FAILED when preflight has fail items.",
@@ -110,6 +115,32 @@ func AdminSiteMatrixSchema(c *gin.Context) {
 			},
 		},
 		"requests": gin.H{
+			"notify_config": gin.H{
+				"enabled":                      "bool",
+				"expiry_days":                  "int[] (1..365, sorted desc, e.g. [7,3,1] or [5,1])",
+				"low_balance_percent":          "float in (0, 90], default 10",
+				"daily_sms_limit_per_phone":    "int in [1, 50], default 5",
+				"allow_sms":                    "bool (SMS channel enabled; requires scene template_id)",
+				"allow_email":                  "bool (fallback to user email channel)",
+				"allow_webhook":                "bool (fallback to user webhook channel)",
+				"sms_access_mode_note":         "sms_provider=inherit|volc|aliyun; site keys for volc: volc_sms_account, volc_sign_name, volc_access_key_id, volc_access_key_secret; for aliyun: aliyun_sign_name, aliyun_access_key_id, aliyun_access_key_secret. Secret fields: omit to keep, empty string clears, encrypted at rest.",
+				"volc_sms_account":             "string",
+				"volc_sign_name":               "string",
+				"volc_access_key_id":           "string",
+				"volc_access_key_secret":       "string (write-only secret)",
+				"aliyun_sign_name":             "string",
+				"aliyun_access_key_id":         "string",
+				"aliyun_access_key_secret":     "string (write-only secret)",
+				"expiry_template_id":           "string (notification SMS template ID for expiry)",
+				"expiry_template_param_map":    "object map[string]string: semantic key (days|credits|expire_date|pool_name|site_name) -> your template variable name",
+				"low_balance_template_id":      "string (notification SMS template ID for low balance)",
+				"low_balance_template_param_map": "object map[string]string",
+				"custom_expiry_title":          "string with {{pool_name}}/{{days}}/{{credits}}/{{expire_date}}/{{site_name}}",
+				"custom_expiry_body":           "string",
+				"custom_low_title":             "string",
+				"custom_low_body":              "string",
+				"expected_revision":            "int64 optional optimistic lock (409 SITE_REVISION_CONFLICT with current_revision on mismatch)",
+			},
 			"create":      gin.H{"site_key": "string required", "ecosystem": "string", "host": "string required", "clone_from": "string optional site_key"},
 			"save_draft":  gin.H{"doc": "SiteProfileDoc", "expected_lock_revision": "int64"},
 			"preflight":   gin.H{"doc": "SiteProfileDoc optional (defaults to stored draft)", "for_publish": "bool"},
@@ -205,6 +236,14 @@ func AdminSiteMatrixHealth(c *gin.Context) {
 		}
 		if siteKey == "" {
 			continue
+			// Site-specific notify config summary & reminder task liveness
+			notifyCfg := model.GetSiteNotifyConfigPublic(siteKey)
+			if notifyCfg.Enabled {
+				hasReachChannel := notifyCfg.AllowEmail || notifyCfg.AllowWebhook || (notifyCfg.AllowSMS && (notifyCfg.ExpiryTemplateID != "" || notifyCfg.LowTemplateID != ""))
+				if !hasReachChannel {
+					addGap("warn", "notify_no_channel", "site notification is enabled but SMS template, email and webhook are all disabled/unconfigured")
+				}
+			}
 		}
 		out = append(out, gin.H{
 			"site_key":      item["site_key"],
@@ -214,7 +253,27 @@ func AdminSiteMatrixHealth(c *gin.Context) {
 			"lock_revision": item["lock_revision"],
 			"hosts":         doc.Hosts,
 			"reasons":       reasons,
+			"notify_config": model.GetSiteNotifyConfigPublic(siteKey),
 		})
+	}
+	// Global liveness check on scheduled reminder task (attached per item to keep array response backward-compatible)
+	var lastOK model.SystemTask
+	taskAlive := true
+	ageSec := int64(-1)
+	if err := model.DB.Where("type = ? AND status = ?", "site_pool_remind", model.SystemTaskStatusSucceeded).Order("updated_at desc").First(&lastOK).Error; err == nil {
+		ageSec = common.GetTimestamp() - lastOK.UpdatedAt
+		if ageSec > 900 { // 15 min without a succeeded run (normal interval is 5 min)
+			taskAlive = false
+		}
+	} else {
+		taskAlive = false
+	}
+	for i := range out {
+		out[i]["notify_task"] = gin.H{"alive": taskAlive, "last_success_age_seconds": ageSec}
+		if !taskAlive {
+			reasons, _ := out[i]["reasons"].([]gin.H)
+			out[i]["reasons"] = append(reasons, gin.H{"level": "warn", "code": "notify_task_stale", "text": "site_pool_remind task has not succeeded in >15 min or never ran"})
+		}
 	}
 	common.ApiSuccess(c, out)
 }

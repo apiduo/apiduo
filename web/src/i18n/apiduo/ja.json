@@ -2477,6 +2477,10 @@
     "Average daily net usage over the last {{days}} days": "過去 {{days}} 日の1日平均純消費",
     "Pool validity balance": "有効期間内の残高",
     "{{days}} days left": "残り {{days}} 日",
-    "Window limits: none. Validity and credit balance are the only limits.": "ウィンドウ制限なし。有効期限と残高のみが制約です。"
+    "Window limits: none. Validity and credit balance are the only limits.": "ウィンドウ制限なし。有効期限と残高のみが制約です。",
+    "Expiry & balance reminders": "期限・残高リマインダー",
+    "Pool reminders enabled": "リマインダーをオンにしました",
+    "Pool reminders disabled": "リマインダーをオフにしました",
+    "Failed to update reminder preference": "リマインダー設定の更新に失敗しました"
   }
 }

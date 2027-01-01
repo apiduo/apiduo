@@ -684,3 +684,32 @@ export async function exportCodingPlanSubscriptionUsage(
   )
   return subscriptionData(res.data)
 }
+
+export async function getUserSiteRemindPref(
+  siteKey?: string
+): Promise<{ site_key: string; remind_enabled: boolean }> {
+  const q = siteKey ? `?site_key=${encodeURIComponent(siteKey)}` : ''
+  const res = await api.get<ApiResponse<{ site_key: string; remind_enabled: boolean }>>(
+    `/api/apiduo/coding-plan/remind-pref${q}`
+  )
+  const data = requireServerSuccess(res.data).data
+  return {
+    site_key: data?.site_key ?? siteKey ?? '',
+    remind_enabled: data?.remind_enabled !== false,
+  }
+}
+
+export async function updateUserSiteRemindPref(
+  siteKey: string,
+  remindEnabled: boolean
+): Promise<{ site_key: string; remind_enabled: boolean }> {
+  const res = await api.put<ApiResponse<{ site_key: string; remind_enabled: boolean }>>(
+    '/api/apiduo/coding-plan/remind-pref',
+    { site_key: siteKey, remind_enabled: remindEnabled }
+  )
+  const data = requireServerSuccess(res.data).data
+  return {
+    site_key: data?.site_key ?? siteKey,
+    remind_enabled: data?.remind_enabled !== false,
+  }
+}

@@ -223,3 +223,78 @@ export async function upsertSitePlan(
   )
   return unwrap(res.data)
 }
+
+export interface SiteNotifyConfig {
+  site_key: string
+  enabled: boolean
+  expiry_days: number[]
+  low_balance_percent: number
+  daily_sms_limit_per_phone: number
+  allow_sms: boolean
+  allow_email: boolean
+  allow_webhook: boolean
+  sms_provider: 'inherit' | 'volc' | 'aliyun' | string
+  volc_sms_account?: string
+  volc_sign_name?: string
+  volc_access_key_id?: string
+  volc_sk_configured?: boolean
+  aliyun_sign_name?: string
+  aliyun_access_key_id?: string
+  aliyun_sk_configured?: boolean
+  expiry_template_id: string
+  expiry_template_param_map: Record<string, string>
+  low_balance_template_id: string
+  low_balance_template_param_map: Record<string, string>
+  custom_expiry_title?: string
+  custom_expiry_body?: string
+  custom_low_title?: string
+  custom_low_body?: string
+  revision: number
+}
+
+export interface SiteNotifyCapabilities {
+  supported_providers: string[]
+  default_api: string
+  inheritable_ready: boolean
+  inheritable_provider?: string
+  inheritable_sign?: string
+}
+
+export async function getSiteNotifyConfig(siteKey: string) {
+  const res = await api.get<
+    ApiEnvelope<{
+      config: SiteNotifyConfig
+      revision: number
+      sms_capabilities: SiteNotifyCapabilities
+      variable_dictionary: Record<string, string>
+    }>
+  >(`/api/apiduo/admin/sites/${encodeURIComponent(siteKey)}/notify-config`)
+  return unwrap(res.data)
+}
+
+export async function saveSiteNotifyConfig(
+  siteKey: string,
+  body: Record<string, unknown> & { expected_revision?: number }
+) {
+  const res = await api.put<ApiEnvelope<{ config: SiteNotifyConfig; revision: number }>>(
+    `/api/apiduo/admin/sites/${encodeURIComponent(siteKey)}/notify-config`,
+    body
+  )
+  return unwrap(res.data)
+}
+
+export async function testSiteNotifySms(
+  siteKey: string,
+  body: {
+    phone?: string
+    user_id?: number
+    scene: 'expiry' | 'low_balance'
+    dry_run: boolean
+  }
+) {
+  const res = await api.post<ApiEnvelope<Record<string, unknown>>>(
+    `/api/apiduo/admin/sites/${encodeURIComponent(siteKey)}/notify-config/test-sms`,
+    body
+  )
+  return unwrap(res.data)
+}

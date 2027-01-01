@@ -2477,6 +2477,10 @@
     "Average daily net usage over the last {{days}} days": "近 {{days}} 天日均淨消耗",
     "Pool validity balance": "有效期剩餘額度",
     "{{days}} days left": "剩餘 {{days}} 天",
-    "Window limits: none. Validity and credit balance are the only limits.": "無窗口上限，僅受有效期與積分餘額限制。"
+    "Window limits: none. Validity and credit balance are the only limits.": "無窗口上限，僅受有效期與積分餘額限制。",
+    "Expiry & balance reminders": "到期與餘額提醒",
+    "Pool reminders enabled": "已開啟積分池提醒",
+    "Pool reminders disabled": "已關閉積分池提醒",
+    "Failed to update reminder preference": "更新提醒設定失敗"
   }
 }

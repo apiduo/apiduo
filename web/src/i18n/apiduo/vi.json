@@ -2477,6 +2477,10 @@
     "Average daily net usage over the last {{days}} days": "Trung bình ròng mỗi ngày trong {{days}} ngày qua",
     "Pool validity balance": "Số dư còn trong hạn",
     "{{days}} days left": "Còn {{days}} ngày",
-    "Window limits: none. Validity and credit balance are the only limits.": "Không giới hạn cửa sổ. Chỉ giới hạn bởi thời hạn và số dư điểm."
+    "Window limits: none. Validity and credit balance are the only limits.": "Không giới hạn cửa sổ. Chỉ giới hạn bởi thời hạn và số dư điểm.",
+    "Expiry & balance reminders": "Nhắc hạn & số dư",
+    "Pool reminders enabled": "Đã bật nhắc nhở",
+    "Pool reminders disabled": "Đã tắt nhắc nhở",
+    "Failed to update reminder preference": "Cập nhật cài đặt nhắc thất bại"
   }
 }

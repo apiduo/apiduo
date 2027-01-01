@@ -2477,6 +2477,10 @@
     "Average daily net usage over the last {{days}} days": "Средний чистый расход в день за {{days}} дней",
     "Pool validity balance": "Баланс в сроке действия",
     "{{days}} days left": "Осталось {{days}} дн.",
-    "Window limits: none. Validity and credit balance are the only limits.": "Без окончательных лимитов: ограничены только сроком и балансом."
+    "Window limits: none. Validity and credit balance are the only limits.": "Без окончательных лимитов: ограничены только сроком и балансом.",
+    "Expiry & balance reminders": "Напоминания о сроке и балансе",
+    "Pool reminders enabled": "Напоминания включены",
+    "Pool reminders disabled": "Напоминания выключены",
+    "Failed to update reminder preference": "Не удалось обновить настройки напоминаний"
   }
 }

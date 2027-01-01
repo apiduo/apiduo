@@ -2477,6 +2477,10 @@
     "Average daily net usage over the last {{days}} days": "Average daily net usage over the last {{days}} days",
     "Pool validity balance": "Pool validity balance",
     "{{days}} days left": "{{days}} days left",
-    "Window limits: none. Validity and credit balance are the only limits.": "Window limits: none. Validity and credit balance are the only limits."
+    "Window limits: none. Validity and credit balance are the only limits.": "Window limits: none. Validity and credit balance are the only limits.",
+    "Expiry & balance reminders": "Expiry & balance reminders",
+    "Pool reminders enabled": "Pool reminders enabled",
+    "Pool reminders disabled": "Pool reminders disabled",
+    "Failed to update reminder preference": "Failed to update reminder preference"
   }
 }

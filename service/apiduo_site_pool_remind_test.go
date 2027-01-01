@@ -17,6 +17,7 @@ func TestSitePoolExpiryAndLowBalanceReminders(t *testing.T) {
 	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.CodingPlanToken{}, &model.SystemTask{}, &model.SystemTaskLock{}))
 	require.NoError(t, model.EnsureSiteProfileSchema())
 	require.NoError(t, model.EnsureSitePoolStatsSchema())
+	model.DB.Exec("DELETE FROM apiduo_site_subscription_pool_meta WHERE site_key = ?", "wb-remind-test")
 
 	prevQuotaRemind := common.QuotaRemindEnabled
 	common.QuotaRemindEnabled = true
@@ -105,11 +106,12 @@ func TestSitePoolExpiryAndLowBalanceReminders(t *testing.T) {
 
 	// 4) Move expiry to 12 hours away -> 1-day expiry reminder fires even though 7-day was sent earlier for a previous expiry
 	model.DB.Model(&model.UserSubscription{}).Where("id = ?", topPool.Id).Update("end_time", now+12*3600)
-	res3, err := RunSitePoolRemindOnce(context.Background())
+
+		res3, err := RunSitePoolRemindOnce(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 1, res3.Expiry1dSent)
 	assert.Len(t, sent, 2)
-	assert.Contains(t, sent[1].subject, "24")
+	assert.Contains(t, sent[1].subject, "加量包池")
 
 	// 5) Low balance (<10% remaining) triggers low-balance reminder in credits; once only; recovers on recharge
 	model.DB.Model(&model.UserSubscription{}).Where("id = ?", topPool.Id).Updates(map[string]any{

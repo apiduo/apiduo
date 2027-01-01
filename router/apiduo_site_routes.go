@@ -32,6 +32,9 @@ func registerApiduoSiteMatrix(g *gin.RouterGroup) {
 		admin.POST("/:site_key/rollback", middleware.CriticalRateLimit(), controller.AdminRollbackSiteProfile)
 		admin.POST("/:site_key/enabled", controller.AdminSetSiteProfileEnabled)
 		admin.POST("/:site_key/plans", middleware.CriticalRateLimit(), controller.AdminUpsertSitePlan)
+		admin.GET("/:site_key/notify-config", controller.GetSiteNotifyConfigHandler)
+		admin.PUT("/:site_key/notify-config", middleware.CriticalRateLimit(), controller.SaveSiteNotifyConfigHandler)
+		admin.POST("/:site_key/notify-config/test-sms", middleware.CriticalRateLimit(), controller.TestSiteNotifySMSHandler)
 	}
 
 	// Agent-first pool reminder operations (root session or PAT site:read / site:write)
