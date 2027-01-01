@@ -1617,22 +1617,22 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 			}
 		}
 		ApplyPureCreditPackWindowDefaults(&out)
+		// Always apply the requested duration so updating an existing plan from day->month (or vice versa)
+		// never retains the previous row's duration_unit.
+		out.DurationUnit = in.DurationUnit
+		out.DurationValue = in.DurationValue
 		if poolKind == CreditPoolKindSubscription {
-			if in.DurationUnit == "" {
+			if out.DurationUnit == "" {
 				out.DurationUnit = SubscriptionDurationMonth
 			}
-			if in.DurationValue <= 0 {
+			if out.DurationValue <= 0 {
 				out.DurationValue = 1
 			}
 		} else {
-			if in.DurationUnit != "" {
-				out.DurationUnit = in.DurationUnit
-			} else {
+			if out.DurationUnit == "" {
 				out.DurationUnit = SubscriptionDurationDay
 			}
-			if in.DurationValue > 0 {
-				out.DurationValue = in.DurationValue
-			} else {
+			if out.DurationValue <= 0 {
 				out.DurationValue = CreditPackDefaultValidityDays
 			}
 		}

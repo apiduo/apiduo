@@ -45,6 +45,7 @@ type CodingPlanLandingView struct {
 	SiteKey            string `json:"site_key,omitempty"`
 	SalePriceFen       int64  `json:"sale_price_fen,omitempty"`
 	EntitlementVersion int    `json:"entitlement_version,omitempty"`
+	PoolKind           string `json:"pool_kind,omitempty"`
 }
 
 // UserListPublicCodingPlans 返回落地页公开计划列表（匿名只读）。
@@ -75,6 +76,7 @@ func UserListPublicCodingPlans(c *gin.Context) {
 		}
 		commonModels = codingPlanCommonModelList(commonPrefixes, effectivePrefixes, catalog)
 		modelDetails = codingPlanModelDetails(listedModels)
+		poolKinds := model.PoolKindsForPlans(rows)
 		for i, plan := range rows {
 			shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
 			prefixes := model.DecodeCodingStringList(plan.CodingModelPrefixes)
@@ -108,6 +110,7 @@ func UserListPublicCodingPlans(c *gin.Context) {
 				SiteKey:                    plan.SiteKey,
 				SalePriceFen:               plan.SalePriceFen,
 				EntitlementVersion:         plan.EntitlementVersion,
+				PoolKind:                   poolKinds[plan.Id],
 			})
 		}
 	}
