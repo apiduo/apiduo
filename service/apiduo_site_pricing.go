@@ -124,14 +124,27 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 				return -1
 			}
 			if len(pools) > 0 {
-				ordered := orderPoolsByPriorityForPricing(pools)
-				if p := selectPoolByBalance(pools, preConsumedQuota, nil); p != nil {
+				// Per-call / image / async models are billed by catalog price, not restricted by text model prefixes
+				// (existing contract: image requests preferentially draw from the monthly subscription pool first).
+				allowModel := func(pool *model.UserSubscription) bool { return true }
+				if p := selectPoolByBalance(pools, preConsumedQuota, allowModel); p != nil {
 					chosen = p
-				} else if p2 := selectPoolByBalance(pools, 0, nil); p2 != nil {
+				} else if p2 := selectPoolByBalance(pools, 0, allowModel); p2 != nil {
 					chosen = p2
 				} else {
-					// All active pools have 0 remaining: pick highest-priority pool row so Gate reports QUOTA_EXHAUSTED.
-					chosen = &ordered[0]
+					// Only pick a fallback pool that actually allows the model (Gate then reports quota exhausted on it).
+					ordered := orderPoolsByPriorityForPricing(pools)
+					pickedFallback := false
+					for i := range ordered {
+						if allowModel(&ordered[i]) {
+							chosen = &ordered[i]
+							pickedFallback = true
+							break
+						}
+					}
+					if !pickedFallback {
+						chosen = sub
+					}
 				}
 			}
 		}
@@ -216,7 +229,7 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 			p := &ordered[i]
 			target := resolveTargetForPool(p)
 			if snap := snapForTarget(p, target); snap != nil {
-				chosen, chosenTarget = p, target
+				chosen, chosenTarget, chosenSnap = p, target, snap
 				break
 			}
 		}
@@ -231,11 +244,6 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 	if chosenTarget != "" {
 		relayInfo.OriginModelName = chosenTarget
 		relayInfo.BillingModelName = chosenTarget
-		if rawMap, ok := c.Get("token_model_mapping"); ok {
-			if m, ok := rawMap.(map[string]string); ok {
-				m[relayInfo.GetBillingModelName()] = chosenTarget
-			}
-		}
 	}
 	if chosenSnap != nil {
 		return chosenSnap.EstimatedQuotaAfterGroup
