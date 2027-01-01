@@ -66,6 +66,7 @@ export function CreditsSiteLanding() {
   const navigate = useNavigate()
   const [purchasePlan, setPurchasePlan] = useState<CodingPlanLandingPlan | null>(null)
   const [subBillingTab, setSubBillingTab] = useState<'monthly' | 'yearly'>('monthly')
+  const [footerYear] = useState(() => new Date().getFullYear())
   const [modelFilter, setModelFilter] = useState<string>('all')
   const [onbTab, setOnbTab] = useState<string>('')
 
@@ -300,11 +301,104 @@ export function CreditsSiteLanding() {
       </div>
     )
 
+  const scrollToId = (id: string) => {
+    const el = document.getElementById(id)
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+  const poolCompareCards = [
+    monthlyPlans.length > 0
+      ? {
+          key: 'subscription',
+          targetId: 'subscribe-plans',
+          prio: 1,
+          title: t('Monthly subscription pool'),
+          badge: t('Priority 1 · Spent first'),
+          validity: t('1 month · expires by cycle unless renewed'),
+          merge: t('Same-type renewals merge & extend; unused balance carries over'),
+          keyShare: t('Share one API key; deducted before annual and top-up pools'),
+          cta: t('View monthly plans'),
+        }
+      : null,
+    yearlyPlans.length > 0
+      ? {
+          key: 'yearly',
+          targetId: 'subscribe-plans',
+          prio: 2,
+          title: t('Annual subscription pool'),
+          badge: t('Priority 2 · After monthly'),
+          validity: t('12 months upfront · 1-year validity'),
+          merge: t('Independent from monthly pool; renew extends the annual pool'),
+          keyShare: t('Deducted after monthly pool and before top-up packs'),
+          cta: t('View annual plans'),
+        }
+      : null,
+    packPlans.length > 0
+      ? {
+          key: 'topup',
+          targetId: 'credit-packs',
+          prio: packPlans.length > 0 && yearlyPlans.length > 0 ? 3 : 2,
+          title: t('Credit top-up pool'),
+          badge: yearlyPlans.length > 0 ? t('Priority 3 · Backup credits') : t('Priority 2 · After monthly'),
+          validity: t('Valid 1 year, extends on every recharge'),
+          merge: t('Recharges merge into this pool only; never mixed into monthly pool'),
+          keyShare: t('Used automatically after subscription pools run out or expire'),
+          cta: t('View top-up packs'),
+        }
+      : null,
+  ].filter(Boolean) as {
+    key: string
+    targetId: string
+    prio: number
+    title: string
+    badge: string
+    validity: string
+    merge: string
+    keyShare: string
+    cta: string
+  }[]
+
+  const poolCompareSection: React.ReactNode =
+    poolCompareCards.length > 1 ? (
+      <div className='wb-cs-pool-compare-wrap' data-testid='landing-pool-compare'>
+        <div className='wb-cs-pool-compare-title-row'>
+          <h3 className='wb-cs-pool-compare-title'>{t('Subscription pools & credit pack pool')}</h3>
+          <p className='wb-cs-pool-compare-sub'>{t('Monthly pool, annual pool and top-up pool are independent and coexist. All share one API key: monthly pool is spent first, then annual pool, then top-up pool.')}</p>
+        </div>
+        <div className='wb-cs-pool-compare'>
+          {poolCompareCards.map((card) => (
+            <div
+              key={card.key}
+              className='wb-cs-pool-card'
+              role='button'
+              tabIndex={0}
+              data-testid={`pool-compare-card-${card.key}`}
+              onClick={() => scrollToId(card.targetId)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') scrollToId(card.targetId)
+              }}
+            >
+              <div className='wb-cs-pool-card-head'>
+                <span className='wb-cs-pool-card-title'>{card.title}</span>
+                <span className={`wb-cs-pool-prio ${card.prio === 3 ? 'prio-3' : ''}`}>{card.badge}</span>
+              </div>
+              <div className='wb-cs-pool-meta'>
+                <span><b>{t('Credit validity')}</b>：{card.validity}</span>
+                <span><b>{t('How balances merge')}</b>：{card.merge}</span>
+                <span><b>{t('How deduction works')}</b>：{card.keyShare}</span>
+              </div>
+              <div className='wb-cs-pool-card-foot'>{card.cta} →</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    ) : null
+
   const pricingContent: React.ReactNode = (
     <div className='wb-cs-dual-pricing'>
+      {poolCompareSection}
       <div className='wb-cs-billing-rule'>
         <b>{t('How billing works:')}</b>{' '}
-        {t('One API key for all pools. Each request deducts from your subscription credits first (monthly before yearly by expiry date); once all subscription credits run out (or expire), it automatically deducts from your 1-year top-up credit pack balance. No switching keys, never charges your wallet.')}
+        {t('One API key for all pools. Each request draws from monthly pool first, then annual pool, then 1-year top-up pack pool; pools with insufficient balance or uncovered models are skipped automatically. No switching keys, never charges your wallet.')}
       </div>
 
       <div className='wb-cs-subgroup' id='subscribe-plans'>
@@ -359,9 +453,17 @@ export function CreditsSiteLanding() {
       <nav className='wb-cs-nav'>
         <div className='wb-cs-nav-in'>
           <a href='/' className='wb-cs-brand'>
-            <span className='wb-cs-mark'>
-              {site?.brand.brand_short || 'WB'}
-            </span>
+            {site?.brand.logo ? (
+              <img
+                src={site.brand.logo}
+                alt={site.brand.site_name || 'Site logo'}
+                className='wb-cs-logo-img'
+              />
+            ) : (
+              <span className='wb-cs-mark'>
+                {site?.brand.brand_short || (site?.brand.site_name || 'Token Plan').slice(0, 2)}
+              </span>
+            )}
             <span>{site?.brand.site_name || catalogQuery.data?.display_name || 'Token Plan'}</span>
           </a>
           <div className='wb-cs-links'>
@@ -690,7 +792,7 @@ export function CreditsSiteLanding() {
 
       <footer className='wb-cs-footer'>
         <div className='wb-cs-wrap wb-cs-footer-in'>
-          <span>© 2026 {site?.brand.site_name || 'TokenDuo'}</span>
+          <span>© {footerYear} {site?.brand.site_name || catalogQuery.data?.display_name || 'Token Plan'}</span>
           {site?.brand.icp_number ? (
             <a href='https://beian.miit.gov.cn' target='_blank' rel='noopener noreferrer' className='wb-cs-mono'>
               {site.brand.icp_number}

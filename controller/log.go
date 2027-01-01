@@ -127,6 +127,7 @@ func GetAllLogs(c *gin.Context) {
 	if !valid {
 		return
 	}
+	model.FlushConsumeLogsForRead(c.Request.Context(), model.ConsumeVisibilityReadBudget())
 	logs, total, err := model.GetAllLogs(filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), c.Request.Context())
 	// APIDUO:log-safety:END
 	if err != nil {
@@ -169,6 +170,7 @@ func GetUserLogs(c *gin.Context) {
 		filter.StartTimestamp = startTimestamp
 	}
 	// APIDUO:log-safety:BEGIN
+	model.FlushConsumeLogsForRead(c.Request.Context(), model.ConsumeVisibilityReadBudget())
 	logs, total, err := model.GetUserLogs(c.GetInt("id"), filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), c.Request.Context())
 	// APIDUO:log-safety:END
 	if err != nil {

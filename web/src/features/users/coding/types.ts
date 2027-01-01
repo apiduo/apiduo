@@ -81,9 +81,12 @@ export type CodingSubscriptionSnapshot = {
   coding_reset_used: number
   coding_gate_recovery: boolean
   coding_last_reset_at: number
+  site_key?: string
+  quota_per_credit?: number
 }
 
 export interface UserCodingSubscriptionDetail {
+  pool_kind?: string
   subscription: CodingSubscriptionSnapshot
   plan_title: string
   plan_enabled: boolean
@@ -131,7 +134,16 @@ export interface UserCodingWalletInfo {
   regular_tokens_total: number
 }
 
+export interface AdminUserSitePoolGroup {
+  site_key: string
+  site_name: string
+  quota_per_credit: number
+  unit_label: string
+  report: import('@/features/apiduo-coding-plan/types').SitePoolBalanceReport
+}
+
 export interface UserCodingDetail {
+  site_pools?: AdminUserSitePoolGroup[]
   enabled: boolean
   display_name: string
   active_count: number

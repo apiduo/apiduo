@@ -25,23 +25,29 @@ func AdminSiteMatrixGuide(c *gin.Context) {
 			"7. Read back GET /api/apiduo/admin/sites/:site_key and GET https://<host>/api/status with Host header to verify site_context.",
 		},
 		"endpoints": gin.H{
-			"guide":       "GET /api/apiduo/admin/site-matrix/guide",
+			"guide":             "GET /api/apiduo/admin/site-matrix/guide",
+			"pool_summary":      "GET /api/apiduo/admin/site-pools/:id/summary",
+			"pool_adjust":       "POST /api/apiduo/admin/site-pools/:id/adjust",
+			"pool_ledger":       "GET /api/apiduo/admin/site-pools/:id/adjustments",
 			"get_notify_config": "GET /api/apiduo/admin/sites/:site_key/notify-config (PAT site:read)",
 			"put_notify_config": "PUT /api/apiduo/admin/sites/:site_key/notify-config (PAT site:write; expected_revision optimistic lock)",
 			"test_notify_sms":   "POST /api/apiduo/admin/sites/:site_key/notify-config/test-sms (PAT site:write; supports dry_run:true)",
-			"schema":      "GET /api/apiduo/admin/site-matrix/schema",
-			"health":      "GET /api/apiduo/admin/site-matrix/health",
-			"list":        "GET /api/apiduo/admin/sites",
-			"create":      "POST /api/apiduo/admin/sites",
-			"get":         "GET /api/apiduo/admin/sites/:site_key",
-			"save_draft":  "PUT /api/apiduo/admin/sites/:site_key/draft",
-			"preflight":   "POST /api/apiduo/admin/sites/:site_key/preflight",
-			"publish":     "POST /api/apiduo/admin/sites/:site_key/publish",
-			"rollback":    "POST /api/apiduo/admin/sites/:site_key/rollback",
-			"enabled":     "POST /api/apiduo/admin/sites/:site_key/enabled",
-			"upsert_plan": "POST /api/apiduo/admin/sites/:site_key/plans",
+			"preview_remind":    "GET /api/apiduo/admin/site-pools/remind/preview?site_key=... (PAT site:read; dry-run, matches engine rules)",
+			"run_remind":        "POST /api/apiduo/admin/site-pools/remind?site_key=... (PAT site:write; supports dry_run=true)",
+			"schema":            "GET /api/apiduo/admin/site-matrix/schema",
+			"health":            "GET /api/apiduo/admin/site-matrix/health",
+			"list":              "GET /api/apiduo/admin/sites",
+			"create":            "POST /api/apiduo/admin/sites",
+			"get":               "GET /api/apiduo/admin/sites/:site_key",
+			"save_draft":        "PUT /api/apiduo/admin/sites/:site_key/draft",
+			"preflight":         "POST /api/apiduo/admin/sites/:site_key/preflight",
+			"publish":           "POST /api/apiduo/admin/sites/:site_key/publish",
+			"rollback":          "POST /api/apiduo/admin/sites/:site_key/rollback",
+			"enabled":           "POST /api/apiduo/admin/sites/:site_key/enabled",
+			"upsert_plan":       "POST /api/apiduo/admin/sites/:site_key/plans",
 		},
 		"rules": []string{
+					"Merged credit pool protection & safe quota deduction: upstream admin routes POST /api/subscription/admin/user_subscriptions/:id/invalidate and DELETE /api/subscription/admin/user_subscriptions/:id (and /api/apiduo/admin/coding/subscriptions/:id/cancel) are intercepted for site pools (site_key != ''): DELETE returns 409 SITE_POOL_DELETE_PROTECTED; invalidate/cancel returns 409 SITE_POOL_CANCEL_PROTECTED unless body includes {scope: \"entire_pool\", reason: \"...\"}. To deduct specific credits (e.g. one purchased pack after refund) WITHOUT wiping merged balances, call GET /api/apiduo/admin/site-pools/:id/summary (site:read) to see max_deductible_quota / recent_orders, then POST /api/apiduo/admin/site-pools/:id/adjust (site:write) with {deduct_credits (or deduct_quota), expected_total (optimistic lock), idempotency_key (recommended, 128 chars max), order_id, reason}. Deduction never lowers amount_total below max(amount_used, 1); audit trail: GET /api/apiduo/admin/site-pools/:id/adjustments (site:read).",
 			"Optimistic locking: draft/publish/rollback/enabled accept expected_lock_revision (use the value returned by the previous write or GET). Mismatch returns HTTP 409 with code SITE_REVISION_CONFLICT and data.current_lock_revision.",
 			"Plans are site-owned by site_key. Main/default plans (site_key='') and APIDUO_CODING_HOSTS static hosts (e.g. tokenplan.apiduo.cn) can NEVER be claimed or modified by a site profile.",
 			"pool_kind has THREE independent pool types per user per site_key: 'subscription' (monthly pool, month/1), 'yearly' (annual pool, year/1, 10 months price for 12 months credits), and 'topup' (credit pack pool, day/validity_days default 365, independent type that coexists with both subscription pools).",
@@ -51,6 +57,7 @@ func AdminSiteMatrixGuide(c *gin.Context) {
 			"Per-site notification config (general for ALL independent sites, each configures its own): GET/PUT /api/apiduo/admin/sites/:site_key/notify-config (GET scope site:read, PUT scope site:write, optional expected_revision -> 409 SITE_REVISION_CONFLICT). Fields: enabled, expiry_days (int array e.g. [7,3,1]), low_balance_percent (0-90), daily_sms_limit_per_phone (default 5), allow_sms/allow_email/allow_webhook, sms_provider (inherit | volc | aliyun), site SMS credentials (volc_sms_account, volc_sign_name, volc_access_key_id, volc_access_key_secret, aliyun_sign_name, aliyun_access_key_id, aliyun_access_key_secret — SK encrypted at rest and never returned), expiry_template_id / low_balance_template_id (normal notification SMS SendSms templates), expiry_template_param_map / low_balance_template_param_map mapping semantic keys (days, credits, expire_date, pool_name, site_name) to your own SMS template variable names, and custom_expiry_title / custom_expiry_body / custom_low_title / custom_low_body supporting {{pool_name}}/{{days}}/{{credits}}/{{expire_date}}/{{site_name}}.",
 			"SMS templates must be ordinary notification SMS templates (NOT verification-code templates with fixed code variable), using the standard Volc SendSms or Aliyun SendSms API. Per-site delivery: SMS to user bound mobile first (when scene template_id configured and daily budget allows), fallback to user NotifyUser channel (email/webhook/bark/gotify). Users can opt out per site via GET/PUT /api/apiduo/coding-plan/remind-pref.",
 			"Test site SMS config: POST /api/apiduo/admin/sites/:site_key/notify-config/test-sms with {phone: \"13800138000\" or user_id: 123, scene: \"expiry|low_balance\", dry_run: true} to preview exact TemplateParam without sending, or dry_run: false to send a real test SMS.",
+			"Remind preview & manual run: GET /api/apiduo/admin/site-pools/remind/preview?site_key=... (PAT site:read) evaluates the exact engine rules per site (enabled, expiry_days, low_balance_percent, stage masks and user remind-pref opt-out) without mutating latches; stage is expiry_<days>d or low_balance. POST /api/apiduo/admin/site-pools/remind?site_key=... (PAT site:write) runs immediately (add &dry_run=true for preview; omit site_key for all sites).",
 			"unit.quota_per_unit (Q) is locked once the site has subscriptions (preflight code quota_per_credit_locked); default credits unit is 500000 quota per 1 credit.",
 			"Billing freezes per-model credit prices into each subscription at purchase time; later rate changes only affect future purchases. Model requests use a request-scoped BillingSnapshot with GroupRatio=1, never catalog ModelRatio.",
 			"Preflight returns HTTP 200 with data.ok=true/false and structured items[{level,code,text}]; publish returns HTTP 422 code=SITE_PREFLIGHT_FAILED when preflight has fail items.",
@@ -87,7 +94,7 @@ func AdminSiteMatrixSchema(c *gin.Context) {
 			"public_origin": gin.H{"type": "string", "rule": "https://<primary-host> (http only allowed for localhost)"},
 			"brand": gin.H{
 				"site_name": "string (<=40 chars, no < >)", "logo": "https URL or /relative path", "primary_color": "#RRGGBB",
-				"icp_number": "optional, matches 苏ICP备2026109671号 format", "brand_short": "string <= 8 chars",
+				"icp_number": "optional, matches 苏ICP备2026109671号 format", "brand_short": "string <= 3 chars (CJK or ASCII)",
 			},
 			"auth": gin.H{
 				"auth_methods": "non-empty subset of [mobile, wechat, password]", "mobile_register_enabled": "bool",
@@ -116,30 +123,30 @@ func AdminSiteMatrixSchema(c *gin.Context) {
 		},
 		"requests": gin.H{
 			"notify_config": gin.H{
-				"enabled":                      "bool",
-				"expiry_days":                  "int[] (1..365, sorted desc, e.g. [7,3,1] or [5,1])",
-				"low_balance_percent":          "float in (0, 90], default 10",
-				"daily_sms_limit_per_phone":    "int in [1, 50], default 5",
-				"allow_sms":                    "bool (SMS channel enabled; requires scene template_id)",
-				"allow_email":                  "bool (fallback to user email channel)",
-				"allow_webhook":                "bool (fallback to user webhook channel)",
-				"sms_access_mode_note":         "sms_provider=inherit|volc|aliyun; site keys for volc: volc_sms_account, volc_sign_name, volc_access_key_id, volc_access_key_secret; for aliyun: aliyun_sign_name, aliyun_access_key_id, aliyun_access_key_secret. Secret fields: omit to keep, empty string clears, encrypted at rest.",
-				"volc_sms_account":             "string",
-				"volc_sign_name":               "string",
-				"volc_access_key_id":           "string",
-				"volc_access_key_secret":       "string (write-only secret)",
-				"aliyun_sign_name":             "string",
-				"aliyun_access_key_id":         "string",
-				"aliyun_access_key_secret":     "string (write-only secret)",
-				"expiry_template_id":           "string (notification SMS template ID for expiry)",
-				"expiry_template_param_map":    "object map[string]string: semantic key (days|credits|expire_date|pool_name|site_name) -> your template variable name",
-				"low_balance_template_id":      "string (notification SMS template ID for low balance)",
+				"enabled":                        "bool",
+				"expiry_days":                    "int[] (1..365, sorted desc, e.g. [7,3,1] or [5,1])",
+				"low_balance_percent":            "float in (0, 90], default 10",
+				"daily_sms_limit_per_phone":      "int in [1, 50], default 5",
+				"allow_sms":                      "bool (SMS channel enabled; requires scene template_id)",
+				"allow_email":                    "bool (fallback to user email channel)",
+				"allow_webhook":                  "bool (fallback to user webhook channel)",
+				"sms_access_mode_note":           "sms_provider=inherit|volc|aliyun; site keys for volc: volc_sms_account, volc_sign_name, volc_access_key_id, volc_access_key_secret; for aliyun: aliyun_sign_name, aliyun_access_key_id, aliyun_access_key_secret. Secret fields: omit to keep, empty string clears, encrypted at rest.",
+				"volc_sms_account":               "string",
+				"volc_sign_name":                 "string",
+				"volc_access_key_id":             "string",
+				"volc_access_key_secret":         "string (write-only secret)",
+				"aliyun_sign_name":               "string",
+				"aliyun_access_key_id":           "string",
+				"aliyun_access_key_secret":       "string (write-only secret)",
+				"expiry_template_id":             "string (notification SMS template ID for expiry)",
+				"expiry_template_param_map":      "object map[string]string: semantic key (days|credits|expire_date|pool_name|site_name) -> your template variable name",
+				"low_balance_template_id":        "string (notification SMS template ID for low balance)",
 				"low_balance_template_param_map": "object map[string]string",
-				"custom_expiry_title":          "string with {{pool_name}}/{{days}}/{{credits}}/{{expire_date}}/{{site_name}}",
-				"custom_expiry_body":           "string",
-				"custom_low_title":             "string",
-				"custom_low_body":              "string",
-				"expected_revision":            "int64 optional optimistic lock (409 SITE_REVISION_CONFLICT with current_revision on mismatch)",
+				"custom_expiry_title":            "string with {{pool_name}}/{{days}}/{{credits}}/{{expire_date}}/{{site_name}}",
+				"custom_expiry_body":             "string",
+				"custom_low_title":               "string",
+				"custom_low_body":                "string",
+				"expected_revision":              "int64 optional optimistic lock (409 SITE_REVISION_CONFLICT with current_revision on mismatch)",
 			},
 			"create":      gin.H{"site_key": "string required", "ecosystem": "string", "host": "string required", "clone_from": "string optional site_key"},
 			"save_draft":  gin.H{"doc": "SiteProfileDoc", "expected_lock_revision": "int64"},
@@ -231,12 +238,8 @@ func AdminSiteMatrixHealth(c *gin.Context) {
 				}
 			}
 		}
-		if len(reasons) == 0 {
-			reasons = append(reasons, gin.H{"level": "pass", "code": "all_checks_pass", "text": "published configuration healthy"})
-		}
-		if siteKey == "" {
-			continue
-			// Site-specific notify config summary & reminder task liveness
+		// Site-specific notify config summary & reminder task liveness
+		if siteKey != "" {
 			notifyCfg := model.GetSiteNotifyConfigPublic(siteKey)
 			if notifyCfg.Enabled {
 				hasReachChannel := notifyCfg.AllowEmail || notifyCfg.AllowWebhook || (notifyCfg.AllowSMS && (notifyCfg.ExpiryTemplateID != "" || notifyCfg.LowTemplateID != ""))
@@ -244,6 +247,9 @@ func AdminSiteMatrixHealth(c *gin.Context) {
 					addGap("warn", "notify_no_channel", "site notification is enabled but SMS template, email and webhook are all disabled/unconfigured")
 				}
 			}
+		}
+		if len(reasons) == 0 {
+			reasons = append(reasons, gin.H{"level": "pass", "code": "all_checks_pass", "text": "published configuration healthy"})
 		}
 		out = append(out, gin.H{
 			"site_key":      item["site_key"],

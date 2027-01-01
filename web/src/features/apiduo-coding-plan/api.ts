@@ -713,3 +713,63 @@ export async function updateUserSiteRemindPref(
     remind_enabled: data?.remind_enabled !== false,
   }
 }
+
+export interface SitePoolAdjustSummary {
+  subscription_id: number
+  user_id: number
+  site_key: string
+  pool_kind: string
+  status: string
+  end_time: number
+  quota_per_credit: number
+  amount_total: number
+  amount_used: number
+  inflight_reserved: number
+  min_safe_total: number
+  remaining_quota: number
+  max_deductible_quota: number
+  cancel_protected: boolean
+}
+
+export interface SitePoolRecentOrder {
+  id: number
+  trade_no: string
+  plan_id: number
+  money: number
+  complete_time: number
+  pool_kind: string
+  credits: number
+}
+
+export async function getAdminSitePoolSummary(subscriptionId: number): Promise<{
+  summary: SitePoolAdjustSummary
+  recent_orders: SitePoolRecentOrder[]
+}> {
+  const res = await api.get<
+    ApiResponse<{
+      summary: SitePoolAdjustSummary
+      recent_orders: SitePoolRecentOrder[]
+    }>
+  >(`/api/apiduo/admin/site-pools/${subscriptionId}/summary`)
+  return requireServerSuccess(res.data).data as {
+    summary: SitePoolAdjustSummary
+    recent_orders: SitePoolRecentOrder[]
+  }
+}
+
+export async function adjustAdminSitePoolQuota(
+  subscriptionId: number,
+  body: {
+    deduct_credits?: number
+    deduct_quota?: number
+    expected_total?: number
+    idempotency_key: string
+    order_id?: string
+    reason: string
+  }
+): Promise<{ summary: SitePoolAdjustSummary }> {
+  const res = await api.post<
+    ApiResponse<{ summary: SitePoolAdjustSummary }>
+  >(`/api/apiduo/admin/site-pools/${subscriptionId}/adjust`, body)
+  return requireServerSuccess(res.data).data as { summary: SitePoolAdjustSummary }
+}

@@ -212,3 +212,45 @@ func TestGetSitePoolBalanceReportAndScopedUsage(t *testing.T) {
 	}
 	assert.True(t, foundKey, "cross-pool draw by a key bound to another pool must appear in topup pool's key breakdown")
 }
+
+func TestGetUserCodingDetailIncludesPoolKindAndSitePools(t *testing.T) {
+	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.CodingPlanToken{}, &model.Log{}))
+	require.NoError(t, model.EnsureSiteProfileSchema())
+	require.NoError(t, model.EnsureSitePoolStatsSchema())
+
+	user := model.User{Username: "coding-detail-pool-user", Password: "x", AffCode: "cdpuser1", Role: 1, Status: common.UserStatusEnabled, AuthVersion: 1}
+	require.NoError(t, model.DB.Create(&user).Error)
+	defer func() {
+		model.DB.Where("user_subscription_id IN (SELECT id FROM user_subscriptions WHERE user_id = ?)", user.Id).Delete(&model.SiteSubscriptionPoolMeta{})
+		model.DB.Where("user_id = ?", user.Id).Delete(&model.UserSubscription{})
+		model.DB.Where("id = ?", user.Id).Delete(&model.User{})
+	}()
+
+	now := time.Now().Unix()
+	top := model.UserSubscription{
+		UserId: user.Id, PlanId: 9992, SiteKey: "workbuddy", EntitlementVersion: 1, QuotaPerCredit: 50000,
+		Status: "active", StartTime: now - 86400, EndTime: now + 300*86400,
+		AmountTotal: 10000 * 50000, AmountUsed: 2500 * 50000,
+		CodingEnabled: true, CodingConcurrencyLimit: 5,
+		CodingWindow5hQuota: model.CreditPackWindowQuotaSentinel, CodingWindowWeekQuota: model.CreditPackWindowQuotaSentinel,
+	}
+	require.NoError(t, model.DB.Create(&top).Error)
+	require.NoError(t, model.DB.Create(&model.SiteSubscriptionPoolMeta{
+		UserSubscriptionId: top.Id, SiteKey: "workbuddy", PoolKind: model.CreditPoolKindTopup, UpdatedAt: now,
+	}).Error)
+
+	d, err := model.GetUserCodingDetail(context.Background(), user.Id)
+	require.NoError(t, err)
+	require.NotEmpty(t, d.Subscriptions)
+	foundKind := false
+	for _, s := range d.Subscriptions {
+		if s.Subscription.Id == top.Id {
+			assert.Equal(t, model.CreditPoolKindTopup, s.PoolKind)
+			foundKind = true
+		}
+	}
+	assert.True(t, foundKind, "subscription entry must carry pool_kind=topup")
+	require.Len(t, d.SitePools, 1)
+	assert.Equal(t, "workbuddy", d.SitePools[0].SiteKey)
+	assert.EqualValues(t, 7500*50000, d.SitePools[0].Report.TopupRemaining)
+}

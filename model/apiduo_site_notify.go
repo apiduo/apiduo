@@ -2,18 +2,18 @@ package model
 
 import (
 	"context"
-	"fmt"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-		"io"
+	"fmt"
+	"io"
 	"os"
-	"time"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"golang.org/x/crypto/hkdf"
@@ -26,28 +26,28 @@ import (
 type SiteNotifyConfig struct {
 	ID        int    `json:"id" gorm:"primaryKey"`
 	SiteKey   string `json:"site_key" gorm:"type:varchar(64);not null;uniqueIndex"`
-	Enabled   bool   `json:"enabled" gorm:"not null;default:false"` // site-level switch (default OFF until configured)
+	Enabled   bool   `json:"enabled" gorm:"not null"` // site-level switch (defaults applied in defaultSiteNotifyConfig)
 	UpdatedAt int64  `json:"updated_at"`
 	CreatedAt int64  `json:"created_at"`
 
 	// Rules
 	ExpiryDaysJSON        string  `json:"-" gorm:"type:varchar(128);not null;default:'[7,1]'"`
-	LowBalancePercent     float64 `json:"low_balance_percent" gorm:"not null;default:10"` // <10% remaining triggers low-balance alert
+	LowBalancePercent     float64 `json:"low_balance_percent" gorm:"not null;default:10"`      // <10% remaining triggers low-balance alert
 	DailySmsLimitPerPhone int     `json:"daily_sms_limit_per_phone" gorm:"not null;default:5"` // per-phone SMS notification cap/day
-	AllowSMS              bool    `json:"allow_sms" gorm:"not null;default:false"`
-	AllowEmail            bool    `json:"allow_email" gorm:"not null;default:true"`
-	AllowWebhook          bool    `json:"allow_webhook" gorm:"not null;default:true"`
+	AllowSMS              bool    `json:"allow_sms" gorm:"not null"`
+	AllowEmail            bool    `json:"allow_email" gorm:"not null"`
+	AllowWebhook          bool    `json:"allow_webhook" gorm:"not null"`
 
 	// SMS provider & credentials: "inherit" reuses platform SMS credentials (volc / aliyun_pnvs);
 	// "volc" or "aliyun" uses site-specific override credentials below.
-	SMSProvider     string `json:"sms_provider" gorm:"type:varchar(16);not null;default:'inherit'"`
-	VolcSmsAccount  string `json:"volc_sms_account" gorm:"type:varchar(64)"`
-	VolcSignName    string `json:"volc_sign_name" gorm:"type:varchar(64)"`
-	VolcAK          string `json:"volc_access_key_id" gorm:"type:varchar(128)"`
-	VolcSKCipher    string `json:"-" gorm:"type:text"` // encrypted with pepper-derived key
-	AliyunSignName  string `json:"aliyun_sign_name" gorm:"type:varchar(64)"`
-	AliyunAK        string `json:"aliyun_access_key_id" gorm:"type:varchar(128)"`
-	AliyunSKCipher  string `json:"-" gorm:"type:text"`
+	SMSProvider    string `json:"sms_provider" gorm:"type:varchar(16);not null;default:'inherit'"`
+	VolcSmsAccount string `json:"volc_sms_account" gorm:"type:varchar(64)"`
+	VolcSignName   string `json:"volc_sign_name" gorm:"type:varchar(64)"`
+	VolcAK         string `json:"volc_access_key_id" gorm:"type:varchar(128)"`
+	VolcSKCipher   string `json:"-" gorm:"type:text"` // encrypted with pepper-derived key
+	AliyunSignName string `json:"aliyun_sign_name" gorm:"type:varchar(64)"`
+	AliyunAK       string `json:"aliyun_access_key_id" gorm:"type:varchar(128)"`
+	AliyunSKCipher string `json:"-" gorm:"type:text"`
 
 	// SMS templates per scene. TemplateParamMapping maps site semantic keys -> provider template variable names.
 	// Example: {"days":"day_num","credits":"left_credits","expire_date":"exp_date","pool_name":"pack_name","site_name":"brand"}
@@ -69,31 +69,31 @@ func (SiteNotifyConfig) TableName() string { return "apiduo_site_notify_configs"
 
 // PublicSiteNotifyConfig is the redacted view safe to return from APIs (never exposes SK ciphertext).
 type PublicSiteNotifyConfig struct {
-	SiteKey                  string             `json:"site_key"`
-	Enabled                  bool               `json:"enabled"`
-	ExpiryDays               []int              `json:"expiry_days"`
-	LowBalancePercent        float64            `json:"low_balance_percent"`
-	DailySmsLimitPerPhone    int                `json:"daily_sms_limit_per_phone"`
-	AllowSMS                 bool               `json:"allow_sms"`
-	AllowEmail               bool               `json:"allow_email"`
-	AllowWebhook             bool               `json:"allow_webhook"`
-	SMSProvider              string             `json:"sms_provider"`
-	VolcSmsAccount           string             `json:"volc_sms_account,omitempty"`
-	VolcSignName             string             `json:"volc_sign_name,omitempty"`
-	VolcAK                   string             `json:"volc_access_key_id,omitempty"`
-	VolcSKConfigured         bool               `json:"volc_sk_configured"`
-	AliyunSignName           string             `json:"aliyun_sign_name,omitempty"`
-	AliyunAK                 string             `json:"aliyun_access_key_id,omitempty"`
-	AliyunSKConfigured       bool               `json:"aliyun_sk_configured"`
-	ExpiryTemplateID         string             `json:"expiry_template_id"`
-	ExpiryTemplateParamMap   map[string]string  `json:"expiry_template_param_map"`
-	LowTemplateID            string             `json:"low_balance_template_id"`
-	LowTemplateParamMap      map[string]string  `json:"low_balance_template_param_map"`
-	CustomExpiryTitle        string             `json:"custom_expiry_title"`
-	CustomExpiryBody         string             `json:"custom_expiry_body"`
-	CustomLowTitle           string             `json:"custom_low_title"`
-	CustomLowBody            string             `json:"custom_low_body"`
-	Revision                 int64              `json:"revision"`
+	SiteKey                string            `json:"site_key"`
+	Enabled                bool              `json:"enabled"`
+	ExpiryDays             []int             `json:"expiry_days"`
+	LowBalancePercent      float64           `json:"low_balance_percent"`
+	DailySmsLimitPerPhone  int               `json:"daily_sms_limit_per_phone"`
+	AllowSMS               bool              `json:"allow_sms"`
+	AllowEmail             bool              `json:"allow_email"`
+	AllowWebhook           bool              `json:"allow_webhook"`
+	SMSProvider            string            `json:"sms_provider"`
+	VolcSmsAccount         string            `json:"volc_sms_account,omitempty"`
+	VolcSignName           string            `json:"volc_sign_name,omitempty"`
+	VolcAK                 string            `json:"volc_access_key_id,omitempty"`
+	VolcSKConfigured       bool              `json:"volc_sk_configured"`
+	AliyunSignName         string            `json:"aliyun_sign_name,omitempty"`
+	AliyunAK               string            `json:"aliyun_access_key_id,omitempty"`
+	AliyunSKConfigured     bool              `json:"aliyun_sk_configured"`
+	ExpiryTemplateID       string            `json:"expiry_template_id"`
+	ExpiryTemplateParamMap map[string]string `json:"expiry_template_param_map"`
+	LowTemplateID          string            `json:"low_balance_template_id"`
+	LowTemplateParamMap    map[string]string `json:"low_balance_template_param_map"`
+	CustomExpiryTitle      string            `json:"custom_expiry_title"`
+	CustomExpiryBody       string            `json:"custom_expiry_body"`
+	CustomLowTitle         string            `json:"custom_low_title"`
+	CustomLowBody          string            `json:"custom_low_body"`
+	Revision               int64             `json:"revision"`
 }
 
 func siteNotifyAESKey() ([]byte, error) {
@@ -169,30 +169,30 @@ func decryptSiteNotifySecret(ciphertext string) (string, error) {
 
 // SiteNotifyConfigPatch accepts partial updates; expected_revision=0 skips optimistic check.
 type SiteNotifyConfigPatch struct {
-	Enabled                  *bool             `json:"enabled"`
-	ExpiryDays               []int             `json:"expiry_days"`
-	LowBalancePercent        *float64          `json:"low_balance_percent"`
-	DailySmsLimitPerPhone    *int              `json:"daily_sms_limit_per_phone"`
-	AllowSMS                 *bool             `json:"allow_sms"`
-	AllowEmail               *bool             `json:"allow_email"`
-	AllowWebhook             *bool             `json:"allow_webhook"`
-	SMSProvider              *string           `json:"sms_provider"` // inherit | volc | aliyun
-	VolcSmsAccount           *string           `json:"volc_sms_account"`
-	VolcSignName             *string           `json:"volc_sign_name"`
-	VolcAK                   *string           `json:"volc_access_key_id"`
-	VolcSK                   *string           `json:"volc_access_key_secret"` // nil = keep, "" = clear, non-empty = encrypt & set
-	AliyunSignName           *string           `json:"aliyun_sign_name"`
-	AliyunAK                 *string           `json:"aliyun_access_key_id"`
-	AliyunSK                 *string           `json:"aliyun_access_key_secret"`
-	ExpiryTemplateID         *string           `json:"expiry_template_id"`
-	ExpiryTemplateParamMap   map[string]string `json:"expiry_template_param_map"`
-	LowTemplateID            *string           `json:"low_balance_template_id"`
-	LowTemplateParamMap      map[string]string `json:"low_balance_template_param_map"`
-	CustomExpiryTitle        *string           `json:"custom_expiry_title"`
-	CustomExpiryBody         *string           `json:"custom_expiry_body"`
-	CustomLowTitle           *string           `json:"custom_low_title"`
-	CustomLowBody            *string           `json:"custom_low_body"`
-	ExpectedRevision         *int64            `json:"expected_revision"`
+	Enabled                *bool             `json:"enabled"`
+	ExpiryDays             []int             `json:"expiry_days"`
+	LowBalancePercent      *float64          `json:"low_balance_percent"`
+	DailySmsLimitPerPhone  *int              `json:"daily_sms_limit_per_phone"`
+	AllowSMS               *bool             `json:"allow_sms"`
+	AllowEmail             *bool             `json:"allow_email"`
+	AllowWebhook           *bool             `json:"allow_webhook"`
+	SMSProvider            *string           `json:"sms_provider"` // inherit | volc | aliyun
+	VolcSmsAccount         *string           `json:"volc_sms_account"`
+	VolcSignName           *string           `json:"volc_sign_name"`
+	VolcAK                 *string           `json:"volc_access_key_id"`
+	VolcSK                 *string           `json:"volc_access_key_secret"` // nil = keep, "" = clear, non-empty = encrypt & set
+	AliyunSignName         *string           `json:"aliyun_sign_name"`
+	AliyunAK               *string           `json:"aliyun_access_key_id"`
+	AliyunSK               *string           `json:"aliyun_access_key_secret"`
+	ExpiryTemplateID       *string           `json:"expiry_template_id"`
+	ExpiryTemplateParamMap map[string]string `json:"expiry_template_param_map"`
+	LowTemplateID          *string           `json:"low_balance_template_id"`
+	LowTemplateParamMap    map[string]string `json:"low_balance_template_param_map"`
+	CustomExpiryTitle      *string           `json:"custom_expiry_title"`
+	CustomExpiryBody       *string           `json:"custom_expiry_body"`
+	CustomLowTitle         *string           `json:"custom_low_title"`
+	CustomLowBody          *string           `json:"custom_low_body"`
+	ExpectedRevision       *int64            `json:"expected_revision"`
 }
 
 func EnsureSiteNotifyTables() error {
@@ -232,22 +232,22 @@ func (c *SiteNotifyConfig) toPublic() *PublicSiteNotifyConfig {
 		AllowEmail:             c.AllowEmail,
 		AllowWebhook:           c.AllowWebhook,
 		SMSProvider:            c.SMSProvider,
-		VolcSmsAccount:          c.VolcSmsAccount,
-		VolcSignName:            c.VolcSignName,
-		VolcAK:                  maskAK(c.VolcAK),
-		VolcSKConfigured:        strings.TrimSpace(c.VolcSKCipher) != "",
-		AliyunSignName:          c.AliyunSignName,
-		AliyunAK:                maskAK(c.AliyunAK),
-		AliyunSKConfigured:      strings.TrimSpace(c.AliyunSKCipher) != "",
-		ExpiryTemplateID:        c.ExpiryTemplateID,
-		ExpiryTemplateParamMap:  parseParamMap(c.ExpiryTemplateParamMap),
-		LowTemplateID:           c.LowTemplateID,
-		LowTemplateParamMap:     parseParamMap(c.LowTemplateParamMap),
-		CustomExpiryTitle:       c.CustomExpiryTitle,
-		CustomExpiryBody:        c.CustomExpiryBody,
-		CustomLowTitle:          c.CustomLowTitle,
-		CustomLowBody:           c.CustomLowBody,
-		Revision:                c.Revision,
+		VolcSmsAccount:         c.VolcSmsAccount,
+		VolcSignName:           c.VolcSignName,
+		VolcAK:                 maskAK(c.VolcAK),
+		VolcSKConfigured:       strings.TrimSpace(c.VolcSKCipher) != "",
+		AliyunSignName:         c.AliyunSignName,
+		AliyunAK:               maskAK(c.AliyunAK),
+		AliyunSKConfigured:     strings.TrimSpace(c.AliyunSKCipher) != "",
+		ExpiryTemplateID:       c.ExpiryTemplateID,
+		ExpiryTemplateParamMap: parseParamMap(c.ExpiryTemplateParamMap),
+		LowTemplateID:          c.LowTemplateID,
+		LowTemplateParamMap:    parseParamMap(c.LowTemplateParamMap),
+		CustomExpiryTitle:      c.CustomExpiryTitle,
+		CustomExpiryBody:       c.CustomExpiryBody,
+		CustomLowTitle:         c.CustomLowTitle,
+		CustomLowBody:          c.CustomLowBody,
+		Revision:               c.Revision,
 	}
 }
 
@@ -480,7 +480,9 @@ func SaveSiteNotifyConfig(siteKey string, patch SiteNotifyConfigPatch) (*PublicS
 		}
 		row.Revision++
 		if row.ID == 0 {
-			if err := tx.Create(&row).Error; err != nil {
+			// Use explicit field selection on INSERT so boolean fields with gorm:"default:true"
+			// (AllowEmail, AllowWebhook) persist an explicit false instead of GORM substituting the default true.
+			if err := tx.Select("*").Create(&row).Error; err != nil {
 				return err
 			}
 		} else {
@@ -496,13 +498,13 @@ func SaveSiteNotifyConfig(siteKey string, patch SiteNotifyConfigPatch) (*PublicS
 
 // ResolvedSiteSMSCredentials resolves effective SMS sending credentials for a site (inherit platform or site override).
 type ResolvedSiteSMSCredentials struct {
-	Provider      string // "volc" or "aliyun"
-	AccessKeyID   string
-	AccessKeySec  string
-	SignName      string
-	SmsAccount    string // volc only
-	Endpoint      string
-	FromInherit   bool
+	Provider     string // "volc" or "aliyun"
+	AccessKeyID  string
+	AccessKeySec string
+	SignName     string
+	SmsAccount   string // volc only
+	Endpoint     string
+	FromInherit  bool
 }
 
 func (r *ResolvedSiteSMSCredentials) ValidForNotify() bool {
@@ -630,11 +632,11 @@ func platformVolcSecretIfMatch(v *ResolvedSiteSMSCredentials, ak string) string 
 
 // SiteUserRemindPref lets an end user opt out of reminders for a specific independent site.
 type SiteUserRemindPref struct {
-	ID         int    `json:"id" gorm:"primaryKey"`
-	SiteKey    string `json:"site_key" gorm:"type:varchar(64);not null;uniqueIndex:idx_site_user_remind,priority:1"`
-	UserId     int    `json:"user_id" gorm:"not null;uniqueIndex:idx_site_user_remind,priority:2"`
-	RemindOff  bool   `json:"remind_off" gorm:"not null;default:false"`
-	UpdatedAt  int64  `json:"updated_at"`
+	ID        int    `json:"id" gorm:"primaryKey"`
+	SiteKey   string `json:"site_key" gorm:"type:varchar(64);not null;uniqueIndex:idx_site_user_remind,priority:1"`
+	UserId    int    `json:"user_id" gorm:"not null;uniqueIndex:idx_site_user_remind,priority:2"`
+	RemindOff bool   `json:"remind_off" gorm:"not null;default:false"`
+	UpdatedAt int64  `json:"updated_at"`
 }
 
 func (SiteUserRemindPref) TableName() string { return "apiduo_site_user_remind_prefs" }
@@ -695,10 +697,140 @@ func UserRemindDisabledSet(siteKey string, userIds []int) map[int]bool {
 
 // SitePoolExpiryAlert is one claimed expiry reminder for a pool with a specific configured threshold (in days).
 type SitePoolExpiryAlert struct {
-	Sub       UserSubscription
-	PoolKind  string
-	Days      int   // configured threshold that triggered this alert (e.g. 7, 3, 1)
-	RemQuota  int64
+	Sub      UserSubscription
+	PoolKind string
+	Days     int // configured threshold that triggered this alert (e.g. 7, 3, 1)
+	RemQuota int64
+}
+
+func siteNotifyLowBalanceRatio(cfg *SiteNotifyConfig) float64 {
+	ratio := cfg.LowBalancePercent / 100.0
+	if ratio <= 0 || ratio > 1 {
+		return 0.10
+	}
+	return ratio
+}
+
+// pickSitePoolExpiryThreshold is the single source of truth for choosing which configured expiry
+// threshold applies to a pool. thresholds must be normalized descending; it scans from the smallest
+// (most urgent) unsent threshold toward larger ones.
+func pickSitePoolExpiryThreshold(thresholds []int, endTime, now int64, mask int) (int, int) {
+	for i := len(thresholds) - 1; i >= 0; i-- {
+		d := thresholds[i]
+		bit := ExpiryStageBit(i, d)
+		if endTime <= now+int64(d)*86400 && (mask&bit) == 0 {
+			return d, bit
+		}
+	}
+	return 0, 0
+}
+
+func sitePoolEffectiveRemindMask(m SiteSubscriptionPoolMeta, endTime int64) int {
+	if m.ExpiryRemindEndTime != endTime {
+		return 0
+	}
+	return m.ExpiryRemindStage
+}
+
+// SitePoolRemindPreviewItem is a read-only view of one alert that the reminder engine would currently claim.
+type SitePoolRemindPreviewItem struct {
+	Sub      UserSubscription
+	PoolKind string
+	Kind     string // "expiry" or "low_balance"
+	Stage    string // expiry_<days>d (threshold in days) or "low_balance"
+	Days     int    // threshold days for expiry items (0 for low_balance)
+	Bit      int    // stage bitmask bit for expiry items (0 for low_balance)
+	RemQuota int64
+}
+
+// ListActiveSitePoolSiteKeys returns distinct site_key values that have at least one active, non-expired site pool.
+func ListActiveSitePoolSiteKeys(ctx context.Context) ([]string, error) {
+	now := GetDBTimestamp()
+	var siteKeys []string
+	err := DB.WithContext(ctx).Model(&UserSubscription{}).
+		Where("site_key <> '' AND coding_enabled = ? AND status = ? AND end_time > ?", true, "active", now).
+		Distinct("site_key").Pluck("site_key", &siteKeys).Error
+	return siteKeys, err
+}
+
+// PreviewSitePoolRemindersForSite evaluates the exact same rules and masks as the reminder engine for ONE
+// site without mutating any latch. A pool produces at most ONE expiry item (matching the real claim).
+func PreviewSitePoolRemindersForSite(ctx context.Context, siteKey string, cfg *SiteNotifyConfig, limit int) ([]SitePoolRemindPreviewItem, error) {
+	out := []SitePoolRemindPreviewItem{}
+	siteKey = strings.TrimSpace(siteKey)
+	if cfg == nil || !cfg.Enabled || siteKey == "" || limit <= 0 || DB == nil {
+		return out, nil
+	}
+	if err := EnsureSitePoolStatsSchema(); err != nil {
+		return out, err
+	}
+	now := GetDBTimestamp()
+	thresholds := ParseExpiryDaysList(cfg.ExpiryDaysJSON)
+	maxDays := 0
+	if len(thresholds) > 0 {
+		maxDays = thresholds[0]
+	}
+	ratio := siteNotifyLowBalanceRatio(cfg)
+
+	query := DB.WithContext(ctx).
+		Where("site_key = ? AND coding_enabled = ? AND status = ? AND end_time > ? AND coding_team_seats = 0 AND amount_total > 0",
+			siteKey, true, "active", now)
+	if maxDays > 0 {
+		query = query.Where("end_time <= ? OR amount_total - amount_used < ? * amount_total", now+int64(maxDays)*86400, ratio)
+	} else {
+		query = query.Where("amount_total - amount_used < ? * amount_total", ratio)
+	}
+	var pools []UserSubscription
+	if err := query.Order("end_time asc, id asc").Limit(limit * 4).Find(&pools).Error; err != nil {
+		return out, err
+	}
+	if len(pools) == 0 {
+		return out, nil
+	}
+	kinds := PoolKindsForUserSubscriptions(pools)
+	ids := make([]int, 0, len(pools))
+	for _, s := range pools {
+		ids = append(ids, s.Id)
+	}
+	var metas []SiteSubscriptionPoolMeta
+	if err := DB.WithContext(ctx).Where("user_subscription_id IN ?", ids).Find(&metas).Error; err != nil {
+		return out, err
+	}
+	metaMap := map[int]SiteSubscriptionPoolMeta{}
+	for _, m := range metas {
+		metaMap[m.UserSubscriptionId] = m
+	}
+	disabledUsers := UserRemindDisabledSet(siteKey, userIDsOfSubs(pools))
+
+	for _, s := range pools {
+		if ctx.Err() != nil || len(out) >= limit {
+			break
+		}
+		if disabledUsers[s.UserId] || s.AmountTotal <= s.AmountUsed {
+			continue
+		}
+		kind := kinds[s.Id]
+		m := metaMap[s.Id]
+		rem := max(s.AmountTotal-s.AmountUsed, 0)
+		if len(thresholds) > 0 {
+			mask := sitePoolEffectiveRemindMask(m, s.EndTime)
+			if days, bit := pickSitePoolExpiryThreshold(thresholds, s.EndTime, now, mask); days > 0 && bit > 0 {
+				out = append(out, SitePoolRemindPreviewItem{
+					Sub: s, PoolKind: kind, Kind: "expiry",
+					Stage: fmt.Sprintf("expiry_%dd", days), Days: days, Bit: bit, RemQuota: rem,
+				})
+			}
+		}
+		if len(out) >= limit {
+			break
+		}
+		if !m.LowBalanceReminded && float64(rem) < ratio*float64(s.AmountTotal) {
+			out = append(out, SitePoolRemindPreviewItem{
+				Sub: s, PoolKind: kind, Kind: "low_balance", Stage: "low_balance", RemQuota: rem,
+			})
+		}
+	}
+	return out, nil
 }
 
 // ClaimSitePoolExpiryAlertsForSite claims due, un-notified expiry thresholds for pools of ONE site according to its
@@ -752,21 +884,10 @@ func ClaimSitePoolExpiryAlertsForSite(ctx context.Context, siteKey string, cfg *
 		}
 		kind := kinds[s.Id]
 		m := metaMap[s.Id]
-		mask := m.ExpiryRemindStage
-		if m.ExpiryRemindEndTime != s.EndTime {
-			mask = 0
-		}
+		mask := sitePoolEffectiveRemindMask(m, s.EndTime)
 		// thresholds is sorted descending (largest days first). Scan from the END (smallest days = most
 		// urgent) toward 0 and pick the FIRST unsent entered threshold so 12h-remaining sends 1d, not 7d.
-		pickDays, bestBit := 0, 0
-		for i := len(thresholds) - 1; i >= 0; i-- {
-			d := thresholds[i]
-			bit := ExpiryStageBit(i, d)
-			if s.EndTime <= now+int64(d)*86400 && (mask&bit) == 0 {
-				pickDays, bestBit = d, bit
-				break
-			}
-		}
+		pickDays, bestBit := pickSitePoolExpiryThreshold(thresholds, s.EndTime, now, mask)
 		if pickDays <= 0 || bestBit == 0 {
 			continue
 		}
@@ -785,23 +906,11 @@ func ClaimSitePoolExpiryAlertsForSite(ctx context.Context, siteKey string, cfg *
 			var mRow SiteSubscriptionPoolMeta
 			err := tx.Where("user_subscription_id = ?", s.Id).First(&mRow).Error
 			if err == nil {
-				lMask = mRow.ExpiryRemindStage
-				if mRow.ExpiryRemindEndTime != locked.EndTime {
-					lMask = 0
-				}
+				lMask = sitePoolEffectiveRemindMask(mRow, locked.EndTime)
 			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
-			// Re-pick on locked row (smallest unsent entered threshold first)
-			chosenBit, chosenDays := 0, 0
-			for i := len(thresholds) - 1; i >= 0; i-- {
-				d := thresholds[i]
-				b := ExpiryStageBit(i, d)
-				if locked.EndTime <= lNow+int64(d)*86400 && (lMask&b) == 0 {
-					chosenBit, chosenDays = b, d
-					break
-				}
-			}
+			chosenDays, chosenBit := pickSitePoolExpiryThreshold(thresholds, locked.EndTime, lNow, lMask)
 			if chosenBit == 0 {
 				return nil
 			}
@@ -826,7 +935,7 @@ func ClaimSitePoolExpiryAlertsForSite(ctx context.Context, siteKey string, cfg *
 					Updates(map[string]any{
 						"expiry_remind_stage":    newMask,
 						"expiry_remind_end_time": locked.EndTime,
-						"updated_at":            common.GetTimestamp(),
+						"updated_at":             common.GetTimestamp(),
 					}).Error; uErr != nil {
 					return uErr
 				}
@@ -861,10 +970,7 @@ func ClaimSitePoolLowBalanceAlertsForSite(ctx context.Context, siteKey string, c
 	if err := EnsureSitePoolStatsSchema(); err != nil {
 		return out, err
 	}
-	ratio := cfg.LowBalancePercent / 100.0
-	if ratio <= 0 || ratio > 1 {
-		ratio = 0.10
-	}
+	ratio := siteNotifyLowBalanceRatio(cfg)
 	now := GetDBTimestamp()
 	_ = DB.WithContext(ctx).Exec(`
 		UPDATE apiduo_site_subscription_pool_meta SET low_balance_reminded = 0, updated_at = ?
@@ -962,12 +1068,12 @@ func ReleaseSitePoolExpiryAlertBit(cfg *SiteNotifyConfig, subId int, endTime int
 
 // ClickHouse-safe daily SMS send counter table for per-site, per-phone daily notification budget.
 type SiteSmsNotifyDailyCount struct {
-	ID          int64  `json:"id" gorm:"primaryKey"`
-	SiteKey     string `json:"site_key" gorm:"type:varchar(64);not null;uniqueIndex:idx_sms_day_site_phone,priority:1"`
-	PhoneHash   string `json:"-" gorm:"type:varchar(64);not null;uniqueIndex:idx_sms_day_site_phone,priority:2"` // sha256(pepper|phone) never plaintext
-	DayStart    int64  `json:"day_start" gorm:"not null;uniqueIndex:idx_sms_day_site_phone,priority:3"`
-	Count       int    `json:"count" gorm:"not null;default:0"`
-	UpdatedAt   int64  `json:"updated_at"`
+	ID        int64  `json:"id" gorm:"primaryKey"`
+	SiteKey   string `json:"site_key" gorm:"type:varchar(64);not null;uniqueIndex:idx_sms_day_site_phone,priority:1"`
+	PhoneHash string `json:"-" gorm:"type:varchar(64);not null;uniqueIndex:idx_sms_day_site_phone,priority:2"` // sha256(pepper|phone) never plaintext
+	DayStart  int64  `json:"day_start" gorm:"not null;uniqueIndex:idx_sms_day_site_phone,priority:3"`
+	Count     int    `json:"count" gorm:"not null;default:0"`
+	UpdatedAt int64  `json:"updated_at"`
 }
 
 func (SiteSmsNotifyDailyCount) TableName() string { return "apiduo_site_sms_notify_daily" }

@@ -129,6 +129,10 @@ type logWriter struct {
 	// only in pending, so the next flush has to write the whole batch again —
 	// otherwise a restart loses whatever never reached the spool.
 	spoolDirty bool
+	// fastWake requests a coalesced micro-batch flush (producers); flushNudge requests an immediate
+	// non-forced flush (bounded read barrier). Separate channels keep read barriers from shattering batches.
+	fastWake   chan struct{}
+	flushNudge chan struct{}
 	// 一旦内存重试队列截断，本进程不能再确认后续批次，否则会跳过磁盘上未投递的记录。
 	spoolGap bool
 
@@ -249,6 +253,8 @@ func startLogWriter(open func(string) (*clickHouseLogInserter, error)) (startErr
 		stop:     make(chan struct{}),
 		done:     make(chan struct{}),
 	}
+	writer.fastWake = make(chan struct{}, 1)
+	writer.flushNudge = make(chan struct{}, 1)
 
 	replayed, err := writer.replay()
 	if err != nil {
@@ -463,8 +469,12 @@ func enqueueLog(log *Log) (bool, error) {
 	default:
 	}
 
+	notify := isConsumeOrRefundLog(log)
 	select {
 	case writer.ch <- log:
+		if notify {
+			writer.signalConsumeWake()
+		}
 		return true, nil
 	default:
 	}
@@ -477,6 +487,9 @@ func enqueueLog(log *Log) (bool, error) {
 	defer timer.Stop()
 	select {
 	case writer.ch <- log:
+		if notify {
+			writer.signalConsumeWake()
+		}
 		return true, nil
 	case <-writer.stop:
 		return false, nil
@@ -515,20 +528,63 @@ func (w *logWriter) run() {
 	beat := time.NewTicker(logWriterHeartbeatInterval)
 	defer beat.Stop()
 
+	// coalesceTimer / coalesceC: owned exclusively by this goroutine.
+	// Armed when new rows arrive while idle; fires flush(false) once the window elapses.
+	// Full batches (len(w.ch) >= batchMax) bypass the wait via the pre-select check below.
+	var coalesceTimer *time.Timer
+	var coalesceC <-chan time.Time
+	stopCoalesce := func() {
+		if coalesceTimer != nil {
+			coalesceTimer.Stop()
+		}
+		coalesceC = nil
+	}
+	armCoalesce := func() {
+		d := consumeVisibilityCoalesceWindow()
+		if coalesceTimer == nil {
+			coalesceTimer = time.NewTimer(d)
+		} else {
+			if !coalesceTimer.Stop() {
+				select {
+				case <-coalesceTimer.C:
+				default:
+				}
+			}
+			coalesceTimer.Reset(d)
+		}
+		coalesceC = coalesceTimer.C
+	}
+	defer stopCoalesce()
+
+	// drainStep performs at most one non-forced flush step and schedules any follow-up for remaining rows.
+	// Returns false when no further immediate/short-window step should run (idle, backoff or shutdown).
+	readDrainMode := false
+	drainStep := func(readNudge bool) {
+		w.flush(false)
+		if len(w.ch) == 0 {
+			readDrainMode = false
+			stopCoalesce()
+			return
+		}
+		if time.Until(w.currentRetryAt()) > 0 || w.spoolBackpressured() {
+			readDrainMode = false
+			stopCoalesce()
+			return
+		}
+		if readNudge || readDrainMode || len(w.ch) >= w.batchMax {
+			setDelayImmediate(&coalesceTimer, &coalesceC)
+		} else {
+			armCoalesce()
+		}
+	}
+
 	for {
 		select {
-		case <-w.wake:
-			w.flush(true)
-		case <-ticker.C:
-			w.flush(false)
-		case <-beat.C:
-			w.heartbeat()
 		case <-w.stop:
 			for len(w.ch) > 0 {
 				blocked := w.spoolBackpressured()
 				w.flush(true)
 				if blocked && w.spoolBackpressured() {
-					// 磁盘和数据库同时不可用，反复刷新同一批不会推进关停排空。
 					common.SysError(common.LogText("log writer disabled during shutdown: %d unpersisted pending rows and %d queued rows", len(w.pending), len(w.ch)))
 					return
 				}
@@ -538,8 +594,85 @@ func (w *logWriter) run() {
 				common.SysError(common.LogText("log writer disabled during shutdown: %d pending rows not fully persisted", len(w.pending)))
 			}
 			return
+		case <-w.wake:
+			w.flush(true)
+			readDrainMode = false
+			// Continue draining a remaining tail only for production writers (fastWake initialized).
+			if w.fastWake != nil && len(w.ch) > 0 && time.Until(w.currentRetryAt()) <= 0 && !w.spoolBackpressured() {
+				if len(w.ch) >= w.batchMax {
+					setDelayImmediate(&coalesceTimer, &coalesceC)
+				} else {
+					armCoalesce()
+				}
+			}
+		case <-w.consumeWakeChan():
+			// Producer wake: flush full batches immediately; otherwise coalesce into a short window.
+			if w.fastWake != nil && len(w.ch) >= w.batchMax && time.Until(w.currentRetryAt()) <= 0 && !w.spoolBackpressured() {
+				drainStep(false)
+			} else if coalesceC == nil && len(w.ch) > 0 {
+				armCoalesce()
+			}
+		case <-w.flushNudgeChan():
+			// Read barrier nudge: flush queued and tail rows promptly (strictly respecting retryAt).
+			if time.Until(w.currentRetryAt()) <= 0 && !w.spoolBackpressured() {
+				readDrainMode = true
+				drainStep(true)
+			}
+		case <-coalesceC:
+			stopCoalesce()
+			if time.Until(w.currentRetryAt()) <= 0 && !w.spoolBackpressured() {
+				drainStep(false)
+			}
+		case <-ticker.C:
+			w.flush(false)
+			if w.fastWake != nil {
+				readDrainMode = false
+			}
+			if w.fastWake != nil && len(w.ch) > 0 && time.Until(w.currentRetryAt()) <= 0 && !w.spoolBackpressured() {
+				if len(w.ch) >= w.batchMax {
+					setDelayImmediate(&coalesceTimer, &coalesceC)
+				} else {
+					armCoalesce()
+				}
+			}
+		case <-beat.C:
+			w.heartbeat()
 		}
 	}
+}
+
+func setDelayImmediate(timer **time.Timer, ch *<-chan time.Time) {
+	if *timer == nil {
+		*timer = time.NewTimer(0)
+	} else {
+		if !(*timer).Stop() {
+			select {
+			case <-(*timer).C:
+			default:
+			}
+		}
+		(*timer).Reset(0)
+	}
+	*ch = (*timer).C
+}
+
+// pendingWork reports whether a flush is in flight or unconfirmed rows remain.
+// Uses TryLock so log page readers never block behind a slow ClickHouse INSERT.
+func (w *logWriter) pendingWork() bool {
+	if !w.flushMu.TryLock() {
+		return true
+	}
+	defer w.flushMu.Unlock()
+	return len(w.ch) > 0 || len(w.pending) > 0
+}
+
+func (w *logWriter) currentRetryAt() time.Time {
+	if !w.flushMu.TryLock() {
+		// A flush is already in flight; never start a second one from the auto path.
+		return time.Now().Add(time.Millisecond)
+	}
+	defer w.flushMu.Unlock()
+	return w.retryAt
 }
 
 // collect takes up to batchMax rows without blocking, so a partially filled

@@ -40,6 +40,9 @@ func registerApiduoSiteMatrix(g *gin.RouterGroup) {
 	// Agent-first pool reminder operations (root session or PAT site:read / site:write)
 	poolAdmin := g.Group("/apiduo/admin/site-pools", middleware.DisableCache(), middleware.RootAuth())
 	{
+		poolAdmin.GET("/:id/summary", controller.AdminSitePoolAdjustSummary)
+		poolAdmin.POST("/:id/adjust", middleware.CriticalRateLimit(), controller.AdminAdjustSitePoolQuota)
+		poolAdmin.GET("/:id/adjustments", controller.AdminListSitePoolAdjustments)
 		poolAdmin.POST("/remind", middleware.CriticalRateLimit(), controller.AdminRunSitePoolReminders)
 		poolAdmin.GET("/remind/preview", controller.AdminPreviewSitePoolReminders)
 	}

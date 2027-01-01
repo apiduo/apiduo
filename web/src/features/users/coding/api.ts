@@ -91,11 +91,12 @@ export async function grantUserCodingPlan(
 /** 用户详情抽屉专用作废接口：按订阅 ID 定位归属用户并校验 canManageTargetRole。 */
 export async function invalidateUserCodingSubscription(
   subId: number,
-  reason?: string
+  reason?: string,
+  scope?: string
 ): Promise<string> {
   const res = await api.post(
     `/api/apiduo/admin/coding/subscriptions/${subId}/cancel`,
-    { reason: reason || undefined }
+    { reason: reason || undefined, scope: scope || undefined }
   )
   requireServerSuccess(res.data)
   return typeof res.data?.message === 'string' ? res.data.message : ''
