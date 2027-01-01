@@ -472,6 +472,9 @@ func wechatAvailableForRequest(c *gin.Context) bool {
 	if service.IsAuthSandboxContext(c.Request.Context()) {
 		return common.GetPhoneAuthAdminSettings().WechatEnabled
 	}
+	if service.WechatProxyModeEnabled() {
+		return common.GetPhoneAuthSettings().WechatEnabled || common.GetPhoneAuthAdminSettings().WechatEnabled
+	}
 	return common.GetPhoneAuthSettings().WechatEnabled && service.ResolveAuthCredentials().WechatAppID != ""
 }
 

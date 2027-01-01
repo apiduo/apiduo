@@ -121,7 +121,7 @@ func ApiduoAuthWechatStart(c *gin.Context) {
 		writeAuthFlowError(c, service.ErrPhoneSceneDisabled)
 		return
 	}
-	if service.WechatAppIDForContext(c.Request.Context()) == "" {
+	if !service.WechatProxyModeEnabled() && service.WechatAppIDForContext(c.Request.Context()) == "" {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("WeChat login is not configured"))
 		return
 	}
@@ -130,6 +130,10 @@ func ApiduoAuthWechatStart(c *gin.Context) {
 		DeviceID string `json:"device_id"`
 	}
 	if !strictAuthJSON(c, &req) {
+		return
+	}
+	if service.WechatProxyModeEnabled() {
+		startWechatViaProxy(c, req.Intent, req.DeviceID)
 		return
 	}
 	if req.Intent == "" {

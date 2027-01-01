@@ -768,6 +768,11 @@ func WechatAppIDFromEnv() string {
 // WechatRedirectURI returns the callback URI for real WeChat, or the caller-provided
 // request origin in sandbox mode so local loopback callbacks never hit the public domain.
 func WechatRedirectURI() string {
+	if o := strings.TrimRight(strings.TrimSpace(os.Getenv("WECHAT_PROXY_HUB_ORIGIN")), "/"); o != "" {
+		if norm, err := NormalizeWechatProxyOrigin(o, false); err == nil {
+			return norm + "/api/apiduo/auth/wechat/callback"
+		}
+	}
 	return "https://passport.tokenduo.cn/api/apiduo/auth/wechat/callback"
 }
 
