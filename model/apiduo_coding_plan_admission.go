@@ -1355,9 +1355,14 @@ func TakeCodingPlanGateCounters() (unavailable, rebuilt uint64) {
 }
 
 func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *SubscriptionPreConsumeResult, admissionErr error) {
+	stuckFailClosed := false
 	defer func() {
 		if e, ok := admissionErr.(*CodingPlanGateError); ok && e.Code == codingplan.CodeGateUnavailable {
-			codingGateUnavailable.Add(1)
+			if stuckFailClosed {
+				codingGateIntentFailClosed.Add(1)
+			} else {
+				codingGateUnavailable.Add(1)
+			}
 		}
 	}()
 	if req.UserId <= 0 || req.SubscriptionId <= 0 {
@@ -1384,6 +1389,7 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 	var reset, rebuild bool
 	staleCatchUps := 0
 	intentAttempts := 0
+	postBudgetRetries := 0
 	syncAttempts := 0
 	for {
 		result, _, err := preConsumeCodingPlanSubscriptionTx(req)
@@ -1391,8 +1397,31 @@ func admitCodingPlan(req CodingPlanAdmissionRequest, free bool) (out *Subscripti
 		case errors.Is(err, errCodingIntentPending):
 			remaining := time.Until(intentDeadline)
 			if remaining <= 0 {
-				common.SysLog(common.LogText("Coding Plan positive intent confirmation timeout for subscription %d", req.SubscriptionId))
-				return nil, errCodingGateRebuilding
+				// Point-in-time single-query snapshot with its own short timeout:
+				//   stuck=true  -> an over-age intent or task positive settlement is stuck: 503 fail-closed.
+				//   young=true  -> only healthy young intents remain: 429 backpressure with Retry-After.
+				//   both false  -> all intents drained right as the budget ended: retry admission once.
+				stuck, young, checkErr := readCodingPlanIntentStateSnapshot(req.SubscriptionId)
+				if checkErr != nil {
+					// DB read failure is an infrastructure/database fault, not a proven stuck intent:
+					// count it in codingGateUnavailable and fail closed with 503.
+					common.SysLog(common.LogText("Coding Plan intent snapshot read failed for subscription %d: %s", req.SubscriptionId, checkErr.Error()))
+					return nil, errCodingGateRebuilding
+				}
+				if !stuck && !young && postBudgetRetries < 2 {
+					postBudgetRetries++
+					intentDeadline = time.Now().Add(500 * time.Millisecond)
+					continue
+				}
+				if stuck || !young {
+					// stuck, or still non-converged after drain retries: fail closed.
+					stuckFailClosed = stuck
+					common.SysLog(common.LogText("Coding Plan positive intent confirmation timeout (stuck=%v) for subscription %d", stuck, req.SubscriptionId))
+					return nil, errCodingGateRebuilding
+				}
+				// Only young healthy in-flight settlement intents exist right now. Admission still
+				// refuses to admit before intent confirmation, but returns 429 with Retry-After.
+				return nil, newCodingPlanGateBusyError("Coding Plan positive settlement is busy, retry shortly")
 			}
 			intentAttempts++
 			time.Sleep(min(codingAdmissionRetryDelay(intentAttempts), remaining))
@@ -1873,7 +1902,7 @@ func publishCodingSettlementIntent(requestId string, delta int64) (int, error) {
 		}
 		sid = locked.Id
 		return codingReservationAwaitingIntent(tx, requestId).Where("user_subscription_id = ?", sid).
-			Updates(map[string]any{"settlement_pending": true, "settlement_delta": delta}).Error
+			Updates(map[string]any{"settlement_pending": true, "settlement_delta": delta, "intent_at_ms": codingIntentClockExpr()}).Error
 	}
 	if err := DB.Transaction(publish); err != nil {
 		if markErr := DB.Transaction(publish); markErr != nil {
@@ -1903,7 +1932,7 @@ func SettleCodingPlanReservation(requestId string, delta int64) error {
 		}
 		if r.Status == CodingReservationStatusSettled || r.SettledAt > 0 {
 			if r.SettlementPending || r.SettlementDelta != 0 {
-				return tx.Model(&r).Updates(map[string]any{"settlement_pending": false, "settlement_delta": 0}).Error
+				return tx.Model(&r).Updates(map[string]any{"settlement_pending": false, "settlement_delta": 0, "intent_at_ms": 0}).Error
 			}
 			return nil
 		}
@@ -1922,6 +1951,7 @@ func SettleCodingPlanReservation(requestId string, delta int64) error {
 func settleLockedCodingReservation(tx *gorm.DB, sub *UserSubscription, r *CodingPlanReservation, delta int64, events *codingGateEvents) error {
 	requestId := r.RequestId
 	r.SettlementPending, r.SettlementDelta = false, 0
+	r.IntentAtMs = 0
 	r.ExecutionState = ""
 	if delta > 0 && r.ReservedQuota > math.MaxInt64-delta {
 		return errors.New("Coding Plan quota overflow")

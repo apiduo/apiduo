@@ -93,8 +93,10 @@ func (c *codingMaintenanceCoordinator) start(node string, run func(context.Conte
 				wait := c.poll(ctx, started)
 				if time.Since(lastLog) >= 30*time.Second {
 					lastLog = time.Now()
-					if unavailable, rebuilt := model.TakeCodingPlanGateCounters(); unavailable+rebuilt > 0 {
-						common.SysLog(common.LogText("Coding Plan gate node=%s coding_gate_unavailable=%d rebuilt=%d", c.owner, unavailable, rebuilt))
+					unavailable, rebuilt := model.TakeCodingPlanGateCounters()
+					intentFailClosed := model.TakeCodingPlanIntentFailClosedCounter()
+					if unavailable+rebuilt+intentFailClosed > 0 {
+						common.SysLog(common.LogText("Coding Plan gate node=%s coding_gate_unavailable=%d intent_fail_closed=%d rebuilt=%d", c.owner, unavailable, intentFailClosed, rebuilt))
 					}
 				}
 				select {
