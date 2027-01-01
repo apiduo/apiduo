@@ -83,32 +83,56 @@ export function PassportMigrationDialog() {
   useEffect(() => {
     if (!isAuthenticated || !currentSid) return
     if (sessionStorage.getItem(dismissKey) === '1') return
+    if (sessionStorage.getItem(completedKey) === '1') return
     let cancelled = false
+    let pendingInfo: PhoneAuthMe | null = null
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
+
+    // Never stack on top of another modal (e.g. critical announcement modal which opens after
+    // 900ms or AuthHandoffBridge confirm modal): Base UI marks background dialogs inert, which
+    // would make both dialogs unclickable. Wait until no other dialog is open before showing ours.
+    const tryOpenWhenClear = () => {
+      if (cancelled) return
+      const openDialogs = document.querySelectorAll(
+        '[data-slot="dialog-popup"][data-open], [role="dialog"][data-open], [role="dialog"][data-state="open"]'
+      )
+      if (openDialogs.length > 0) {
+        retryTimer = setTimeout(tryOpenWhenClear, 1200)
+        return
+      }
+      setOpen(true)
+    }
+
     void (async () => {
       try {
+        // Small initial delay so the 900ms critical-announcement timer wins if there is an
+        // unread critical notice, avoiding both opening simultaneously.
+        await new Promise((resolve) => setTimeout(resolve, 1600))
+        if (cancelled) return
         const info = await fetchPhoneAuthMe()
         if (cancelled || !info) return
-        if (info.needs_phone_binding_migration) {
-          setMe(info)
-          const allowed = (info.step_up_methods || []) as string[]
-          if (info.has_password && allowed.includes('password')) {
-            setStepMethod('password')
-          } else if (allowed.includes('2fa')) {
-            setStepMethod('2fa')
-          }
-          setOpen(true)
-        } else if (info.has_phone && !info.wechat_bound && info.wechat_enabled) {
-          if (sessionStorage.getItem(completedKey) === '1') return
-          // Phone bound but WeChat not linked yet: offer optional step 2 once per session.
-          setMe(info)
-          setOpen(true)
+        const wantsPhone = Boolean(info.needs_phone_binding_migration)
+        const wantsWechat = Boolean(
+          info.has_phone && !info.wechat_bound && info.wechat_enabled
+        )
+        if (!wantsPhone && !wantsWechat) return
+
+        pendingInfo = info
+        setMe(info)
+        const allowed = (info.step_up_methods || []) as string[]
+        if (info.has_password && allowed.includes('password')) {
+          setStepMethod('password')
+        } else if (allowed.includes('2fa')) {
+          setStepMethod('2fa')
         }
+        if (pendingInfo) tryOpenWhenClear()
       } catch {
         // Silent when PAT / non-browser session.
       }
     })()
     return () => {
       cancelled = true
+      if (retryTimer) clearTimeout(retryTimer)
     }
   }, [isAuthenticated, currentSid, dismissKey, completedKey])
 
