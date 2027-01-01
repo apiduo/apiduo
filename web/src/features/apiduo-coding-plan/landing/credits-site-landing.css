@@ -294,3 +294,22 @@ For commercial licensing, please contact support@quantumnous.com
   .wb-ocmp-banner { grid-template-columns: 1fr; gap: 16px; padding: 20px; }
   .wb-ocmp-banner-div { width: 100%; height: 1px; }
 }
+
+
+/* Subscription + Credit top-up dual pricing */
+.wb-cs-billing-rule {
+  background: linear-gradient(120deg, #fff 0%, rgba(229, 248, 240, 0.9) 100%);
+  border: 1.5px solid var(--cs-accent-line); border-radius: 16px; padding: 16px 20px;
+  font-size: 13.5px; line-height: 1.65; color: var(--cs-ink-2); margin-bottom: 30px;
+}
+.wb-cs-billing-rule b { color: var(--cs-accent-deep); }
+.wb-cs-subgroup { margin-bottom: 36px; }
+.wb-cs-subgroup:last-child { margin-bottom: 12px; }
+.wb-cs-subgroup-head {
+  display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
+  margin-bottom: 18px;
+}
+.wb-cs-subgroup-head h3 { font-size: 22px; font-weight: 800; color: var(--cs-ink); margin: 6px 0 6px; letter-spacing: -0.02em; }
+.wb-cs-subgroup-head p { font-size: 13px; color: var(--cs-sub); margin: 0; line-height: 1.55; }
+.wb-cs-unit-price { font-size: 12px; color: var(--cs-accent-deep); font-weight: 600; margin: -6px 0 14px; }
+.wb-cs-plan .wb-cs-cred { margin-bottom: 10px; }

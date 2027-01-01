@@ -278,6 +278,7 @@ type CodingPlanPublicView struct {
 	SiteKey            string `json:"site_key,omitempty"`
 	SalePriceFen       int64  `json:"sale_price_fen,omitempty"`
 	EntitlementVersion int    `json:"entitlement_version,omitempty"`
+	PoolKind           string `json:"pool_kind,omitempty"`
 }
 
 // CodingPlanCurrentView 是用户当前生效的 Coding Plan 订阅快照视图。
@@ -329,6 +330,7 @@ type CodingPlanCurrentView struct {
 	SiteKey            string `json:"site_key,omitempty"`
 	QuotaPerCredit     int64  `json:"quota_per_credit,omitempty"`
 	EntitlementVersion int    `json:"entitlement_version,omitempty"`
+	PoolKind           string `json:"pool_kind,omitempty"`
 }
 
 // UserListCodingPlans 返回在售的 Coding Plan 档位。
@@ -379,6 +381,7 @@ func UserListCodingPlans(c *gin.Context) {
 			planModels[i] = codingPlanModelsForPrefixes(effectivePrefixes[i], catalog)
 		}
 		commonModels := codingPlanCommonModelList(commonPrefixes, effectivePrefixes, catalog)
+		poolKinds := model.PoolKindsForPlans(rows)
 		for i, plan := range rows {
 			shortSeconds, longSeconds := model.EffectiveCodingWindowSeconds(plan.CodingWindowShortSeconds, plan.CodingWindowLongSeconds)
 			prefixes := model.DecodeCodingStringList(plan.CodingModelPrefixes)
@@ -426,6 +429,7 @@ func UserListCodingPlans(c *gin.Context) {
 				SiteKey:                    plan.SiteKey,
 				SalePriceFen:               plan.SalePriceFen,
 				EntitlementVersion:         plan.EntitlementVersion,
+				PoolKind:                   poolKinds[plan.Id],
 			})
 		}
 	}
@@ -462,6 +466,7 @@ func buildCodingPlanCurrentViews(ctx context.Context, subs []model.UserSubscript
 }
 
 func buildCodingPlanCurrentView(sub *model.UserSubscription, catalog []string, title string, gate model.CodingPlanGateResult) CodingPlanCurrentView {
+	poolKinds := model.PoolKindsForUserSubscriptions([]model.UserSubscription{*sub})
 	shortSeconds, longSeconds := sub.CodingWindowSeconds()
 	usage := gate.Usage
 	if gate.Err != nil {
@@ -472,6 +477,7 @@ func buildCodingPlanCurrentView(sub *model.UserSubscription, catalog []string, t
 		SiteKey:                    sub.SiteKey,
 		QuotaPerCredit:             sub.QuotaPerCredit,
 		EntitlementVersion:         sub.EntitlementVersion,
+		PoolKind:                   poolKinds[sub.Id],
 		UserSubscriptionId:         sub.Id,
 		PlanId:                     sub.PlanId,
 		PlanTitle:                  title,

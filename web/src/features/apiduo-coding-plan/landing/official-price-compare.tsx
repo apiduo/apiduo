@@ -25,6 +25,7 @@ import type { SiteContext } from '../lib/site-context'
 // Official Flagship annual auto-renew = ¥6,720/year -> ¥560/month -> 50,000 credits/month (20,000 base + 30,000 limited-time bonus).
 // 560 / 50 = ¥11.20 per 1,000 credits. Base-only without bonus = 560 / 20 = ¥28.00 per 1,000 credits.
 const OFFICIAL_FLOOR_PER_1K = 11.2
+const OFFICIAL_PACK_PER_1K = 50.0
 
 const OFFICIAL_BENCHMARK_PLANS = [
   { key: 'off-yr', nameZh: 'Official Flagship (annual auto-renew, cheapest)', priceLabel: 'Official flagship monthly equivalent (¥6,720 billed yearly)', credits: 50000, per1k: 11.2, noteKey: 'Official lowest rate: requires ¥6,720/yr auto-renew and includes 30,000 time-limited bonus credits' },
@@ -52,15 +53,21 @@ export function OfficialPriceCompare({
 }) {
   const { t } = useTranslation()
 
-  const rows = plans.map((p) => {
+  const calcRow = (p: CodingPlanLandingPlan, benchmark: number) => {
     const credits = Math.round((p.total_amount / unitQ) * 100) / 100
     const price = Number(p.price_amount) || 0
     const per1k = credits > 0 ? (price / credits) * 1000 : 0
-    const savingPct = per1k > 0 ? Math.max(0, Math.round((1 - per1k / OFFICIAL_FLOOR_PER_1K) * 1000) / 10) : 0
-    return { plan: p, credits, price, per1k, savingPct }
-  })
+    const savingPct = per1k > 0 && benchmark > 0 ? Math.max(0, Math.round((1 - per1k / benchmark) * 1000) / 10) : 0
+    return { plan: p, credits, price, per1k, savingPct, benchmark }
+  }
+  const subRows = plans
+    .filter((p) => (p.pool_kind || 'subscription') === 'subscription')
+    .map((p) => calcRow(p, OFFICIAL_FLOOR_PER_1K))
+  const packRows = plans
+    .filter((p) => (p.pool_kind || 'subscription') !== 'subscription')
+    .map((p) => calcRow(p, OFFICIAL_PACK_PER_1K))
 
-  const bestPer1k = rows.length > 0 ? Math.min(...rows.map((r) => r.per1k)) : 0
+  const bestPer1k = subRows.length > 0 ? Math.min(...subRows.map((r) => r.per1k)) : 0
   const bestSaving = bestPer1k > 0 ? Math.round((1 - bestPer1k / OFFICIAL_FLOOR_PER_1K) * 1000) / 10 : 0
 
   return (
@@ -90,7 +97,7 @@ export function OfficialPriceCompare({
           </div>
           <div className='wb-ocmp-banner-div' />
           <div className='wb-ocmp-banner-item'>
-            <div className='wb-ocmp-banner-tag'>{t('Our cheapest plan unit price (one-time purchase)')}</div>
+            <div className='wb-ocmp-banner-tag'>{t('Our lowest monthly subscription credit price')}</div>
             <div className='wb-ocmp-banner-num wb-ocmp-accent'>
               ¥{Number(bestPer1k.toFixed(3))} <small>/ 1,000 {t('credits')}</small>
             </div>
@@ -104,49 +111,53 @@ export function OfficialPriceCompare({
           </div>
         </div>
 
-        {/* Our plans table */}
-        <div className='wb-ocmp-table-wrap'>
-          <div className='wb-ocmp-table-h'>
-            <Scale size={17} />
-            <b>{t('Our credit packages vs official lowest benchmark')}</b>
-          </div>
-          <div className='wb-ocmp-scroll'>
-            <table className='wb-ocmp-table'>
-              <thead>
-                <tr>
-                  <th>{t('Plan')}</th>
-                  <th>{t('One-time price')}</th>
-                  <th>{t('Credits included')}</th>
-                  <th>{t('Price per 1,000 credits')}</th>
-                  <th>{t('Cheaper than official lowest')}</th>
-                  <th>{t('Official credits same money buys')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(({ plan, credits, price, per1k, savingPct }) => {
-                  const officialCreditsForMoney = Math.round((price / OFFICIAL_FLOOR_PER_1K) * 1000)
-                  return (
-                    <tr key={plan.id} className='wb-ocmp-ours-row'>
-                      <td>
-                        <span className='wb-ocmp-badge wb-ocmp-badge-ours'>{t('Ours')}</span>
-                        <b>{plan.title}</b>
-                      </td>
-                      <td className='wb-ocmp-cny'>¥{price}</td>
-                      <td><b>{credits.toLocaleString()}</b></td>
-                      <td className='wb-ocmp-per-ours'>¥{Number(per1k.toFixed(3))}</td>
-                      <td>
-                        <span className='wb-ocmp-save-pill'>↓ {savingPct}%</span>
-                      </td>
-                      <td className='wb-ocmp-note-cell'>
-                        {t('Only about')} <b>{officialCreditsForMoney.toLocaleString()}</b> {t('credits')}
-                      </td>
+        {/* Our plans tables: subscription vs official annual floor; top-up packs vs official pure credit packs */}
+        {[
+          { title: t('Our monthly subscriptions vs official cheapest credits'), rows: subRows, benchText: t('Compared with official annual auto-renew floor (¥11.20/1,000 credits)'), showBench: false },
+          { title: t('Our top-up credit packs vs official pure credit top-up pack'), rows: packRows, benchText: t('Compared with official pure top-up pack (¥50.00/1,000 credits, requires official membership)'), showBench: true },
+        ].map((grp) =>
+          grp.rows.length > 0 ? (
+            <div key={grp.title} className='wb-ocmp-table-wrap'>
+              <div className='wb-ocmp-table-h'>
+                <Scale size={17} />
+                <b>{grp.title}</b>
+                <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--cs-sub)' }}>{grp.benchText}</span>
+              </div>
+              <div className='wb-ocmp-scroll'>
+                <table className='wb-ocmp-table'>
+                  <thead>
+                    <tr>
+                      <th>{t('Product')}</th>
+                      <th>{t('Price')}</th>
+                      <th>{t('Credits included')}</th>
+                      <th>{t('Price per 1,000 credits')}</th>
+                      <th>{grp.showBench ? t('Cheaper than official pack') : t('Cheaper than official lowest')}</th>
+                      <th>{t('Validity')}</th>
                     </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
+                  </thead>
+                  <tbody>
+                    {grp.rows.map(({ plan, credits, price, per1k, savingPct }) => {
+                      const isSub = (plan.pool_kind || 'subscription') === 'subscription'
+                      return (
+                        <tr key={plan.id} className='wb-ocmp-ours-row'>
+                          <td>
+                            <span className='wb-ocmp-badge wb-ocmp-badge-ours'>{t('Ours')}</span>
+                            <b>{plan.title}</b>
+                          </td>
+                          <td className='wb-ocmp-cny'>¥{price}{isSub ? <small style={{ fontWeight: 500, color: 'var(--cs-sub)' }}> / {t('month')}</small> : null}</td>
+                          <td><b>{credits.toLocaleString()}</b></td>
+                          <td className='wb-ocmp-per-ours'>¥{Number(per1k.toFixed(3))}</td>
+                          <td><span className='wb-ocmp-save-pill'>↓ {savingPct}%</span></td>
+                          <td className='wb-ocmp-note-cell'>{isSub ? t('1 month (extends on renewal)') : t('1 year (extends on recharge)')}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null
+        )}
 
         {/* Official reference table */}
         <div className='wb-ocmp-table-wrap'>

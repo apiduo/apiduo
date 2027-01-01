@@ -37,7 +37,7 @@ func TestPureCreditPackMergeAndValidityExtension(t *testing.T) {
 
 	packA, err := UpsertSiteCodingPlanTx(ctx, "wb-pack", SitePlanUpsertInput{
 		Title: "积分包 10,000", SalePriceCNY: 19.9, SalePriceFen: 1990, TotalQuota: 500_000_000,
-		Concurrency: 3, TokenLimit: 5, Enabled: true, DurationUnit: SubscriptionDurationDay, DurationValue: 365,
+		Concurrency: 3, TokenLimit: 5, Enabled: true, DurationUnit: SubscriptionDurationDay, DurationValue: 365, PoolKind: CreditPoolKindTopup,
 		TargetPrefixes: []string{"deepseek-v4.1-flash-1214"},
 	})
 	require.NoError(t, err)
@@ -46,7 +46,7 @@ func TestPureCreditPackMergeAndValidityExtension(t *testing.T) {
 
 	packB, err := UpsertSiteCodingPlanTx(ctx, "wb-pack", SitePlanUpsertInput{
 		Title: "积分包 40,000", SalePriceCNY: 69, SalePriceFen: 6900, TotalQuota: 2_000_000_000,
-		Concurrency: 10, TokenLimit: 10, Enabled: true, DurationUnit: SubscriptionDurationDay, DurationValue: 365,
+		Concurrency: 10, TokenLimit: 10, Enabled: true, DurationUnit: SubscriptionDurationDay, DurationValue: 365, PoolKind: CreditPoolKindTopup,
 		TargetPrefixes: []string{"deepseek-v4.1-flash-1214"},
 	})
 	require.NoError(t, err)

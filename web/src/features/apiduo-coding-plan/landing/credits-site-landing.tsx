@@ -18,7 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Check, ChevronDown, Copy, Rocket, Sparkles } from 'lucide-react'
+import { useNavigate } from '@tanstack/react-router'
+import { Check, ChevronDown, Copy, Rocket } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -62,6 +63,7 @@ export function CreditsSiteLanding() {
   const surface = useCodingSurface()
   const publicOrigin = useCodingPublicOrigin()
   const user = useAuthStore((s) => s.auth.user)
+  const navigate = useNavigate()
   const [purchasePlan, setPurchasePlan] = useState<CodingPlanLandingPlan | null>(null)
   const [modelFilter, setModelFilter] = useState<string>('all')
   const [onbTab, setOnbTab] = useState<string>('')
@@ -181,7 +183,10 @@ export function CreditsSiteLanding() {
 
   const handleSubscribe = (plan: CodingPlanLandingPlan) => {
     if (!user) {
-      window.location.href = `/sign-in?redirect=${encodeURIComponent(codingPlanPath(surface, 'console'))}`
+      void navigate({
+        to: '/sign-in',
+        search: { redirect: codingPlanPath(surface, 'console') },
+      } as never)
       return
     }
     setPurchasePlan(plan)
@@ -202,57 +207,104 @@ export function CreditsSiteLanding() {
     onboardingCards.find((o) => o.kind === onbTab) || onboardingCards[0]
   const baseV1 = `${(site?.public_origin || publicOrigin).replace(/\/+$/, '')}/v1`
 
-  let pricingContent: React.ReactNode
-  if (catalogQuery.isLoading) {
-    pricingContent = (
-      <p style={{ textAlign: 'center', color: '#64736c' }}>{t('Loading...')}</p>
-    )
-  } else if (plans.length === 0) {
-    pricingContent = (
-      <p style={{ textAlign: 'center', color: '#64736c' }}>{t('No credit packs available right now.')}</p>
-    )
-  } else {
-    pricingContent = (
-            <div className='wb-cs-plans'>
-              {plans.map((p, idx) => {
-                const reco = plans.length > 1 && idx === 1
-                return (
-                  <div key={p.id} className={`wb-cs-plan ${reco ? 'reco' : ''}`}>
-                    <div className='wb-cs-plan-top'>
-                      <span className='wb-cs-plan-name'>{p.title}</span>
-                      {reco ? <span className='wb-cs-reco'>{t('Most popular')}</span> : null}
-                    </div>
-                    <p className='wb-cs-plan-desc'>{p.subtitle || `${t('Pure credit pack')} · ${unitLabel}`}</p>
-                    <div className='wb-cs-price'>
-                      ¥{p.price_amount}
-                      <small> · {t('One-time purchase')}</small>
-                    </div>
-                    <div className='wb-cs-cred'>
-                      {t('Credits received')} <b>{planCreditsText(p, q, unitLabel)}</b>
-                    </div>
-                    <button
-                      type='button'
-                      className='wb-cs-btn wb-cs-btn-black'
-                      onClick={() => handleSubscribe(p)}
-                    >
-                      {t('Buy credits')}
-                    </button>
-                    <div className='wb-cs-bonus'>
-                      <div className='wb-cs-bonus-h'><Sparkles size={12} /> {t('What you get')}</div>
-                      <div>✓ {t('Credits go straight into your credit pool')}</div>
-                      <div>✓ {effectiveModels.length} {t('selected models included')}</div>
-                    </div>
-                    <ul className='wb-cs-feats'>
-                      <li><Check size={13} /> <span>{t('No 5-hour or weekly window caps')}</span></li>
-                      <li><Check size={13} /> <span>{t('Valid for 1 year, extends on recharge')}</span></li>
-                      <li><Check size={13} /> <span>{t('Same API key, top up and keep using')}</span></li>
-                    </ul>
-                  </div>
-                )
-              })}
+  const subPlans = useMemo(
+    () => plans.filter((p) => (p.pool_kind || 'subscription') === 'subscription'),
+    [plans]
+  )
+  const packPlans = useMemo(
+    () => plans.filter((p) => (p.pool_kind || 'subscription') !== 'subscription'),
+    [plans]
+  )
+
+  const renderProductCards = (list: CodingPlanLandingPlan[], kind: 'subscription' | 'topup') =>
+    list.length === 0 ? (
+      <p style={{ textAlign: 'center', color: '#64736c', padding: '18px 0' }}>
+        {kind === 'subscription' ? t('No subscription plans available right now.') : t('No credit packs available right now.')}
+      </p>
+    ) : (
+      <div className='wb-cs-plans'>
+        {list.map((p, idx) => {
+          const reco = list.length > 1 && idx === Math.min(1, list.length - 1)
+          const per1k = Math.round((p.price_amount / Math.max(p.total_amount / q, 1)) * 1000000) / 1000
+          const per1kShown = Math.round((p.price_amount / (p.total_amount / q / 1000)) * 1000) / 1000
+          void per1k
+          return (
+            <div key={p.id} className={`wb-cs-plan ${reco ? 'reco' : ''}`}>
+              <div className='wb-cs-plan-top'>
+                <span className='wb-cs-plan-name'>{p.title}</span>
+                {reco ? <span className='wb-cs-reco'>{kind === 'subscription' ? t('Most popular') : t('Best value top-up')}</span> : null}
+              </div>
+              <p className='wb-cs-plan-desc'>{p.subtitle || (kind === 'subscription' ? t('Monthly subscription credits') : t('Pure credit pack · 1-year validity'))}</p>
+              <div className='wb-cs-price'>
+                ¥{p.price_amount}
+                <small> {kind === 'subscription' ? `/ ${t('month')}` : ` · ${t('One-time purchase')}`}</small>
+              </div>
+              <div className='wb-cs-cred'>
+                {t('Credits received')} <b>{planCreditsText(p, q, unitLabel)}</b>
+              </div>
+              <div className='wb-cs-unit-price'>
+                {t('Equivalent to')} ¥{per1kShown} / 1,000 {unitLabel}
+              </div>
+              <button
+                type='button'
+                className='wb-cs-btn wb-cs-btn-black'
+                onClick={() => handleSubscribe(p)}
+              >
+                {kind === 'subscription' ? t('Subscribe credits') : t('Buy credits')}
+              </button>
+              <ul className='wb-cs-feats'>
+                {kind === 'subscription' ? (
+                  <>
+                    <li><Check size={13} /> <span>{t('Credits valid for 1 month; renew to extend & carry over')}</span></li>
+                    <li><Check size={13} /> <span>{t('Spent first automatically (lowest cost)')}</span></li>
+                    <li><Check size={13} /> <span>{t('No 5-hour or weekly window caps')}</span></li>
+                    <li><Check size={13} /> <span>{effectiveModels.length} {t('selected models included')}</span></li>
+                  </>
+                ) : (
+                  <>
+                    <li><Check size={13} /> <span>{t('Valid for 1 year, extends on recharge')}</span></li>
+                    <li><Check size={13} /> <span>{t('Automatically kicks in when subscription runs out')}</span></li>
+                    <li><Check size={13} /> <span>{t('No 5-hour or weekly window caps')}</span></li>
+                    <li><Check size={13} /> <span>{t('Same API key, top up and keep using')}</span></li>
+                  </>
+                )}
+              </ul>
             </div>
+          )
+        })}
+      </div>
     )
-  }
+
+  const pricingContent: React.ReactNode = (
+    <div className='wb-cs-dual-pricing'>
+      <div className='wb-cs-billing-rule'>
+        <b>{t('How billing works:')}</b>{' '}
+        {t('One API key for both. Each request automatically deducts from your monthly subscription credits first; once subscription credits run out (or expire), it seamlessly deducts from your top-up credit pack balance. No switching keys, never charges your wallet.')}
+      </div>
+
+      <div className='wb-cs-subgroup' id='subscribe-plans'>
+        <div className='wb-cs-subgroup-head'>
+          <div>
+            <span className='wb-cs-eyebrow'>{t('Monthly subscription')}</span>
+            <h3>{t('Monthly subscription plans · lower unit price')}</h3>
+            <p>{t('Renew monthly to extend validity and keep unused credits in the same pool. No auto-renewal lock-in.')}</p>
+          </div>
+        </div>
+        {catalogQuery.isLoading ? <p style={{ color: '#64736c' }}>{t('Loading...')}</p> : renderProductCards(subPlans, 'subscription')}
+      </div>
+
+      <div className='wb-cs-subgroup' id='credit-packs'>
+        <div className='wb-cs-subgroup-head'>
+          <div>
+            <span className='wb-cs-eyebrow'>{t('Credit top-up packs')}</span>
+            <h3>{t('Credit top-up packs · 1-year validity, never expire soon')}</h3>
+            <p>{t('Buy anytime without subscription. Top-ups merge into your credit pool and extend its 1-year validity.')}</p>
+          </div>
+        </div>
+        {catalogQuery.isLoading ? <p style={{ color: '#64736c' }}>{t('Loading...')}</p> : renderProductCards(packPlans, 'topup')}
+      </div>
+    </div>
+  )
 
   return (
     <div className='wb-cs' style={cssVars} data-testid='credits-site-landing'>
@@ -309,7 +361,7 @@ export function CreditsSiteLanding() {
                   </span>
                 )}
                 <a href='#pricing' className='wb-cs-btn wb-cs-btn-lg wb-cs-btn-black'>
-                  {t('Buy credit packs')}
+                  {t('Pick credits & subscription')}
                 </a>
               </div>
               <a href='#quick-start' className='wb-cs-btn wb-cs-btn-lg'>
@@ -462,7 +514,7 @@ export function CreditsSiteLanding() {
             <span className='wb-cs-eyebrow'>{t('Pricing')}</span>
             <h2>{t('Clear CNY pricing, transparent credit spending')}</h2>
             <p className='wb-cs-sub-p'>
-              {t('Credit packs are priced in CNY with 1-year validity and top-up extension. Never fall back to your wallet balance.')}
+              {t('Monthly subscriptions give the lowest unit price, and credit top-up packs give 1-year flexibility. Pick either or combine both. Never fall back to your wallet balance.')}
             </p>
           </div>
           {pricingContent}

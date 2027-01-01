@@ -197,6 +197,7 @@ export type CodingPlanPublicView = {
   site_key?: string
   sale_price_fen?: number
   entitlement_version?: number
+  pool_kind?: 'subscription' | 'topup' | string
 }
 
 export type CodingPlanCatalogPayload = {
@@ -207,6 +208,7 @@ export type CodingPlanCatalogPayload = {
 
 /** 与 controller.CodingPlanCurrentView 一一对应：购买时快照。 */
 export type CodingPlanCurrentSubscription = {
+  pool_kind?: 'subscription' | 'topup' | string
   gate_available?: boolean
   user_subscription_id: number
   plan_id: number
@@ -350,6 +352,7 @@ export type CodingPlanLandingPlan = {
   site_key?: string
   sale_price_fen?: number
   entitlement_version?: number
+  pool_kind?: 'subscription' | 'topup' | string
 }
 
 /** 落地页模型卡片的只读元数据（来自模型广场的模型元数据行）。 */

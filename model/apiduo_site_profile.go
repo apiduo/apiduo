@@ -778,6 +778,9 @@ func EnsureSiteProfileSchema() error {
 	if err := DB.AutoMigrate(&SiteProfile{}, &SiteProfileRevision{}); err != nil {
 		return err
 	}
+	if err := ensureSitePoolTables(); err != nil {
+		return err
+	}
 	for _, tbl := range []struct {
 		model   any
 		columns []struct{ col, field string }
@@ -1041,7 +1044,7 @@ func PreflightSiteDoc(ctx context.Context, doc SiteProfileDoc, forPublish bool) 
 		wrongSite := false
 		type pv struct {
 			price, credits float64
-			name           string
+			name, kind     string
 		}
 		var pvs []pv
 		for _, pid := range norm.PlanIDs {
@@ -1053,7 +1056,7 @@ func PreflightSiteDoc(ctx context.Context, doc SiteProfileDoc, forPublish bool) 
 			if strings.TrimSpace(p.SiteKey) != norm.SiteKey {
 				wrongSite = true
 			}
-			pvs = append(pvs, pv{price: p.PriceAmount, credits: float64(p.TotalAmount) / float64(norm.Unit.QuotaPerUnit), name: p.Title})
+			pvs = append(pvs, pv{price: p.PriceAmount, credits: float64(p.TotalAmount) / float64(norm.Unit.QuotaPerUnit), name: p.Title, kind: PoolKindOfPlan(p.Id)})
 		}
 		if missing {
 			items = append(items, SitePreflightItem{Level: "fail", Code: "plan_missing", Text: "部分绑定的 plan_ids 不存在或未开启 Coding Plan"})
@@ -1061,11 +1064,17 @@ func PreflightSiteDoc(ctx context.Context, doc SiteProfileDoc, forPublish bool) 
 		if wrongSite {
 			items = append(items, SitePreflightItem{Level: "fail", Code: "plan_site_mismatch", Text: "绑定的套餐 site_key 与本站不一致（必须先在套餐上设置对应 site_key）"})
 		}
-		// Check monotonic unit price by credits ascending
-		sort.Slice(pvs, func(i, j int) bool { return pvs[i].credits < pvs[j].credits })
+		// Check monotonic unit price by credits ascending within each pool_kind separately
+		// (subscription plans and topup credit packs are two independent price ladders).
+		sort.Slice(pvs, func(i, j int) bool {
+			if pvs[i].kind != pvs[j].kind {
+				return pvs[i].kind < pvs[j].kind
+			}
+			return pvs[i].credits < pvs[j].credits
+		})
 		inverted := false
 		for i := 1; i < len(pvs); i++ {
-			if pvs[i].credits <= 0 || pvs[i-1].credits <= 0 {
+			if pvs[i].kind != pvs[i-1].kind || pvs[i].credits <= 0 || pvs[i-1].credits <= 0 {
 				continue
 			}
 			perPrev := pvs[i-1].price / pvs[i-1].credits
@@ -1473,6 +1482,7 @@ type SitePlanUpsertInput struct {
 	RPMLimit            int
 	DurationUnit        string
 	DurationValue       int
+	PoolKind            string
 	Enabled             bool
 	SortOrder           int
 	AllowBalancePay     bool
@@ -1512,8 +1522,24 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 		if len(siblingIDs) > 0 && draft.Unit.Kind == "credits" {
 			var siblings []SubscriptionPlan
 			if err := tx.Where("id IN ?", siblingIDs).Find(&siblings).Error; err == nil {
+				sibIDs := make([]int, 0, len(siblings))
+				for _, sb := range siblings {
+					sibIDs = append(sibIDs, sb.Id)
+				}
+				sibKinds := poolKindsOfPlansTx(tx, sibIDs)
 				newPer := in.SalePriceCNY / (float64(in.TotalQuota) / float64(q))
+				newKind := strings.TrimSpace(in.PoolKind)
+				if newKind != CreditPoolKindSubscription && newKind != CreditPoolKindTopup {
+					if in.DurationUnit == SubscriptionDurationMonth {
+						newKind = CreditPoolKindSubscription
+					} else {
+						newKind = CreditPoolKindTopup
+					}
+				}
 				for _, sib := range siblings {
+					if sibKinds[sib.Id] != newKind {
+						continue
+					}
 					sibCred := float64(sib.TotalAmount) / float64(q)
 					if sibCred <= 0 {
 						continue
@@ -1580,11 +1606,36 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 		out.AllowWalletOverflow = &allowOverflow
 		out.CodingProtocols = EncodeCodingStringList(codingplan.AllProtocols)
 		out.CodingModelPrefixes = EncodeCodingStringList(prefixes)
-		// Pure credit packs (site-owned credits plans) do not throttle by 5h/weekly windows:
-		// apply sentinel window limits and never-reset so the credit balance alone governs usage.
+		// Both subscription pools and 1-year credit pack pools do not throttle by 5h/weekly windows:
+		// apply sentinel window limits and never-reset so each pool's own credit balance governs usage.
+		poolKind := strings.TrimSpace(in.PoolKind)
+		if poolKind != CreditPoolKindSubscription && poolKind != CreditPoolKindTopup {
+			if in.DurationUnit == SubscriptionDurationMonth {
+				poolKind = CreditPoolKindSubscription
+			} else {
+				poolKind = CreditPoolKindTopup
+			}
+		}
 		ApplyPureCreditPackWindowDefaults(&out)
-		out.DurationUnit = in.DurationUnit
-		out.DurationValue = in.DurationValue
+		if poolKind == CreditPoolKindSubscription {
+			if in.DurationUnit == "" {
+				out.DurationUnit = SubscriptionDurationMonth
+			}
+			if in.DurationValue <= 0 {
+				out.DurationValue = 1
+			}
+		} else {
+			if in.DurationUnit != "" {
+				out.DurationUnit = in.DurationUnit
+			} else {
+				out.DurationUnit = SubscriptionDurationDay
+			}
+			if in.DurationValue > 0 {
+				out.DurationValue = in.DurationValue
+			} else {
+				out.DurationValue = CreditPackDefaultValidityDays
+			}
+		}
 		out.CodingConcurrencyLimit = in.Concurrency
 		out.CodingTokenLimit = in.TokenLimit
 		out.CodingRPMLimit = in.RPMLimit
@@ -1606,6 +1657,9 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 			if err := tx.Save(&out).Error; err != nil {
 				return err
 			}
+		}
+		if err := SetSitePlanPoolKindTx(tx, out.Id, siteKey, poolKind); err != nil {
+			return err
 		}
 
 		// Ensure plan_id is in draft.PlanIDs

@@ -301,6 +301,7 @@ type upsertSitePlanRequest struct {
 	DurationUnit        string  `json:"duration_unit"`
 	DurationValue       int     `json:"duration_value"`
 	ValidityDays        int     `json:"validity_days"`
+	PoolKind            string  `json:"pool_kind"`
 	Enabled             bool    `json:"enabled"`
 	SortOrder           int     `json:"sort_order"`
 	AllowBalancePay     *bool   `json:"allow_balance_pay"`
@@ -360,14 +361,32 @@ func AdminUpsertSitePlan(c *gin.Context) {
 	if req.TokenLimit <= 0 {
 		req.TokenLimit = 5
 	}
-	// Site credit packs default to 1-year validity (extendable on repeat top-ups); never monthly plan semantics.
-	if req.ValidityDays > 0 {
-		req.DurationUnit = model.SubscriptionDurationDay
-		req.DurationValue = req.ValidityDays
-	} else if req.DurationUnit == "" || req.DurationValue <= 0 {
-		req.DurationUnit = model.SubscriptionDurationDay
-		req.DurationValue = model.CreditPackDefaultValidityDays
+	// PoolKind: "subscription" (monthly plan credits, 1-month cycle) or "topup" (1-year credit packs).
+	poolKind := strings.TrimSpace(req.PoolKind)
+	if poolKind != model.CreditPoolKindSubscription && poolKind != model.CreditPoolKindTopup {
+		if req.DurationUnit == model.SubscriptionDurationMonth {
+			poolKind = model.CreditPoolKindSubscription
+		} else {
+			poolKind = model.CreditPoolKindTopup
+		}
 	}
+	if poolKind == model.CreditPoolKindSubscription {
+		if req.DurationUnit == "" || req.DurationUnit == model.SubscriptionDurationDay && req.ValidityDays == 0 {
+			req.DurationUnit = model.SubscriptionDurationMonth
+		}
+		if req.DurationValue <= 0 {
+			req.DurationValue = 1
+		}
+	} else {
+		if req.ValidityDays > 0 {
+			req.DurationUnit = model.SubscriptionDurationDay
+			req.DurationValue = req.ValidityDays
+		} else if req.DurationUnit == "" || req.DurationValue <= 0 {
+			req.DurationUnit = model.SubscriptionDurationDay
+			req.DurationValue = model.CreditPackDefaultValidityDays
+		}
+	}
+	req.PoolKind = poolKind
 	salePrice := float64(int64(req.SalePriceCNY*100+0.5)) / 100.0
 	saleFen := int64(salePrice*100 + 0.5)
 
@@ -401,6 +420,7 @@ func AdminUpsertSitePlan(c *gin.Context) {
 		RPMLimit:            req.RPMLimit,
 		DurationUnit:        req.DurationUnit,
 		DurationValue:       req.DurationValue,
+		PoolKind:            req.PoolKind,
 		Enabled:             req.Enabled,
 		SortOrder:           req.SortOrder,
 		AllowBalancePay:     allowBal,

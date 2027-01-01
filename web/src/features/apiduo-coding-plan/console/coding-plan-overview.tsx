@@ -592,11 +592,19 @@ function SubscriptionOverview(props: {
           <div className='cs-metric cs-metric--emerald' data-testid={`credit-pool-info-${current.user_subscription_id}`}>
             <div className='cs-metric-head'>
               <span className='cs-metric-icon'><Sparkles className='size-4' aria-hidden /></span>
-              <span className='cs-metric-label'>{t('Pure credit pool')}</span>
+              <span className='cs-metric-label'>
+                {current.pool_kind === 'subscription' ? t('Monthly subscription credits') : t('Credit top-up pool')}
+              </span>
             </div>
-            <div className='cs-metric-unlimited'>{t('No window caps')}</div>
+            <div className='cs-metric-unlimited'>
+              {current.pool_kind === 'subscription' ? t('Spent first') : t('Backup credits')}
+            </div>
             <div className='cs-metric-foot'>
-              <span>{t('Top up anytime — credits merge into this pool and extend its validity.')}</span>
+              <span>
+                {current.pool_kind === 'subscription'
+                  ? t('Renews monthly; unused credits carry over. Consumed before top-up credits.')
+                  : t('Valid 1 year. Automatically used after monthly subscription credits are exhausted.')}
+              </span>
             </div>
           </div>
         )}

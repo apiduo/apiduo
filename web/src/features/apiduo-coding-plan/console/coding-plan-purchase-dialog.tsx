@@ -406,12 +406,20 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     t
   )
   const shortWindowExemption = formatCodingShortWindowExemption(plan, t)
-  const facts: { label: string; value: string }[] = money.creditMode ? [
+  const isSubPlan = plan.pool_kind === 'subscription'
+  const siteFacts: { label: string; value: string }[] = [
     { label: t('Credits added'), value: money.formatQuota(plan.total_amount) },
-    { label: t('Credit validity'), value: t('1 year (extends on recharge)') },
-    { label: t('Window limits'), value: t('None — spend your balance freely') },
+    {
+      label: t('Credit validity'),
+      value: isSubPlan ? t('1 month (renews extend & carry over)') : t('1 year (extends on recharge)'),
+    },
+    {
+      label: t('Deduction priority'),
+      value: isSubPlan ? t('Deducted first before credit packs') : t('Deducted after subscription credits run out'),
+    },
     { label: t('Concurrency limit'), value: String(plan.coding_concurrency_limit) },
-  ] : [
+  ]
+  const facts: { label: string; value: string }[] = money.creditMode ? siteFacts : [
     { label: t('Monthly quota'), value: money.formatQuota(plan.total_amount) },
     shortWindowExemption === null
       ? {
@@ -494,7 +502,16 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
           </dl>
         </div>
 
-        {showCarryNotice ? (
+        {money.creditMode && (
+          <Alert>
+            <AlertDescription>
+              {isSubPlan
+                ? t('Subscription credits go into your monthly pool: unused balance carries over and validity extends on each renewal. Automatically spent first on requests.')
+                : t('Top-up credits go into your 1-year credit pool and merge with existing top-up credits. They are only deducted after monthly subscription credits run out or expire.')}
+            </AlertDescription>
+          </Alert>
+        )}
+        {!money.creditMode && showCarryNotice ? (
           <Alert>
             <AlertDescription>
               {t(
