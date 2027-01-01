@@ -2,9 +2,11 @@
 package controller
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/contact_setting"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -130,4 +133,56 @@ func TestInquiryIdempotentRetryBypassesHourlyIPRateLimit(t *testing.T) {
 	var cnt int64
 	require.NoError(t, model.DB.Model(&model.BizInquiry{}).Count(&cnt).Error)
 	assert.Equal(t, int64(1), cnt)
+}
+
+// TestGetContactHealthCountsResolvedSiteOverridesAndTempCodes 回归：
+// 健康检查原只扫描 draft.Profiles，导致管理员写在 sites.main 覆盖层里的活码显示 0、7 天短效码也不告警。
+// 修复后按主站三层合并后的最终生效分组统计启用中的群码（被覆盖的旧模板码不重复计数）。
+func TestGetContactHealthCountsResolvedSiteOverridesAndTempCodes(t *testing.T) {
+	_, _ = setupContactHTTPTest(t)
+
+	draft := contact_setting.DefaultTree()
+	draft.Global.Fields["enabled"] = true
+	// 在站点覆盖层放置 2 个活码（其中 1 个禁用，不应计入）+ 1 个 temp7d 短效码（应触发 warn）
+	sm := draft.Sites[contact_setting.MainSiteKey]
+	if sm.Sections == nil {
+		sm.Sections = map[string]*contact_setting.Section{}
+	}
+	sm.Sections["sec_site_groups"] = &contact_setting.Section{
+		ID: "sec_site_groups", Title: "站点群码", Layout: "cards", Cols: 2, Enabled: true,
+		Items: []contact_setting.Item{
+			{ID: "g_live_1", Type: "wecom_group", Enabled: true, Fields: map[string]any{"name": "群1", "qr_type": "livecode", "qr_url": "https://apiduo.cn/qr1.png"}},
+			{ID: "g_live_disabled", Type: "wecom_group", Enabled: false, Fields: map[string]any{"name": "禁用群", "qr_type": "livecode", "qr_url": "https://apiduo.cn/qr2.png"}},
+			{ID: "g_temp_1", Type: "wecom_group", Enabled: true, Fields: map[string]any{"name": "7天群", "qr_type": "temp7d", "qr_url": "https://apiduo.cn/qr3.png"}},
+		},
+	}
+	sm.Order = []string{"sec_site_groups"}
+	draft.Sites[contact_setting.MainSiteKey] = sm
+	// 站点覆盖 sec_support_main 后，模板层原有的默认分组不应再计入
+	_, err := model.SaveContactDraft(draft)
+	require.NoError(t, err)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/apiduo/admin/contact-setting/health", nil)
+	GetContactHealth(c)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	data := resp["data"].(map[string]any)
+	checks := data["checks"].([]any)
+	var qrCheck map[string]any
+	for _, raw := range checks {
+		m := raw.(map[string]any)
+		if m["name"] == "WeCom group QR codes" {
+			qrCheck = m
+			break
+		}
+	}
+	require.NotNil(t, qrCheck, "expected WeCom group QR codes check in health response")
+	assert.Equal(t, "warn", qrCheck["status"], "temp7d code present should warn")
+	detail := fmt.Sprint(qrCheck["detail"])
+	assert.Contains(t, detail, "1 live-code items", "site override live code counted once, disabled live code excluded")
+	assert.Contains(t, detail, "1 standard 7-day codes")
 }

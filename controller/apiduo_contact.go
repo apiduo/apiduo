@@ -581,27 +581,19 @@ func GetContactHealth(c *gin.Context) {
 	// 1. 主站当前是否启用且已发布
 	addCheck("Main site published and enabled", pub.Enabled, fmt.Sprintf("Published revision=%d, enabled=%v", contactPublishedRevision(c), pub.Enabled))
 
-	// 2. 群码类型健康检查（temp7d 警告）
+	// 2. 群码类型健康检查（按主站三层合并后的最终生效结果统计，避免漏掉站点覆盖层与全局层，也避免同一覆盖组重复计数）
 	tempCount := 0
 	liveCount := 0
-	ovCount := 0
-	for sk, layer := range draft.Sites {
-		_ = sk
-		ovCount += len(layer.Sections)
-	}
-	for _, layer := range draft.Profiles {
-		for _, s := range layer.Sections {
-			if s == nil {
+	resolved := draft.Resolve(contact_setting.MainSiteKey, "")
+	for _, s := range resolved.Sections {
+		for _, it := range s.Items {
+			if !it.Enabled || it.Type != "wecom_group" {
 				continue
 			}
-			for _, it := range s.Items {
-				if it.Type == "wecom_group" {
-					if qt, _ := it.Fields["qr_type"].(string); qt == "temp7d" {
-						tempCount++
-					} else {
-						liveCount++
-					}
-				}
+			if qt, _ := it.Fields["qr_type"].(string); qt == "temp7d" {
+				tempCount++
+			} else {
+				liveCount++
 			}
 		}
 	}
