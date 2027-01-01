@@ -89,6 +89,18 @@ func startWechatViaProxy(c *gin.Context, rawIntent, deviceID string) {
 		writeAuthFlowError(c, errAuthFlowBad)
 		return
 	}
+	if up := service.WechatProxyUpstreamOrigin(); up != "" {
+		if !service.WechatProxyHubReady(c.Request.Context()) {
+			writeAuthFlowError(c, service.ErrPhoneSceneDisabled)
+			return
+		}
+	} else {
+		r := service.ResolveAuthCredentials()
+		if r.WechatAppID == "" || r.WechatAppSecret == "" {
+			writeAuthFlowError(c, service.ErrPhoneSceneDisabled)
+			return
+		}
+	}
 	origin := wxProxyLocalOriginForRequest(c)
 	if origin == "" {
 		writeAuthFlowError(c, errAuthFlowBad)
@@ -104,8 +116,11 @@ func startWechatViaProxy(c *gin.Context, rawIntent, deviceID string) {
 		return
 	}
 	if intent == "dormant_wechat" {
-		writeAuthFlowError(c, errAuthFlowBad)
-		return // dormant re-auth requires local WeChat binding challenge, not cross-site proxy
+		_, _, _, ok := getStepChallengeFromRequest(c, deviceID)
+		if !ok {
+			writeAuthFlowError(c, errAuthFlowBad)
+			return
+		}
 	}
 	cookieID, err := randomCookieID()
 	if err != nil {
@@ -132,6 +147,20 @@ func startWechatViaProxy(c *gin.Context, rawIntent, deviceID string) {
 		"auth_url":   hubOrigin + "/api/apiduo/auth/wechat/proxy/authorize?" + q.Encode(),
 		"wx_cid":     cookieID,
 		"expires_in": 300,
+	})
+}
+
+// ApiduoWechatProxyStatus returns non-sensitive hub readiness so satellites can
+// auto-enable/disable the WeChat login button when AppID/AppSecret become ready.
+func ApiduoWechatProxyStatus(c *gin.Context) {
+	withSandboxContext(c)
+	r := service.ResolveAuthCredentials()
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"hub_ready": r.WechatAppID != "" && r.WechatAppSecret != "",
+		},
 	})
 }
 
@@ -289,8 +318,8 @@ func ApiduoWechatProxyExchange(c *gin.Context) {
 // the exact native handoff flow on the satellite's own domain.
 func ApiduoWechatProxyLand(c *gin.Context) {
 	withSandboxContext(c)
-	if !service.WechatProxyModeEnabled() {
-		writeWechatErrorHTML(c, "This instance is not configured as a WeChat proxy satellite.")
+	if service.WechatProxyTargetHubForLocal() == "" {
+		writeWechatErrorHTML(c, "WeChat proxy is not enabled on this instance.")
 		return
 	}
 	ticket := strings.TrimSpace(c.Query("ticket"))
@@ -304,37 +333,46 @@ func ApiduoWechatProxyLand(c *gin.Context) {
 		writeWechatErrorHTML(c, "Invalid request origin.")
 		return
 	}
-	// Server-to-server redeem on hub: proves satellite knows origin & consumes ticket once.
-	res, err := service.ExchangeWechatProxyTicket(c.Request.Context(), service.WechatProxyTargetHubForLocal(), ticket, origin)
-	if err != nil || res.OpenID == "" || res.Origin != origin || res.State != stateRaw {
-		writeWechatErrorHTML(c, "Login ticket verification failed or expired. Please start again from your site.")
-		return
-	}
-
-	// Consume local satellite state flow (started in step 1) to obtain original CookieID.
-	match := model.AuthFlowMatch{Purpose: service.AuthFlowPurposeWechatProxyLocalState, Intent: "login"}
-	flow, err := model.ConsumeAuthFlow(stateRaw, match)
+	// 1) Pre-read local state flow (do NOT burn hub ticket if local session is already invalid).
+	readMatch := model.AuthFlowMatch{Purpose: service.AuthFlowPurposeWechatProxyLocalState}
+	flow, err := model.GetAuthFlow(stateRaw, readMatch)
 	if err != nil {
 		writeWechatErrorHTML(c, "Local login session expired. Please start again from your site.")
 		return
 	}
 	var lp wxProxyLocalStatePayload
-	if common.Unmarshal([]byte(flow.Payload), &lp) != nil || !validCookieID(lp.CookieID) || lp.Origin != origin {
+	if common.Unmarshal([]byte(flow.Payload), &lp) != nil || !validCookieID(lp.CookieID) || lp.Origin != origin ||
+		(lp.Intent != "login" && lp.Intent != "dormant_wechat") {
 		writeWechatErrorHTML(c, "Local login state mismatch.")
 		return
 	}
-	// Verify browser cookie presence set during step 1 on this satellite domain (CSRF/login-CSRF defense).
+	// 2) Verify browser cookie set in step 1 on this satellite domain (login-CSRF defense).
 	cookieVal := readApiduoCookie(c, "__Host-wx_flow_"+lp.CookieID)
-	if cookieVal == "" || subtleHexEqual(cookieVal, stateRaw) == false {
+	if cookieVal == "" || !subtleHexEqual(hexSHA256(cookieVal), hexSHA256(stateRaw)) || cookieVal != stateRaw {
 		writeWechatErrorHTML(c, "Browser session check failed. Please finish sign-in in the same browser where you started.")
+		return
+	}
+
+	// 3) Server-to-server redeem on hub: consumes the one-time hub ticket atomically.
+	res, err := service.ExchangeWechatProxyTicket(c.Request.Context(), service.WechatProxyTargetHubForLocal(), ticket, origin)
+	if err != nil || res.OpenID == "" || res.AppID == "" || res.Origin != origin || res.State != stateRaw {
+		writeWechatErrorHTML(c, "Login ticket verification failed or expired. Please start again from your site.")
+		return
+	}
+
+	// 4) Atomically consume local state flow to bind one hub ticket to one local flow.
+	consumeMatch := model.AuthFlowMatch{Purpose: service.AuthFlowPurposeWechatProxyLocalState, Intent: lp.Intent}
+	if _, err := model.ConsumeAuthFlow(stateRaw, consumeMatch); err != nil {
+		writeWechatErrorHTML(c, "Local login session was already used. Please start again from your site.")
 		return
 	}
 
 	handoffToken, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
 		Purpose: model.AuthFlowPurposeAuthHandoff,
-		Intent:  "login",
+		Intent:  lp.Intent,
 		Payload: authMarshalJSON(handoffPayload{
 			OpenID: res.OpenID, UnionID: res.UnionID, AppID: res.AppID, CookieID: lp.CookieID,
+			DeviceParentID: lp.DeviceParentID,
 		}),
 		ExpiresAt: time.Now().Add(120 * time.Second),
 	})

@@ -472,8 +472,17 @@ func wechatAvailableForRequest(c *gin.Context) bool {
 	if service.IsAuthSandboxContext(c.Request.Context()) {
 		return common.GetPhoneAuthAdminSettings().WechatEnabled
 	}
-	if service.WechatProxyModeEnabled() {
-		return common.GetPhoneAuthSettings().WechatEnabled || common.GetPhoneAuthAdminSettings().WechatEnabled
+	if service.WechatProxyEnabledForHost(c.Request.Host) {
+		if !common.GetPhoneAuthAdminSettings().WechatEnabled {
+			return false
+		}
+		// Only surface the WeChat button once the hub actually holds AppID+AppSecret.
+		// As soon as you store credentials on the hub, all satellites light up within 30s.
+		if up := service.WechatProxyUpstreamOrigin(); up != "" {
+			return service.WechatProxyHubReady(c.Request.Context())
+		}
+		r := service.ResolveAuthCredentials()
+		return r.WechatAppID != "" && r.WechatAppSecret != ""
 	}
 	return common.GetPhoneAuthSettings().WechatEnabled && service.ResolveAuthCredentials().WechatAppID != ""
 }

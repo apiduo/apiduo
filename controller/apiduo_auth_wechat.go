@@ -121,7 +121,7 @@ func ApiduoAuthWechatStart(c *gin.Context) {
 		writeAuthFlowError(c, service.ErrPhoneSceneDisabled)
 		return
 	}
-	if !service.WechatProxyModeEnabled() && service.WechatAppIDForContext(c.Request.Context()) == "" {
+	if !service.WechatProxyEnabledForHost(c.Request.Host) && service.WechatAppIDForContext(c.Request.Context()) == "" {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("WeChat login is not configured"))
 		return
 	}
@@ -132,7 +132,7 @@ func ApiduoAuthWechatStart(c *gin.Context) {
 	if !strictAuthJSON(c, &req) {
 		return
 	}
-	if service.WechatProxyModeEnabled() {
+	if service.WechatProxyEnabledForHost(c.Request.Host) {
 		startWechatViaProxy(c, req.Intent, req.DeviceID)
 		return
 	}
@@ -171,6 +171,10 @@ func ApiduoAuthWechatStart(c *gin.Context) {
 
 func ApiduoAuthWechatCallback(c *gin.Context) {
 	withSandboxContext(c)
+	if service.WechatProxyEnabledForHost(c.Request.Host) {
+		writeWechatErrorHTML(c, "This domain uses central WeChat sign-in; please start from the website login page.")
+		return
+	}
 	if !wechatAvailableForRequest(c) {
 		writeWechatErrorHTML(c, "WeChat login is currently disabled on this site.")
 		return

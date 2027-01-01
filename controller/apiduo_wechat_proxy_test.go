@@ -43,7 +43,9 @@ func (s *stubWechatFetcher) Fetch(_ context.Context, code string) (*service.Wech
 	if !ok {
 		return nil, fmt.Errorf("bad code %s", code)
 	}
-	ident.AppID = "wx_central_appid_test"
+	if ident.AppID == "" {
+		ident.AppID = "wx_central_appid_test"
+	}
 	return &ident, nil
 }
 
@@ -58,6 +60,7 @@ func newProxyRouter() *gin.Engine {
 	g.GET("/wechat/proxy/callback", ApiduoWechatProxyCallback)
 	g.POST("/wechat/proxy/exchange", ApiduoWechatProxyExchange)
 	g.GET("/wechat/proxy/land", ApiduoWechatProxyLand)
+	e.GET("/api/apiduo/auth/wechat/proxy/status", ApiduoWechatProxyStatus)
 	return e
 }
 
@@ -87,6 +90,12 @@ func TestWechatProxyOriginAllowlistSecurity(t *testing.T) {
 	for _, s := range rejected {
 		assert.False(t, service.WechatProxyOriginAllowed(s), "must reject %s", s)
 	}
+	if common.OptionMap == nil {
+		common.OptionMap = map[string]string{}
+	}
+	common.OptionMap["WechatProxyAllowedOrigins"] = "https://hot.example.com"
+	assert.True(t, service.WechatProxyOriginAllowed("https://hot.example.com"))
+	delete(common.OptionMap, "WechatProxyAllowedOrigins")
 	t.Setenv("WECHAT_PROXY_ALLOWED_ORIGINS", "")
 	assert.False(t, service.WechatProxyOriginAllowed("https://sat.example.com"))
 }
@@ -284,7 +293,7 @@ func TestWechatProxyHubSatelliteCrossInstanceE2E(t *testing.T) {
 	require.NoError(t, err)
 	replayLandBody, _ := io.ReadAll(respLandReplay.Body)
 	_ = respLandReplay.Body.Close()
-	assert.Contains(t, string(replayLandBody), "Login ticket verification failed")
+	assert.Contains(t, string(replayLandBody), "Local login session expired")
 
 	// 5. Handoff on satellite with new WeChat -> expects local phone-binding step
 	handoffID := lpFromLocation(t, finalLoc, "wx_handoff")
@@ -341,4 +350,173 @@ func lpFromLocation(t *testing.T, loc, key string) string {
 	v := u.Query().Get(key)
 	require.NotEmpty(t, v)
 	return v
+}
+
+func TestWechatProxyPerHostIsolationOnSharedContainer(t *testing.T) {
+	prevDB := model.DB
+	prevRedis := common.RedisEnabled
+	prevPhoneOpt := common.OptionMap["ApiduoPhoneAuthSettings"]
+	t.Cleanup(func() {
+		model.DB = prevDB
+		common.RedisEnabled = prevRedis
+		common.OptionMap["ApiduoPhoneAuthSettings"] = prevPhoneOpt
+		common.ReloadPhoneAuthSettingsFromOptions()
+		service.InvalidateAuthCredentialsCache()
+	})
+	common.RedisEnabled = false
+	if common.OptionMap == nil {
+		common.OptionMap = map[string]string{}
+	}
+	// Simulate jieapi-master-cn: ApiduoPhoneAuthSettings row absent (empty string -> defaults).
+	common.OptionMap["ApiduoPhoneAuthSettings"] = ""
+	common.ReloadPhoneAuthSettingsFromOptions()
+
+	db, err := gorm.Open(sqlite.Open("file:per_host_iso?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.AuthFlow{}, &model.Option{}, &model.UserIdentity{}))
+	model.DB = db
+
+	// Instance config like core-4: upstream hub set, explicit host allowlist ONLY jieapi.cn.
+	t.Setenv("WECHAT_PROXY_UPSTREAM", "https://apiduo.cn")
+	t.Setenv("WECHAT_PROXY_HUB_ORIGIN", "")
+	t.Setenv("WECHAT_PROXY_HOSTS", "jieapi.cn")
+	t.Setenv("APIDUO_CODING_HOSTS", "tokenduo.cn")
+	t.Setenv("WECHAT_OPEN_APP_ID", "")
+	t.Setenv("WECHAT_OPEN_APP_SECRET", "")
+	service.InvalidateAuthCredentialsCache()
+
+	r := gin.New()
+	r.GET("/api/apiduo/auth/site-config", ApiduoAuthSiteConfig)
+	r.POST("/api/apiduo/auth/wechat/start", ApiduoAuthWechatStart)
+
+	getMethods := func(host string) []any {
+		req := httptest.NewRequest(http.MethodGet, "https://"+host+"/api/apiduo/auth/site-config", nil)
+		req.Host = host
+		req.Header.Set("X-Forwarded-Proto", "https")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		return body["data"].(map[string]any)["auth_methods"].([]any)
+	}
+	// Stage 1: upstream hub has NO AppID/AppSecret yet -> button stays hidden on all hosts.
+	service.ResetWechatProxyHubReadyCacheForTest()
+	hubURL := service.WechatProxyUpstreamOrigin()
+	_ = hubURL
+	// Simulate hub with no credentials via direct callback URL to /proxy/status on current test server:
+	t.Setenv("WECHAT_PROXY_UPSTREAM", "http://127.0.0.1:1")
+	service.ResetWechatProxyHubReadyCacheForTest()
+	assert.NotContains(t, getMethods("jieapi.cn"), "wechat", "before hub has AppSecret, button must stay hidden")
+	assert.NotContains(t, getMethods("tokenduo.cn"), "wechat")
+	assert.NotContains(t, getMethods("chatfire.cn"), "wechat")
+
+	// Stage 2: start a real hub with AppID/AppSecret -> satellite auto-lights WeChat for jieapi.cn ONLY.
+	hubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/apiduo/auth/wechat/proxy/status" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"success":true,"data":{"hub_ready":true}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer hubSrv.Close()
+	t.Setenv("WECHAT_PROXY_UPSTREAM", hubSrv.URL)
+	service.ResetWechatProxyHubReadyCacheForTest()
+
+	assert.Contains(t, getMethods("jieapi.cn"), "wechat", "once hub has AppSecret, jieapi.cn must show WeChat login")
+	assert.NotContains(t, getMethods("tokenduo.cn"), "wechat", "tokenduo.cn must NEVER show WeChat login")
+	assert.NotContains(t, getMethods("chatfire.cn"), "wechat", "chatfire.cn must NEVER show WeChat login")
+
+	// tokenduo.cn start must be refused with auth_method_disabled (not delegated to hub).
+	body := bytes.NewBufferString(`{"intent":"login"}`)
+	req := httptest.NewRequest(http.MethodPost, "https://tokenduo.cn/api/apiduo/auth/wechat/start", body)
+	req.Host = "tokenduo.cn"
+	req.Header.Set("Origin", "https://tokenduo.cn")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	assert.Contains(t, w.Body.String(), "auth_method_disabled")
+}
+
+func TestWechatProxyHubSelfLoginE2E(t *testing.T) {
+	prevDB := model.DB
+	prevRedis := common.RedisEnabled
+	prevCrypto := common.CryptoSecret
+	prevPhoneOpt := common.OptionMap["ApiduoPhoneAuthSettings"]
+	t.Cleanup(func() {
+		model.DB = prevDB
+		common.RedisEnabled = prevRedis
+		common.CryptoSecret = prevCrypto
+		common.OptionMap["ApiduoPhoneAuthSettings"] = prevPhoneOpt
+		common.ReloadPhoneAuthSettingsFromOptions()
+		service.SetWechatIdentityFetcherForTest(nil)
+		service.InvalidateAuthCredentialsCache()
+	})
+	common.RedisEnabled = false
+	common.CryptoSecret = "hub-self-crypto-secret-32bytes!!!"
+	common.OptionMap["ApiduoPhoneAuthSettings"] = `{"sms_enabled":true,"wechat_enabled":true,"wechat_bind_phone_enabled":true,"mobile_register_enabled":true}`
+	common.ReloadPhoneAuthSettingsFromOptions()
+
+	db, err := gorm.Open(sqlite.Open("file:hub_self_db?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.AuthFlow{}, &model.Option{}, &model.UserIdentity{}, &model.UserSession{}))
+	model.DB = db
+
+	service.SetWechatIdentityFetcherForTest(&stubWechatFetcher{byCode: map[string]service.WechatOAuthIdentity{
+		"code-self": {OpenID: "oHubSelfUser", UnionID: "uHubSelf", AppID: "wx_hub_self_app"},
+	}})
+	// Also allow our mocked stub to return AppID for Fetch: use fetcher that sets AppID explicitly.
+	srv := httptest.NewServer(newProxyRouter())
+	defer srv.Close()
+
+	t.Setenv("WECHAT_PROXY_HUB_ORIGIN", srv.URL)
+	t.Setenv("WECHAT_PROXY_UPSTREAM", "")
+	t.Setenv("WECHAT_PROXY_HOSTS", "")
+	t.Setenv("WECHAT_OPEN_APP_ID", "wx_hub_self_app")
+	t.Setenv("WECHAT_OPEN_APP_SECRET", "secret-on-hub-only")
+	service.InvalidateAuthCredentialsCache()
+
+	jar, _ := cookiejar.New(nil)
+	cli := &http.Client{Jar: jar, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+
+	rStart, err := cli.Post(srv.URL+"/api/apiduo/auth/wechat/start", "application/json", bytes.NewBufferString(`{"intent":"login"}`))
+	require.NoError(t, err)
+	bStart, _ := io.ReadAll(rStart.Body)
+	_ = rStart.Body.Close()
+	require.Equal(t, 200, rStart.StatusCode, string(bStart))
+
+	var st struct {
+		Data struct {
+			AuthURL string `json:"auth_url"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(bStart, &st))
+	rAuth, err := cli.Get(st.Data.AuthURL)
+	require.NoError(t, err)
+	_ = rAuth.Body.Close()
+	require.Equal(t, 302, rAuth.StatusCode)
+	wxLoc, _ := url.Parse(rAuth.Header.Get("Location"))
+	hs := wxLoc.Query().Get("state")
+
+	rCB, err := cli.Get(srv.URL + "/api/apiduo/auth/wechat/proxy/callback?code=code-self&state=" + url.QueryEscape(hs))
+	require.NoError(t, err)
+	_ = rCB.Body.Close()
+	require.Equal(t, 302, rCB.StatusCode)
+
+	rLand, err := cli.Get(rCB.Header.Get("Location"))
+	require.NoError(t, err)
+	_ = rLand.Body.Close()
+	require.Equal(t, 302, rLand.StatusCode)
+	loc := rLand.Header.Get("Location")
+	assert.Contains(t, loc, "/console?wx_handoff=")
+	hid := lpFromLocation(t, loc, "wx_handoff")
+	assert.Regexp(t, "^[A-Za-z0-9]{8}$", hid, "handoff id must match frontend FLOW_ID_RE")
+
+	var flowRow model.AuthFlow
+	require.NoError(t, db.Where("purpose = ? AND intent = ? AND consumed_at IS NULL", model.AuthFlowPurposeAuthHandoff, "login").Order("id DESC").First(&flowRow).Error)
+	var hp handoffPayload
+	require.NoError(t, common.Unmarshal([]byte(flowRow.Payload), &hp))
+	assert.Equal(t, "oHubSelfUser", hp.OpenID)
+	assert.Equal(t, "wx_hub_self_app", hp.AppID)
+	assert.Equal(t, hid, hp.CookieID)
 }

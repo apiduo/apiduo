@@ -33,6 +33,7 @@ func registerApiduoAuthRoutes(g *gin.RouterGroup) {
 	r.GET("/wechat/callback", middleware.ApiduoAuthIPRateLimit(120, 60, "AWCB"), controller.ApiduoAuthWechatCallback)
 	r.GET("/wechat/sandbox-qr", middleware.ApiduoAuthIPRateLimit(60, 60, "AWSQ"), controller.ApiduoAuthWechatSandboxQR)
 	// WeChat Central OAuth Proxy (hub + satellite endpoints; origin allowlist enforced inside handlers)
+	r.GET("/wechat/proxy/status", middleware.ApiduoAuthIPRateLimit(120, 60, "AWPS"), controller.ApiduoWechatProxyStatus)
 	r.GET("/wechat/proxy/authorize", middleware.ApiduoAuthIPRateLimit(60, 600, "AWPA"), controller.ApiduoWechatProxyAuthorize)
 	r.GET("/wechat/proxy/callback", middleware.ApiduoAuthIPRateLimit(120, 600, "AWPC"), controller.ApiduoWechatProxyCallback)
 	r.POST("/wechat/proxy/exchange", middleware.ApiduoAuthIPRateLimit(120, 600, "AWPE"), controller.ApiduoWechatProxyExchange)

@@ -36,6 +36,7 @@ func init() {
 		{"POST /api/apiduo/auth/wechat/start", accessTokenAnyRule},
 		{"GET /api/apiduo/auth/wechat/callback", accessTokenAnyRule},
 		{"GET /api/apiduo/auth/wechat/sandbox-qr", accessTokenAnyRule},
+		{"GET /api/apiduo/auth/wechat/proxy/status", accessTokenAnyRule},
 		{"GET /api/apiduo/auth/wechat/proxy/authorize", accessTokenAnyRule},
 		{"GET /api/apiduo/auth/wechat/proxy/callback", accessTokenAnyRule},
 		{"POST /api/apiduo/auth/wechat/proxy/exchange", accessTokenAnyRule},
