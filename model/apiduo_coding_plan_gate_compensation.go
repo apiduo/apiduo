@@ -118,6 +118,8 @@ func pendingCodingWindowEvents(db *gorm.DB, sid int) *gorm.DB {
 }
 
 func syncPendingCodingWindows(sid int) error {
+	// P0-3: 未标 resolved_at 的未解决窗口事件（含乱序跳号保留的行）由这里按 id 顺序冲刷（自带 claim CAS 租约检查）。
+	// 若前序版本尚未写入 Redis（仍在退避或已被认领），保持未解决并由下一次触发/维护按序收敛，绝不强行越权重放。
 	err := flushCodingGateEvents(pendingCodingWindowEvents(DB, sid).Limit(20))
 	if codingPlanWindowRecoveryRequired(err) {
 		// 最后一笔退款后可能已不再是快检候选，损坏不能永久卡住重放。
@@ -136,14 +138,17 @@ func (events codingGateEvents) applyCommitted(leases []string) bool {
 	held := false
 	for i := range events {
 		e := &events[i]
-		var err error
+		outcome, curHeld, err := e.applyOutcome(context.Background(), leases)
 		if len(leases) > 0 && e.Kind == gateSyncWindow {
-			held, err = e.syncRedis(leases)
-		} else {
-			err = e.apply()
+			held = curHeld
 		}
 		now := common.GetTimestamp()
 		updates := map[string]any{"resolved_at": now}
+		if outcome == codingApplyPendingOrder {
+			// P0-3：Lua 只更新了局部桶/租约而未将 :applied 推进到本版本（乱序跳号），
+			// 不标 resolved_at、不报错、不消耗 attempts，保留为未解决，交由后续事件推进或维护 flush 按序补齐。
+			continue
+		}
 		if err != nil {
 			message := []rune(err.Error())
 			updates = map[string]any{"attempts": 1, "next_retry_at": now + 5, "last_error": string(message[:min(len(message), 255)])}
@@ -235,10 +240,16 @@ func (stats *CodingGateFlushStats) flush(ctx context.Context, events []CodingPla
 		if event.Attempts > 0 {
 			stats.FailedRetry++
 		}
-		err := event.applyContext(ctx)
+		outcome, _, err := event.applyOutcome(ctx, nil)
 		now = common.GetTimestamp()
 		updates := map[string]any{"claim_until": 0, "last_error": "", "resolved_at": now, "next_retry_at": 0}
-		if err != nil {
+		if outcome == codingApplyPendingOrder && err == nil {
+			// P0-3：维护 flush 执行了乱序高版本行但 :applied 尚未覆盖它：释放 claim、回退本次 attempts 增量、
+			// 不标 resolved_at、不报错（不增加 stats.Failed），短暂延后下次检查（next_retry_at = now + 2s）。
+			updates["resolved_at"] = 0
+			updates["attempts"] = event.Attempts
+			updates["next_retry_at"] = now + 2
+		} else if err != nil {
 			if first == nil {
 				first = err
 			}
@@ -252,7 +263,14 @@ func (stats *CodingGateFlushStats) flush(ctx context.Context, events []CodingPla
 		if ack.Error != nil && first == nil {
 			first = ack.Error
 		}
-		if err != nil || ack.Error != nil {
+		if outcome == codingApplyPendingOrder && err == nil {
+			if ack.Error != nil {
+				if first == nil {
+					first = ack.Error
+				}
+				stats.Failed++
+			}
+		} else if err != nil || ack.Error != nil {
 			stats.Failed++
 		} else if ack.RowsAffected == 1 {
 			stats.Resolved++
@@ -261,11 +279,57 @@ func (stats *CodingGateFlushStats) flush(ctx context.Context, events []CodingPla
 	return first
 }
 
+var errCodingGateOrderSkipped = errors.New("SKIPPED_ORDER")
+
+type codingApplyOutcome int
+
+const (
+	codingApplyResolved codingApplyOutcome = iota
+	codingApplyFailed
+	codingApplyPendingOrder
+)
+
 func (event *CodingPlanGateCompensation) apply() error {
 	return event.applyContext(context.Background())
 }
 
 func (event *CodingPlanGateCompensation) applyContext(ctx context.Context) error {
+	// Pure Redis application keeps its historical signature and return contract:
+	// out-of-order bucket updates succeeded locally (buckets repaired), so apply() returns nil.
+	// Only callers that persist resolved_at (applyCommitted / maintenance flush) use applyOutcome
+	// to decide whether the contiguous revision is confirmed.
+	_, _, err := event.applyOutcome(ctx, nil)
+	if errors.Is(err, errCodingGateOrderSkipped) {
+		return nil
+	}
+	return err
+}
+
+// applyOutcome runs the Redis side effects and reports whether resolved_at may be written.
+// Only sync_window / release_all that arrived ahead of contiguous :applied (pure gap) return
+// codingApplyPendingOrder; late repairs on lost windows, tombstones, already-applied versions,
+// or older generations all return codingApplyResolved exactly like before (P0-3 scope control).
+func (event *CodingPlanGateCompensation) applyOutcome(ctx context.Context, leases []string) (codingApplyOutcome, bool, error) {
+	if err := codingPlanGateRedisReady(); err != nil {
+		return codingApplyFailed, false, err
+	}
+	var err error
+	held := false
+	if len(leases) > 0 && event.Kind == gateSyncWindow {
+		held, err = event.syncRedisContext(ctx, leases)
+	} else {
+		err = event.applyRedisContext(ctx)
+	}
+	if errors.Is(err, errCodingGateOrderSkipped) {
+		return codingApplyPendingOrder, held, nil
+	}
+	if err != nil {
+		return codingApplyFailed, held, err
+	}
+	return codingApplyResolved, held, nil
+}
+
+func (event *CodingPlanGateCompensation) applyRedisContext(ctx context.Context) error {
 	if err := codingPlanGateRedisReady(); err != nil {
 		return err
 	}
@@ -331,6 +395,9 @@ func (event *CodingPlanGateCompensation) syncRedisContext(ctx context.Context, v
 		event.ShortMillis, event.LongMillis, event.CreditMember, codingGateMember(event.RequestId), len(verify), event.WindowRev-1).Text()
 	if err == nil && result == "LEASE_MISSING" {
 		return false, nil
+	}
+	if err == nil && result == "SKIPPED_ORDER" {
+		return false, errCodingGateOrderSkipped
 	}
 	return err == nil && result == "OK", codingGateCompensationResult(result, err)
 }

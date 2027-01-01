@@ -543,6 +543,7 @@ if gen==ARGV[5] then
   local tomb=redis.call('ZRANGEBYSCORE',zero,center,center,'LIMIT',0,1)[1]
   local prior,latest=string.match(state[4] or '0:0','^(%d+):(%d+)$')
   local advance=prior==ARGV[11]
+  local pureGap = advance == false and prior ~= nil and windowsPresent(tonumber(latest),ARGV[6],ARGV[7])
   if prior and not windowsPresent(tonumber(latest),ARGV[6],ARGV[7]) then
     -- 迟到事件只修复一个桶，不能让缺失的整窗重新变得可信。
     if windowLost(tonumber(latest),ARGV[6],ARGV[7]) then redis.call('SET',KEYS[14],'lost') end
@@ -589,10 +590,14 @@ if gen==ARGV[5] then
       redis.call('PEXPIRE',expiry,ttl)
     end
   end
-  -- 跳号只更新单桶，不补造全订阅的连续性证明。下一次准入由受控重建补齐。
   if advance then
     local last=redis.call('ZREVRANGE',b.z,0,0,'WITHSCORES')[2] or '0'
     redis.call('SET',KEYS[14],rev..':'..last)
+  elseif pureGap and not tomb then
+    local ahead = (#rev > #prior) or (#rev == #prior and rev > prior)
+    if ahead then
+      return 'SKIPPED_ORDER'
+    end
   end
 end
 if tonumber(ARGV[10])>0 then
