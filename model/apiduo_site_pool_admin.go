@@ -44,20 +44,20 @@ func EnsureSitePoolQuotaAdjustmentTable() error {
 
 // SitePoolAdjustSummary describes how much of a pool's total can safely be deducted.
 type SitePoolAdjustSummary struct {
-	SubscriptionId    int              `json:"subscription_id"`
-	UserId            int              `json:"user_id"`
-	SiteKey           string           `json:"site_key"`
-	PoolKind          string           `json:"pool_kind"`
-	Status            string           `json:"status"`
-	EndTime           int64            `json:"end_time"`
-	QuotaPerCredit    int64            `json:"quota_per_credit"`
-	AmountTotal       int64            `json:"amount_total"`
-	AmountUsed        int64            `json:"amount_used"`
-	InflightReserved  int64            `json:"inflight_reserved"`
-	MinSafeTotal      int64            `json:"min_safe_total"`      // floor for amount_total so in-flight settlements never fail
-	RemainingQuota    int64            `json:"remaining_quota"`     // amount_total - amount_used
-	MaxDeductible     int64            `json:"max_deductible_quota"` // amount_total - min_safe_total (clamped >= 0)
-	CancelProtected   bool             `json:"cancel_protected"`    // whole-pool invalidate needs explicit scope=entire_pool
+	SubscriptionId   int    `json:"subscription_id"`
+	UserId           int    `json:"user_id"`
+	SiteKey          string `json:"site_key"`
+	PoolKind         string `json:"pool_kind"`
+	Status           string `json:"status"`
+	EndTime          int64  `json:"end_time"`
+	QuotaPerCredit   int64  `json:"quota_per_credit"`
+	AmountTotal      int64  `json:"amount_total"`
+	AmountUsed       int64  `json:"amount_used"`
+	InflightReserved int64  `json:"inflight_reserved"`
+	MinSafeTotal     int64  `json:"min_safe_total"`       // floor for amount_total so in-flight settlements never fail
+	RemainingQuota   int64  `json:"remaining_quota"`      // amount_total - amount_used
+	MaxDeductible    int64  `json:"max_deductible_quota"` // amount_total - min_safe_total (clamped >= 0)
+	CancelProtected  bool   `json:"cancel_protected"`     // whole-pool invalidate needs explicit scope=entire_pool
 }
 
 func inflightReservedQuotaTx(tx *gorm.DB, subId int) int64 {
@@ -118,13 +118,13 @@ type SitePoolAdjustInput struct {
 	UserSubscriptionId int
 	OperatorUserId     int
 	// Either DeductCredits (>0 credits, multiplied by pool Q) or DeductQuota (raw quota >0) must be provided.
-	DeductCredits     float64
-	DeductQuota       int64
-	ExpectedTotal     *int64 // optimistic lock on current amount_total
-	IdempotencyKey    string
-	OrderId           string
-	Reason            string
-	ExpectedOperator  int
+	DeductCredits    float64
+	DeductQuota      int64
+	ExpectedTotal    *int64 // optimistic lock on current amount_total
+	IdempotencyKey   string
+	OrderId          string
+	Reason           string
+	ExpectedOperator int
 }
 
 func (in *SitePoolAdjustInput) normalizedDelta(sub *UserSubscription) (int64, error) {
@@ -161,6 +161,9 @@ func AdjustSitePoolQuota(ctx context.Context, in SitePoolAdjustInput) (*SitePool
 		return nil, nil, err
 	}
 	key := strings.TrimSpace(in.IdempotencyKey)
+	if key == "" {
+		return nil, nil, errors.New("idempotency_key is required for pool quota adjustment")
+	}
 	if len(key) > 128 {
 		return nil, nil, errors.New("idempotency_key exceeds 128 chars")
 	}
@@ -177,7 +180,7 @@ func AdjustSitePoolQuota(ctx context.Context, in SitePoolAdjustInput) (*SitePool
 		if err := lockForUpdate(tx).Where("id = ?", in.UserSubscriptionId).First(&sub).Error; err != nil {
 			return err
 		}
-		pk := PoolKindOfSubscription(sub.Id)
+		pk := poolKindOfSubscriptionTx(tx, &sub)
 		if strings.TrimSpace(sub.SiteKey) == "" {
 			return errors.New("only independent site credit pools support quota adjustment")
 		}
@@ -231,9 +234,12 @@ func AdjustSitePoolQuota(ctx context.Context, in SitePoolAdjustInput) (*SitePool
 		_ = tx.Model(&SiteSubscriptionPoolMeta{}).Where("user_subscription_id = ?", sub.Id).
 			Updates(map[string]any{"updated_at": now}).Error
 
+		// Audit the ACTUAL change applied to amount_total (may differ from requested delta
+		// when the >=1 floor guard clamps the deduction to avoid the amount_total=0 sentinel).
+		actualDelta := newTotal - sub.AmountTotal
 		rec := SitePoolQuotaAdjustment{
 			UserSubscriptionId: sub.Id, UserId: sub.UserId, SiteKey: sub.SiteKey, PoolKind: pk,
-			OperatorUserId: in.OperatorUserId, DeltaQuota: -delta,
+			OperatorUserId: in.OperatorUserId, DeltaQuota: actualDelta,
 			PrevAmountTotal: sub.AmountTotal, NewAmountTotal: newTotal, AmountUsed: sub.AmountUsed,
 			IdempotencyKey: key, OrderId: strings.TrimSpace(in.OrderId), Reason: reason, CreatedAt: now,
 		}
