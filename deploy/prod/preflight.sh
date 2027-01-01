@@ -560,16 +560,82 @@ echo "== 7. 点击日志链路 =="
 recent="$(docker exec "$CH" clickhouse-client -q \
     "SELECT count() FROM $CH_DB.logs FINAL WHERE created_at > toUnixTimestamp(now()) - 3600" 2>/dev/null)"
 # 近 1 小时 0 行不一定是故障：低峰没转发时本来就 0 行。区分「真低峰」与「链路断」
-# 要看两件事 —— spool 是否有积压（writer 写不进去会落盘）、nginx 是否有计费 /v1
-# 转发（有转发却没落库才说明日志链路坏了）。
+# 要看两件事 —— spool 是否有积压（writer 写不进去会落盘）、nginx 是否有「本应落
+# CH 日志」的 /v1 请求却没落库。
+# 注意：401/403/404/429 以及选渠道阶段失败的 503（model_not_found / Gate 503）、
+# 只扣钱包不写消费日志的 /v1/files 上传、未实现的 501 等，设计上本来就不写 CH logs；
+# 把它们算作「计费转发」会在流量低谷因外部扫描或客户端异常产生误报（实测踩坑：
+# 近 1 小时仅 2 条外部扫描 POST /v1/messages 401 就报 WARN，preflight WARN=1）。
+# 因此只统计「对应日志开关开启时必定写 CH」的请求：
+#   - status=200 且 LogConsumeEnabled != false 的计费模型/任务端点（含 POST /v1/models/* Gemini 推理）；
+#   - status=500/502/504 且容器 ERROR_LOG_ENABLED=true（上游/重试链路已尝试并写 type=5 错误日志）。
+# 可通过 RELAY_ACCESS_LOGS（空格分隔路径）覆盖默认的 3 个本实例 vhost 日志。
+consume_log_enabled=1
+consume_opt="$(printf '%s\n' "SELECT value FROM options WHERE \`key\` = 'LogConsumeEnabled' LIMIT 1;" | coding_plan_sql | tr -d '[:space:]' || true)"
+if [ "$consume_opt" = "false" ]; then
+    consume_log_enabled=0
+fi
+error_log_enabled=0
+if docker exec "$APP" sh -c 'printf "%s" "${ERROR_LOG_ENABLED:-}"' 2>/dev/null | grep -q '^true$'; then
+    error_log_enabled=1
+fi
 check_spools
-relay_info="$(python3 - <<'PY' 2>/dev/null
-import datetime, re
+relay_info="$(RELAY_ACCESS_LOGS="${RELAY_ACCESS_LOGS:-}" CONSUME_LOG_ENABLED="$consume_log_enabled" ERROR_LOG_ENABLED="$error_log_enabled" python3 - <<'PY' 2>/dev/null
+import datetime, os, re
 
-now = datetime.datetime.now()
+now = datetime.datetime.now(datetime.timezone.utc)
+window = 3600
+consume_on = os.environ.get("CONSUME_LOG_ENABLED") == "1"
+error_on = os.environ.get("ERROR_LOG_ENABLED") == "1"
+
+default_logs = (
+    "/www/wwwlogs/apiduo.cn.log",
+    "/www/wwwlogs/tokenplan.apiduo.cn.log",
+    "/www/wwwlogs/workbuddy.apiduo.cn.log",
+)
+custom_logs = os.environ.get("RELAY_ACCESS_LOGS", "").split()
+paths = tuple(custom_logs) if custom_logs else default_logs
+
+# 只匹配在 HTTP 200 时会写 CH 消费/任务日志的计费推理与生成端点；
+# 刻意排除 /v1/files（上传只扣钱包不写消费日志）、/v1/fine-tunes 与 /v1/images/variations（501 不写）。
+exact_paths = {
+    "/v1/chat/completions",
+    "/v1/completions",
+    "/v1/messages",
+    "/v1/responses",
+    "/v1/responses/compact",
+    "/v1/alpha/search",
+    "/v1/tools/search",
+    "/v1/tools/fetch",
+    "/v1/images/generations",
+    "/v1/images/edits",
+    "/v1/edits",
+    "/v1/embeddings",
+    "/v1/audio/transcriptions",
+    "/v1/audio/translations",
+    "/v1/audio/speech",
+    "/v1/rerank",
+    "/v1/moderations",
+    "/v1/video/generations",
+    "/v1/videos",
+    "/v1/contents/generations/tasks",
+}
+engines_re = re.compile(r"^/v1/engines/[^/]+/embeddings$")
+models_re = re.compile(r"^/v1/models/[^/]+$")  # Gemini :generateContent / :streamGenerateContent 拼接在 path 里
+models_action_re = re.compile(r"^/v1/models/.+:(generateContent|streamGenerateContent)$")
+videos_remix_re = re.compile(r"^/v1/videos/[^/]+/remix$")
+line_re = re.compile(
+    r"\[(\d+/\w+/\d+:\d+:\d+:\d+) ([+-]\d{4})\] \"(POST) (/v1/[^?\s]*)(?:\?[^\s]*)? HTTP/[\d.]+\" (\d{3}) "
+)
+
+def is_billing_endpoint(path):
+    if path in exact_paths:
+        return True
+    return bool(engines_re.match(path) or models_re.match(path) or models_action_re.match(path) or videos_remix_re.match(path))
+
 total = 0
 seen = False
-for path in ("/www/wwwlogs/apiduo.cn.log", "/www/wwwlogs/tokenplan.apiduo.cn.log"):
+for path in paths:
     try:
         handle = open(path, errors="ignore")
     except OSError:
@@ -577,16 +643,25 @@ for path in ("/www/wwwlogs/apiduo.cn.log", "/www/wwwlogs/tokenplan.apiduo.cn.log
     seen = True
     with handle:
         for line in handle:
-            # nginx 请求行是 `"POST /v1/chat/completions HTTP/1.1"`：路径后面还有
-            # HTTP 版本，正则原本要求路径后紧跟双引号导致所有真实转发行都匹配不上。
-            m = re.search(r'\[(\d+/\w+/\d+:\d+:\d+:\d+) \+0800\] "POST (/v1/\S*)(?:\?\S*)? HTTP/[\d.]+"', line)
-            if not m or m.group(2).startswith("/v1/models"):
+            m = line_re.search(line)
+            if not m or not is_billing_endpoint(m.group(4)):
+                continue
+            status = int(m.group(5))
+            if status == 200:
+                if not consume_on:
+                    continue
+            elif status in (500, 502, 504):
+                if not error_on:
+                    continue
+            else:
+                # 401/403/404/409/413/422/429/499/501/503 等本来就不写 CH logs
                 continue
             try:
-                ts = datetime.datetime.strptime(m.group(1), "%d/%b/%Y:%H:%M:%S")
+                ts = datetime.datetime.strptime(m.group(1) + m.group(2), "%d/%b/%Y:%H:%M:%S%z")
             except ValueError:
                 continue
-            if (now - ts).total_seconds() <= 3600:
+            age = (now - ts).total_seconds()
+            if -60 <= age <= window:
                 total += 1
 print(f"found:{total}" if seen else "missing")
 PY
@@ -603,9 +678,9 @@ else
             found:*)
                 relay="${relay_info#found:}"
                 if [ "$relay" -gt 0 ]; then
-                    note "近 1 小时 0 条日志，但 nginx 有 ${relay} 条计费 /v1 转发 —— 日志写入链路可能断了"
+                    note "近 1 小时 0 条日志，但 nginx 有 ${relay} 条应落日志的计费/上游错误请求（200 或上游 5xx）—— 日志写入链路可能断了"
                 else
-                    pass "近 1 小时 0 条日志（低峰：无计费 /v1 转发、spool 无积压）"
+                    pass "近 1 小时 0 条日志（低峰：无应落日志的 /v1 请求、spool 无积压）"
                 fi
                 ;;
             missing)

@@ -3,7 +3,7 @@
 #
 # 行为：
 #   1. 运行 preflight.sh（只读自检）；
-#   2. FAIL，或第 7、12–15 节的风险 WARN 时告警，包括 spool 积压、写入器降级、
+#   2. FAIL，或第 7、12–15 节的风险 WARN 时告警，包括日志链路中断、spool 积压、写入器降级、
 #      旧版非法 UTF-8、ClickHouse 资源、任务风险日志、5xx/P95、outbox 与维护 leader；
 #   3. 告警出口（按优先级）：
 #        - /etc/apiduo-cn-alert.env 里的 APIDUO_ALERT_WECOM_KEY（企业微信群机器人）
@@ -48,7 +48,16 @@ if [ "$rc" -eq 124 ]; then output="  FAIL preflight timeout"; fi
 plain=$(printf '%s\n' "$output" | sed -E $'s/\033\\[[0-9;]*m//g')
 summary=$(printf '%s\n' "$plain" | tail -1)
 fails=$(printf '%s\n' "$plain" | grep -E '^  .*FAIL ' || true)
+# 第 7 节「点击日志链路」的断链/停滞 WARN 不在下方通用正则里，但属于必须告警的风险：
+# 明确匹配「日志写入链路可能断了」与「spool 未确认排空，日志写入器可能停滞」，
+# 避免正常低峰提示或未找到访问日志等非故障提示误触发告警。
+sec7_risks=$(printf '%s\n' "$plain" | awk '
+    /^== 7\. 点击日志链路 ==/ { in_s7=1; next }
+    /^== [0-9]+\./ { in_s7=0 }
+    in_s7 && /^  .*WARN / && ($0 ~ /日志写入链路可能断了/ || $0 ~ /日志写入器可能停滞/) { print }
+')
 risks=$(printf '%s\n' "$plain" | grep -Ei '^  .*WARN .*(Task billing commit unresolved|备份目录时间异常|blocked=true|log writer insert timed out|log inserter close failed|fallback connection close failed|Submission requires reconciliation|Task submission checkpoint failed|Task submission balances unconfirmed|Cannot persist pending submission|No writable log gap directory|Token audit could not be persisted|audit outbox unavailable|log writer degraded to synchronous|ClickHouse|RSS=|系统表|Code: 241|风险日志|读取应用日志失败|无法统计入口 HTTP 指标|task_submission_orphan_risk|CRITICAL Coding Plan|维护无 leader|维护 leader|入口 5xx|P95|outbox|旧版非法 UTF-8|spool 积压|待重放|log writer disabled|日志写入器|日志保留|TTL|资金缺口|隔离|审计|billing|mj_pending|log spool|log fallback|writer startup|audit .*failed|audit event may be lost|audit log write failed|log database split|refusing automatic replay|cannot verify ClickHouse log visibility|Corrupt fallback spool record isolated|Unresolved log quarantine)' || true)
+if [ -n "$sec7_risks" ]; then risks="${risks:+$risks\n}$sec7_risks"; fi
 
 alert=""
 if [ "$rc" -ne 0 ] || [ -n "$fails" ]; then

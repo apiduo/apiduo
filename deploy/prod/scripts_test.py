@@ -147,10 +147,16 @@ case "$*" in
     *LOG_WRITER_SPOOL_DIR*) echo /data/log_spool/node ;;
     *LOG_WRITER_ASYNC*) echo "${ASYNC:-true}" ;;
     *LOG_SQL_CLICKHOUSE_TTL_DAYS*) echo 90 ;;
+    *"ERROR_LOG_ENABLED"*) echo "${APP_ERROR_LOG_ENABLED:-false}" ;;
     *"printenv LOG_SQL_DSN"*) echo "${APP_DSN-clickhouse://apiduo-cn-clickhouse/apiduo_cn_logs}" ;;
     *engine_full*) printf 'logs\t%s\n%s\n' "${MAIN_TTL:-MergeTree() TTL toDateTime(created_at) + toIntervalDay(90)}" "$EXTRA_TTL" ;;
-    *"FROM logs FINAL"*) echo 1 ;;
-    *"mysql --connect"*) grep -q audit_outbox && echo "${COUNTS:-0 0 0 0 0 0 0 0}" ;;
+    *"FROM logs FINAL"*|*"FROM apiduo_cn_logs.logs FINAL"*|*".logs FINAL WHERE created_at"*) echo "${CH_RECENT:-1}" ;;
+    *"mysql --connect"*)
+        sql_input="$(cat)"
+        case "$sql_input" in
+            *LogConsumeEnabled*) [ -n "${LOG_CONSUME_OPT:-}" ] && printf '%s\n' "$LOG_CONSUME_OPT" || true ;;
+            *audit_outbox*) echo "${COUNTS:-0 0 0 0 0 0 0 0}" ;;
+        esac ;;
     *"NetworkSettings.Networks"*) echo '/ch-instance {"net":{"Aliases":["logs-alias"],"IPAddress":"172.20.0.5","GlobalIPv6Address":"2001:db8::5"}}' ;;
     *redis-cli*) echo PONG ;;
     inspect*) echo "${STARTED:-2025-01-01T00:00:00Z}" ;;
@@ -672,3 +678,137 @@ exec "$REAL_GZIP" "$@"
     assert older.is_dir() and legacy.is_dir() and not prior.exists()
     assert (backups / "pre-old").exists() and (backups / "archive").exists()
     print("PASS rotation protects HEAD, verified failed dump, latest failure and manual archives")
+
+    # Section 7 low-peak WARN false-positive guards:
+    # Only /v1 requests that MUST write ClickHouse logs count against "0 logs in last 1h".
+    preflight_text = (prod / "preflight.sh").read_text()
+    sec7 = preflight_text[preflight_text.index('echo "== 7. 点击日志链路 =="'):preflight_text.index('echo "== 8. 配置漂移提醒 =="')]
+    # Stub check_writer_heartbeat to avoid coupling section 7 tests to startup/heartbeat checks.
+    sec7_test = sec7.replace('[ -z "$actual_db" ] || check_writer_heartbeat', ':')
+    sec7_script = root / "sec7.sh"
+    sec7_script.write_text('''#!/bin/bash
+ok=0; warn=0; fail=0
+pass() { printf '  OK   %s\n' "$*"; ok=$((ok+1)); }
+note() { printf '  WARN %s\n' "$*"; warn=$((warn+1)); }
+bad()  { printf '  FAIL %s\n' "$*"; fail=$((fail+1)); }
+CH=apiduo-cn-clickhouse
+APP=apiduo-cn
+CH_DB="${CH_DB:-apiduo_cn_logs}"
+spool_empty=1
+check_spools() { :; }
+coding_plan_sql() {
+    docker exec -i apiduo-cn-mysql sh -c 'mysql --connect-timeout=5 -uroot -BN db'
+}
+''' + sec7_test + '\n')
+    sec7_script.chmod(0o700)
+
+    logs_dir = root / "wwwlogs"
+    logs_dir.mkdir(exist_ok=True)
+    log1, log2, log3 = logs_dir / "apiduo.cn.log", logs_dir / "tokenplan.apiduo.cn.log", logs_dir / "workbuddy.apiduo.cn.log"
+    for f in (log1, log2, log3):
+        f.write_text("")
+
+    now_dt = dt.datetime.now().astimezone()
+    def nginx_line(path, status, minutes=5, method="POST", query=""):
+        ts = (now_dt - dt.timedelta(minutes=minutes)).strftime("%d/%b/%Y:%H:%M:%S +0800")
+        return f'1.2.3.4 - - [{ts}] "{method} {path}{query} HTTP/1.1" {status} 200 "-" "ua" rt=0.01\n'
+
+    def run_sec7(body1="", body2="", body3="", ch_recent=0, consume_opt="", err_log="false", logs_override=None, rc=0):
+        log1.write_text(body1)
+        log2.write_text(body2)
+        log3.write_text(body3)
+        opts = dict(CH_RECENT=str(ch_recent), LOG_CONSUME_OPT=consume_opt, APP_ERROR_LOG_ENABLED=err_log,
+                    RELAY_ACCESS_LOGS=f"{log1} {log2} {log3}")
+        if logs_override is not None:
+            opts["RELAY_ACCESS_LOGS"] = logs_override
+        return run(sec7_script, rc=rc, **opts)
+
+    # Case A: only 401/403/404/429 scanning traffic on /v1/* -> must be PASS low-peak, NOT WARN
+    noise = (
+        nginx_line("/v1/messages", 401)
+        + nginx_line("/v1/chat/completions", 401)
+        + nginx_line("/v1/chat/completions", 403)
+        + nginx_line("/v1/chat/completions", 404)
+        + nginx_line("/v1/chat/completions", 429)
+        + nginx_line("/v1/.env", 200)  # non-billing path probe
+        + nginx_line("/v1/images/variations", 200)  # 501 / unimplemented path
+        + nginx_line("/v1/images/variations", 501)
+        + nginx_line("/v1/files", 200)  # file upload 200 charges wallet only, no CH consume log
+        + nginx_line("/v1/chat/completions", 200, minutes=90)  # older than 1h window
+        + nginx_line("/v1/chat/completions", 200, method="GET")  # non-POST
+    )
+    out = run_sec7(body1=noise, body2=noise, ch_recent=0)
+    assert "WARN" not in out and "FAIL" not in out and "低峰：无应落日志的 /v1 请求" in out, out
+
+    # Case B: 503 model_not_found / Gate 503 (distribution/gate rejection, no CH error log) -> must not count
+    out = run_sec7(body1=nginx_line("/v1/chat/completions", 503) + nginx_line("/v1/messages", 503), ch_recent=0)
+    assert "WARN" not in out and "FAIL" not in out and "低峰" in out, out
+
+    # Case C: genuine billing 200 on apiduo.cn.log with CH=0 -> MUST WARN (link broken)
+    out = run_sec7(body1=nginx_line("/v1/chat/completions", 200) + noise, ch_recent=0)
+    assert "WARN" in out and "日志写入链路可能断了" in out and "1 条应落日志" in out, out
+
+    # Case C2: same genuine 200 but CH has recent logs -> PASS (link healthy)
+    out = run_sec7(body1=nginx_line("/v1/chat/completions", 200), ch_recent=5)
+    assert "OK" in out and "近 1 小时写入 5 条日志" in out and "WARN" not in out and "FAIL" not in out, out
+
+    # Case D: workbuddy.apiduo.cn.log (previously ignored vhost!) with 200 and CH=0 -> MUST WARN
+    out = run_sec7(body3=nginx_line("/v1/chat/completions", 200) + noise, ch_recent=0)
+    assert "WARN" in out and "1 条应落日志" in out, out
+
+    # Case E: Gemini POST /v1/models/<model>:generateContent (with & without query key) -> MUST count; GET /v1/models must NOT
+    gemini = (
+        nginx_line("/v1/models", 200, method="GET")
+        + nginx_line("/v1/models/gemini-4-neon:generateContent", 200)
+        + nginx_line("/v1/models", 200, query="?key=abc", method="POST")  # POST /v1/models (non-model route) is not Gemini model path
+        + nginx_line("/v1/models/gemini-4-neon:streamGenerateContent", 200, query="?alt=sse")
+    )
+    out = run_sec7(body2=gemini, ch_recent=0)
+    assert "WARN" in out and "2 条应落日志" in out, out
+
+    # Case F: ERROR_LOG_ENABLED=false excludes 500/502/504 from counting, true includes them
+    err_5xx = nginx_line("/v1/chat/completions", 502) + nginx_line("/v1/images/generations", 504) + nginx_line("/v1/embeddings", 500)
+    out = run_sec7(body1=err_5xx, ch_recent=0, err_log="false")
+    assert "WARN" not in out and "低峰" in out, out
+    out = run_sec7(body1=err_5xx, ch_recent=0, err_log="true")
+    assert "WARN" in out and "3 条应落日志" in out, out
+
+    # Case G: LogConsumeEnabled=false excludes 200s from counting
+    out = run_sec7(body1=nginx_line("/v1/chat/completions", 200), ch_recent=0, consume_opt="false")
+    assert "WARN" not in out and "低峰" in out, out
+
+    # Case H: RELAY_ACCESS_LOGS override & missing log files fallback behavior
+    custom = logs_dir / "custom.log"
+    custom.write_text(nginx_line("/v1/chat/completions", 200))
+    out = run_sec7(ch_recent=0, logs_override=str(custom))
+    assert "WARN" in out and "1 条应落日志" in out, out
+    out = run_sec7(ch_recent=0, logs_override=str(logs_dir / "nonexistent.log"))
+    assert "WARN" in out and "未找到/无法读取 nginx 访问日志" in out, out
+
+    print("PASS section 7 low-peak relay filter (401/403/404/429/503/501 excluded, 200 & upstream 5xx & workbuddy & Gemini counted)")
+
+    # alert-check.sh must page on section-7 broken-chain WARN, and stay quiet on low-peak PASS.
+    stub("preflight", r"""echo '== 7. 点击日志链路 =='; printf '%s\n' "$PF_OUT"; echo '结果: OK=40 WARN=1 FAIL=0'; exit 0""")
+    if not state.exists():
+        state.write_text("last_state=ok\n")
+    # Use isolated alert state for section 7 tests
+    pf_state = root / "pf-alert-state"
+    pf_log = root / "pf-alert.log"
+    pf_webhook_srv = HTTPServer(("127.0.0.1", 0), Webhook)
+    Thread(target=pf_webhook_srv.serve_forever, daemon=True).start()
+    pf_url = f"http://127.0.0.1:{pf_webhook_srv.server_port}/ok"
+
+    run("alert-check.sh", rc=1, PREFLIGHT=str(root / "preflight"), STATE=str(pf_state), LOG=str(pf_log),
+        APIDUO_ALERT_WEBHOOK=pf_url, APIDUO_ALERT_WECOM_KEY="",
+        PF_OUT="  WARN 近 1 小时 0 条日志，但 nginx 有 2 条应落日志的计费/上游错误请求（200 或上游 5xx）—— 日志写入链路可能断了")
+    assert pf_state.exists() and "last_state=alert" in pf_state.read_text(), (pf_state.exists(), pf_log.read_text() if pf_log.exists() else "")
+
+    pf_state.unlink()
+    run("alert-check.sh", PREFLIGHT=str(root / "preflight"), STATE=str(pf_state), LOG=str(pf_log),
+        APIDUO_ALERT_WEBHOOK=pf_url, APIDUO_ALERT_WECOM_KEY="",
+        PF_OUT="  OK   近 1 小时 0 条日志（低峰：无应落日志的 /v1 请求、spool 无积压）")
+    assert (not pf_state.exists()) or "last_state=alert" not in pf_state.read_text(), pf_log.read_text()
+
+    pf_webhook_srv.shutdown()
+    pf_webhook_srv.server_close()
+    print("PASS alert-check.sh alerts on section-7 broken log chain and ignores low-peak PASS")

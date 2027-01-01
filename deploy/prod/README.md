@@ -116,6 +116,8 @@ ssh ai-prod 'bash /opt/apiduo-cn/preflight.sh'
    flock -u 200
    ```
 
+**preflight 第 7 节低峰判据。** 当 CH `logs` 近 1 小时为 0 行且 spool 已排空时，只把「日志开关开启时必定写 CH」的 `/v1` 请求视为计费日志证据：计费推理/生成端点（含 `POST /v1/models/<model>:generateContent`）返回 `200`（要求 `options` 表 `LogConsumeEnabled != 'false'`），或在容器 `ERROR_LOG_ENABLED=true` 时返回 `500/502/504`。401/403/404/429、选渠道或 Gate 阶段拒绝的 503、`/v1/files` 上传（只扣钱包不写消费日志）以及 `/v1/models` 列表探测等不写 CH 日志，不计入告警依据，避免外部扫描在低峰造成误报。默认核对 `apiduo.cn.log`、`tokenplan.apiduo.cn.log` 与 `workbuddy.apiduo.cn.log` 三个 vhost 日志；可用环境变量 `RELAY_ACCESS_LOGS`（空格分隔路径）覆盖。
+
 **preflight 第 15 节** 检查引擎、完整排序键、staging、行数、非法 UTF-8 和两张备份表。引擎或键不符、残留 staging、plain 小于 FINAL 都要停下核查。仅在引擎和完整排序键通过、无 staging 且 plain 大于 FINAL 时，才可在低峰确认磁盘和内存余量后执行 `OPTIMIZE TABLE apiduo_cn_logs.logs FINAL`。平时计费读取已使用 FINAL。旧版非法 UTF-8 会阻塞有效 spool 记录的自动重放，应用退回同步写入。保留原始字节、spool 和 marker，人工比对已落库事件与待重放记录，排除重复入账风险并处理非法行后再重启，确认 marker 追平。备份表存在本身无需处理。
 
 ## 二·四、ClickHouse 内存预算（Code: 241 的根因）
@@ -181,7 +183,7 @@ docker exec apiduo-cn-clickhouse sh -c 'exec clickhouse-client --user="$CLICKHOU
 ### 定时巡检与告警（`/opt/apiduo-cn/alert-check.sh`）
 
 - cron（root）：`*/10 * * * * /opt/apiduo-cn/alert-check.sh >/dev/null 2>&1`。脚本每次重新执行
-  `preflight.sh`，把结果写入 `/www/wwwlogs/apiduo-cn/preflight-alert.log`。任一 `FAIL`、第 7 节 spool 积压、
+  `preflight.sh`，把结果写入 `/www/wwwlogs/apiduo-cn/preflight-alert.log`。任一 `FAIL`、第 7 节日志链路中断（有应落日志的 `/v1` 请求但 CH 近 1 小时 0 条）、spool 积压或未确认排空、
   第 15 节旧版非法 UTF-8、第 13 节写入器降级或重放失败，以及第 12/13/14 节其他风险
   WARN 时告警（ClickHouse 内存/系统表、任务孤儿/`CRITICAL Coding Plan`/维护无 leader/易支付订阅回调失败
   `epay_subscription_notify_failed` 风险日志、入口 5xx 与 P95 延迟、任务日志 outbox 积压、Coding Plan 维护 leader），同一告警 6 小时内去重，恢复后
