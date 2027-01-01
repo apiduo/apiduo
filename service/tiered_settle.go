@@ -216,6 +216,11 @@ func PrepareTieredBillingForSelectedGroup(c *gin.Context, relayInfo *relaycommon
 		)
 	}
 	if snap == nil {
+		/* APIDUO:token-hold-group-retry:BEGIN */
+		if apiErr := reserveRatioGroupChangeAPI(c, relayInfo); apiErr != nil {
+			return apiErr
+		}
+		/* APIDUO:token-hold-group-retry:END */
 		return nil
 	}
 	if snap.GroupRatio == 0 {
