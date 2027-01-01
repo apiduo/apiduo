@@ -39,6 +39,10 @@ func writeSecurityOperationError(c *gin.Context, err error) {
 	var code, message string
 	var protocolError *protocol.Error
 	switch {
+	// APIDUO:password-migration:BEGIN
+	case errors.Is(err, model.ErrPasswordLoginMigrated):
+		status, code, message = http.StatusForbidden, "PASSWORD_LOGIN_MIGRATED", model.ErrPasswordLoginMigrated.Error()
+	// APIDUO:password-migration:END
 	case errors.Is(err, passkeysvc.ErrRPIDUnavailable):
 		code, message = "PASSKEY_RP_ID_UNAVAILABLE", "This Passkey domain is not available on this website. Use its original website or another verification method."
 	case errors.Is(err, system_setting.ErrPasskeyRPIDInvalid):

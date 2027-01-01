@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { AuthenticatedLayout } from '@/components/layout'
 import { AuthHandoffBridge } from '@/features/apiduo-auth/handoff-bridge'
+import { PassportMigrationDialog } from '@/features/apiduo-auth/migration-dialog'
 
 import { useCodingSurface } from '../lib/surface'
 import { CodingStandaloneLayout } from './coding-shell'
@@ -30,6 +31,7 @@ export function AuthenticatedSurfaceLayout() {
   return (
     <>
       <AuthHandoffBridge />
+      <PassportMigrationDialog />
       {surface === 'coding' ? (
         <CodingStandaloneLayout />
       ) : (
