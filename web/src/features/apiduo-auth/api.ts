@@ -29,6 +29,7 @@ export interface PhoneAuthSiteConfig {
   mobile_register_enabled: boolean
   password_login_enabled: boolean
   wechat_bind_phone_enabled?: boolean
+  legacy_password_migration_enabled?: boolean
   captcha_scene_id: string
   captcha_prefix?: string
   captcha_region?: string
@@ -416,18 +417,55 @@ export async function exchangeStepUpPasskeyProof(
   return data.data.grant_token
 }
 
+export interface BindPhoneResultData {
+  next_step?: string
+  has_phone?: boolean
+  session_advanced?: boolean
+  access_token?: string
+  token_type?: string
+  access_expires_at?: number
+  session?: Record<string, unknown>
+}
+
 export async function bindPhone(
   grantToken: string,
   flowId: string,
   code: string
-) {
-  const { data } = await api.post<ApiEnvelope>(
+): Promise<{ success: boolean; data?: BindPhoneResultData }> {
+  const { data } = await api.post<
+    ApiEnvelope<BindPhoneResultData> & { data?: BindPhoneResultData }
+  >(
     '/api/apiduo/auth/phone/bind',
     { grant_token: grantToken, flow_id: flowId, code },
-    NO_REFRESH
+    { ...NO_REFRESH, acceptAuthRotation: true }
   )
   if (!data?.success) throw new Error(data?.message || 'Bind failed')
   return data
+}
+
+export interface PhoneAuthMe {
+  user_id?: number
+  display_name?: string
+  has_phone: boolean
+  phone_masked?: string
+  wechat_bound: boolean
+  wechat_enabled?: boolean
+  sms_enabled?: boolean
+  has_password?: boolean
+  password_encryption?: boolean
+  phone_newly_bound?: boolean
+  step_up_methods?: string[]
+  needs_phone_binding_migration?: boolean
+  password_login_retired?: boolean
+}
+
+export async function fetchPhoneAuthMe(): Promise<PhoneAuthMe | null> {
+  const { data } = await api.get<ApiEnvelope<PhoneAuthMe>>(
+    '/api/apiduo/auth/me',
+    NO_REFRESH
+  )
+  if (!data?.success || !data.data) return null
+  return data.data
 }
 
 export async function rebindPhone(
@@ -487,6 +525,8 @@ export interface PhoneAuthAdminSettings {
   wechat_enabled: boolean
   wechat_bind_phone_enabled: boolean
   anonymous_phone_login_enabled: boolean
+  legacy_password_migration_enabled?: boolean
+  password_login_legacy_unbound_only?: boolean
   block_virtual_prefixes?: string[]
   mobile_register_enabled: boolean
   resend_cooldown_seconds: number

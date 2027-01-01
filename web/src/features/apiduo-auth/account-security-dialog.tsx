@@ -40,6 +40,7 @@ import { api } from '@/lib/http-client'
 import {
   bindPhone,
   exchangeStepUpPasskeyProof,
+  fetchPhoneAuthMe,
   prepareStepUpPasskey,
   rebindPhone,
   sendSessionPhoneSMS,
@@ -234,13 +235,27 @@ export function AccountSecurityDialog({ open, onOpenChange }: Props) {
         action,
         isRebind ? newPhone.trim() : undefined
       )
-      if (isRebind)
-        {await rebindPhone(grant, flowId, smsCode, newPhone.trim())}
-      else await bindPhone(grant, flowId, smsCode)
-      toast.success(t('Security settings updated. Please sign in again.'))
-      setTimeout(() => {
-        window.location.href = '/sign-in'
-      }, 800)
+      if (isRebind) {
+        await rebindPhone(grant, flowId, smsCode, newPhone.trim())
+        toast.success(t('Security settings updated. Please sign in again.'))
+        setTimeout(() => {
+          window.location.href = '/sign-in'
+        }, 800)
+        return
+      }
+      const bound = await bindPhone(grant, flowId, smsCode)
+      // First-time phone binding keeps current session alive (server rotated tokens via acceptAuthRotation).
+      setNewPhone('')
+      setFlowId('')
+      setSmsCode('')
+      await loadMe()
+      toast.success(t('Phone number bound. Please continue linking your WeChat.'))
+      if (bound.data?.session_advanced === false || bound.data?.next_step === 'relogin_required') {
+        toast.warning(t('Security settings updated. Please sign in again.'))
+        setTimeout(() => {
+          window.location.href = '/sign-in'
+        }, 1000)
+      }
     } catch (e: unknown) {
       toast.error(toFriendlyError(e, t('Operation failed')))
     } finally {
@@ -313,6 +328,31 @@ export function AccountSecurityDialog({ open, onOpenChange }: Props) {
       setBusy(false)
     }
   }
+
+  // Read-only status refresh while modal is open: if user finishes WeChat binding in the
+  // global AuthHandoffBridge confirmation modal or another tab, update local state.
+  // Never consume pending bind tokens here (single owner is AuthHandoffBridge / explicit user action).
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    const id = setInterval(async () => {
+      try {
+        const fresh = await fetchPhoneAuthMe()
+        if (!cancelled && fresh) {
+          setMe((prev) => {
+            if (prev && prev.wechat_bound !== fresh.wechat_bound && fresh.wechat_bound) {
+              toast.success(t('WeChat account linked successfully'))
+            }
+            return (fresh as unknown as MeInfo) || prev
+          })
+        }
+      } catch {}
+    }, 4000)
+    return () => {
+      cancelled = true
+      clearInterval(id)
+    }
+  }, [open, t])
 
   const allowedMethods = (me?.step_up_methods || ['sms']) as StepMethod[]
   const methodLabel = (m: StepMethod) => {

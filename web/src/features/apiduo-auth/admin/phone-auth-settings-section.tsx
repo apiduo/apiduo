@@ -210,6 +210,43 @@ export function PhoneAuthSettingsSection() {
         </div>
       </TitledCard>
 
+      <TitledCard title={t('Legacy password accounts migration (gradual)')}>
+        <div className='space-y-5'>
+          <div className='flex items-start justify-between gap-4'>
+            <div className='space-y-1'>
+              <Label>{t('Prompt legacy password accounts to bind phone and WeChat')}</Label>
+              <p className='text-muted-foreground text-xs leading-relaxed'>
+                {t('When enabled, users who sign in with a username/password and have not bound a phone number see a step-by-step guide after login: Step 1 binds phone via SMS without signing them out; Step 2 links WeChat by scanning a QR code. Phone binding is not blocked by anonymous SMS login switch.')}
+              </p>
+            </div>
+            <Switch
+              checked={Boolean(draft.legacy_password_migration_enabled)}
+              onCheckedChange={(v) => {
+                setDraft({
+                  ...draft,
+                  legacy_password_migration_enabled: v,
+                  sms_enabled: v ? true : draft.sms_enabled,
+                })
+              }}
+            />
+          </div>
+          <div className='flex items-start justify-between gap-4 border-t pt-4'>
+            <div className='space-y-1'>
+              <Label>{t('Retire password login for accounts with phone or WeChat bound')}</Label>
+              <p className='text-muted-foreground text-xs leading-relaxed'>
+                {t('Once enabled, accounts that have linked a phone number or WeChat can no longer sign in with a password — they must use SMS or WeChat QR. Unbound legacy accounts can still use password to enter and complete binding. Global Password Login must stay enabled while migrating.')}
+              </p>
+            </div>
+            <Switch
+              checked={Boolean(draft.password_login_legacy_unbound_only)}
+              onCheckedChange={(v) =>
+                setBool('password_login_legacy_unbound_only', v)
+              }
+            />
+          </div>
+        </div>
+      </TitledCard>
+
       <TitledCard title={t('SMS channel & account security')}>
         <div className='space-y-4'>
           <div className='flex items-start justify-between gap-4'>
