@@ -1884,7 +1884,13 @@ deleted	8963
 #    才能在 2FA 流程中不漏签、且密码错误时不触发（防账号枚举）。
 # 2) controller/secure_verification.go（+1 块 / +4 行，总块数 1 <= 3）：统一安全操作错误码映射入口，将 ErrPasswordLoginMigrated 映射为
 #    HTTP 403 + code=PASSWORD_LOGIN_MIGRATED + message_key 英文文案键，使前端自动展示多语言提示。
-# 2027-01-01 P0-a ratio_sync 凭据外带与 SSRF 修复（预算 498/2456/28615/8964 -> 500/2458/28632/8964，deleted +0）：
+# 2027-01-01 P1-3 扣费日志可见性窗口（files/blocks/deleted 不变，added 28615 -> 28617 [+2]）：
+# 在 controller/log.go 的 GetAllLogs 与 GetUserLogs 既有 APIDUO:log-safety 块内各加 1 行调用
+# model.FlushConsumeLogsForRead（TryLock 探测在途队列，触发一次非强制刷盘并有界等待最多 120ms，超时/退避照常查询）。
+# 微批合并与有界排空逻辑全部位于自有新文件 model/apiduo_log_visibility.go 与 OWN 的 model/log_writer.go，
+# model/log_writer.go 与 model/clickhouse_log_strict.go 为 OWN 文件，不计入上游合并面。
+# 2027-01-01 P0-a ratio_sync 凭据外带与 SSRF 修复，合并 P1-3 后最终预算（P1-3 后基线 498/2456/28617/8964 -> 500/2458/28634/8964）：
+# 增量全部为 P0-a：files +2 / blocks +2 / added +17 / deleted +0。
 # 1) controller/ratio_sync.go（+1 块 / +13 行，原文件 0 块 -> 1 块 <= 3，0 删除上游行）：在 client 构造后、goroutine 启动前接入
 #    guardRatioSyncBeforeFetch（拦截 PAT、钉死 openrouter 凭据目标为库存储 BaseURL、替换为带对端 IP 校验的 SSRF Dialer 与同源重定向策略）。
 #    不能挪到路由新文件重写 handler：ratio_sync.go 内有 450 行私有解析与差异计算逻辑，整段复制会制造双倍分叉面。
@@ -1893,14 +1899,5 @@ deleted	8963
 # 全部防护实现、PAT 路由规则与专项攻防测试均落在自有新文件（controller/apiduo_ratio_sync_guard.go、middleware/apiduo_ratio_sync_routes.go）。
 files	500
 blocks	2458
-added	28632
-deleted	8964
-# 2027-01-01 P1-3 扣费日志可见性窗口（files/blocks/deleted 不变，added 28615 -> 28617 [+2]）：
-# 在 controller/log.go 的 GetAllLogs 与 GetUserLogs 既有 APIDUO:log-safety 块内各加 1 行调用
-# model.FlushConsumeLogsForRead（TryLock 探测在途队列，触发一次非强制刷盘并有界等待最多 120ms，超时/退避照常查询）。
-# 微批合并与有界排空逻辑全部位于自有新文件 model/apiduo_log_visibility.go 与 OWN 的 model/log_writer.go，
-# model/log_writer.go 与 model/clickhouse_log_strict.go 为 OWN 文件，不计入上游合并面。
-files	498
-blocks	2456
-added	28617
+added	28634
 deleted	8964
