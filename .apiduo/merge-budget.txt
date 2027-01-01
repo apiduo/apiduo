@@ -1901,3 +1901,15 @@ files	500
 blocks	2458
 added	28634
 deleted	8964
+# 2027-01-01 P0-b/c/d 安全对抗升级（基线 500/2458/28634/8964 -> 502/2462/28683/8967）：files +2 / blocks +4 / added +49 / deleted +3。
+# 核心原则：middleware/auth.go(13 块)、router/api-router.go(15 块) 等上游文件已超 3 块，严格遵守「不允许再往上加块」规则，零新增块。
+# 具体改动：
+# 1) middleware/i18n.go（0->1 块，+4/-1 行）：在全局 I18n 链挂载 SecurityIngressGuard，使 P0-b 防刷与 P0-c 拦截在所有 TokenAuth/路由之前生效。
+# 2) middleware/turnstile-check.go（0->2 块，+18/-3 行）：P0-d Turnstile hostname 校验（防跨站 token 重放）与 Header/JSON token 读取块，位于上游 Turnstile 读写收口处不可替代。
+# 3) web/src/lib/http-client.ts（1->2 块，+28/-0 行）：在统一 axios 请求拦截器内把 turnstile query 转为 X-Turnstile-Token Header，避免 token 进 nginx access log。
+# 其余防护实现与测试全部在 OWN 文件（model/apiduo_token_negative_cache*.go、controller/apiduo_uptime_guard*.go、
+# middleware/apiduo_security_ingress*.go、middleware/apiduo_turnstile_guard*.go）或 OWN 上游豁免文件 model/apiduo_token_state.go 中，不计上游合并面。
+files	502
+blocks	2462
+added	28683
+deleted	8967

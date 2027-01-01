@@ -27,7 +27,12 @@ func TurnstileCheck() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		token := strings.TrimSpace(c.Query("turnstile"))
+		// APIDUO:turnstile-guard:BEGIN
+		// P0-d: read from X-Turnstile-Token header, JSON body, or scrubbed query.
+		StripTurnstileQueryParam(c)
+		token := extractTurnstileTokenFromRequest(c)
+		c.Set(turnstileActiveSecretContextKey, secret)
+		// APIDUO:turnstile-guard:END
 		if token == "" {
 			common.ApiErrorT(c, "Turnstile token is empty")
 			c.Abort()
@@ -67,8 +72,18 @@ func verifyTurnstile(c *gin.Context, secret, token string) bool {
 		common.SysError(common.LogText("Turnstile verification returned HTTP %d", resp.StatusCode))
 		return false
 	}
+	// APIDUO:turnstile-hostname:BEGIN
+	// P0-d: validate hostname returned by Cloudflare to block cross-site token replay.
 	var result struct {
-		Success bool `json:"success"`
+		Success  bool   `json:"success"`
+		Hostname string `json:"hostname"`
 	}
-	return common.DecodeJsonBody(io.LimitReader(resp.Body, 64<<10), &result) == nil && result.Success
+	if common.DecodeJsonBody(io.LimitReader(resp.Body, 64<<10), &result) != nil || !result.Success {
+		return false
+	}
+	if strings.TrimSpace(result.Hostname) != "" {
+		return turnstileHostnameAllowed(c, result.Hostname)
+	}
+	return isTurnstileTestSecret(secret)
+	// APIDUO:turnstile-hostname:END
 }

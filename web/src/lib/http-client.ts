@@ -142,6 +142,34 @@ api.interceptors.response.use(
 )
 
 api.interceptors.request.use(async (config) => {
+  // APIDUO:turnstile-header:BEGIN
+  // P0-d: move Turnstile token out of the URL query (which nginx access logs record)
+  // into X-Turnstile-Token header while leaving caller-level config untouched.
+  if (config.params && typeof config.params === 'object' && !(config.params instanceof URLSearchParams)) {
+    const params = { ...(config.params as Record<string, unknown>) }
+    if (typeof params.turnstile === 'string' && params.turnstile) {
+      config.headers.set('X-Turnstile-Token', params.turnstile)
+      delete params.turnstile
+      config.params = params
+    }
+  }
+  if (config.url && config.url.includes('turnstile=')) {
+    try {
+      const u = new URL(config.url, 'https://local.invalid')
+      const tParam = u.searchParams.get('turnstile')
+      if (tParam) {
+        config.headers.set('X-Turnstile-Token', tParam)
+        u.searchParams.delete('turnstile')
+        const cleanSearch = u.searchParams.toString()
+        config.url = config.url.startsWith('/')
+          ? u.pathname + (cleanSearch ? `?${cleanSearch}` : '') + u.hash
+          : u.toString()
+      }
+    } catch {
+      /* leave URL untouched on parse failure */
+    }
+  }
+  // APIDUO:turnstile-header:END
   if (config.singleUseAuthorization || config.headers.has('X-Security-Proof')) {
     // Refresh before spending a proof/flow, never by replaying its request.
     config.skipAuthRefresh = true

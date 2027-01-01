@@ -502,6 +502,15 @@ func readLiveToken(key string, fromDB bool) (*Token, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	before := tokenMutationSequence.Load()
+	// APIDUO:token-neg-cache:BEGIN
+	negCacheOn := !fromDB && tokenNegativeCacheEnabled()
+	if negCacheOn {
+		registerTokenNegativeCacheHooks(DB)
+	}
+	if negCacheOn && negCacheGet(ctx, key) {
+		return nil, errTokenNegativeCached
+	}
+	// APIDUO:token-neg-cache:END
 	var candidate *Token
 	if !fromDB && common.RedisEnabled {
 		candidate, _ = cacheGetTokenByKey(key)
@@ -514,8 +523,18 @@ func readLiveToken(key string, fromDB bool) (*Token, error) {
 			q = q.Select("id")
 		}
 		if err := q.Where(commonKeyCol+" = ?", key).Take(candidate).Error; err != nil {
+			// APIDUO:token-neg-cache:BEGIN
+			if negCacheOn && isRecordNotFoundErr(err) {
+				negCacheAdd(key)
+			}
+			// APIDUO:token-neg-cache:END
 			return nil, err
 		}
+		// APIDUO:token-neg-cache:BEGIN
+		if negCacheOn {
+			negCacheClearKey(key)
+		}
+		// APIDUO:token-neg-cache:END
 	}
 	id := candidate.Id
 	guard := tokenStateLock(id)
