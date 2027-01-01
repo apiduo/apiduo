@@ -3,7 +3,7 @@
 > 日期：2027-01-02
 > BFF 仓库：`/Users/macstudio/Desktop/wb/apiduo-studio`（本地 `main`，无远端 remote）
 > 基线：`06165e9`（第 1 批 P0 修复合并点）→ 当前本地 `main` 合并提交 **`5b7944a`**（分支 6 个提交，已合入并清理 worktree）
-> **上线状态：仅合入本地代码并跑完测试，未向 ai-prod 任何容器部署。生产仍运行 `2fcb457`。**
+> **上线状态：已于 2027-01-02 02:05–02:09 滚动上线全部 11 个 BFF 站（版本 SHA `5b7944aaa38bc301c4b045d22fa8b0a3c32731fa`），线上验收全部通过。**
 > 配套接入手册（在 BFF 仓库内）：`docs/SITE_MANIFEST_SOP.md`
 
 ---

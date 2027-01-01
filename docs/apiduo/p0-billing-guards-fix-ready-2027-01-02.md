@@ -3,7 +3,7 @@
 > 日期：2027-01-02
 > BFF 仓库：`/Users/macstudio/Desktop/wb/apiduo-studio`（本地 `main`，无远端 remote）
 > 基线：`2fcb457` → 本地 `main` 合并提交 `06165e9`（分支 `fix/p0-billing-and-capability-guards` 4 个提交，已合入并回收 worktree）
-> **上线状态：仅合入本地代码与跑完测试，未向 ai-prod 任何容器部署。生产仍运行 `2fcb457`。**
+> **上线状态：已于 2027-01-02 02:05–02:09 随合并提交 `5b7944a` 滚动上线全部 11 个 BFF 站，线上验收全部通过。**
 
 ---
 
