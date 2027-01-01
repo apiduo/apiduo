@@ -1867,3 +1867,12 @@ files	496
 blocks	2452
 added	28554
 deleted	8963
+# 2027-01-01 合并上线 P0-2 信任额度令牌保证金隔离（feat/token-trust-quota-isolation）预算认账（基于 origin/main 496/2452/28555/8963）：
+# 实测 496/2453/28585/8964：files(+0)、deleted(+1)、blocks(+1)、added(+30)，全部位于上游既有文件的 APIDUO 标记块内：
+# 1) blocks +1 / added +5：service/tiered_settle.go 新增 token-hold-group-retry 块（分组倍率变化时按令牌保证金口径同步补正令牌腿，既有块已满 3 块上限无法并入）；
+# 2) 其余 added/deleted：service/billing_session.go（令牌腿独立 baseQuota 预扣，钱包腿仍按 effectiveQuota）与 service/billing.go（接口签名透传），均在既有 APIDUO 块内。
+# 核心业务逻辑均在 OWN 文件（service/apiduo_token_reserve.go、model/apiduo_token_state.go 状态恢复等）与 opt1/opt3/opt4 中完成。
+files	496
+blocks	2453
+added	28585
+deleted	8964
