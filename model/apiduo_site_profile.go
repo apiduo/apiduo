@@ -902,6 +902,9 @@ func validateHostUniquenessTx(tx *gorm.DB, excludeSiteId int, doc SiteProfileDoc
 
 // CreateSiteProfileDraft creates a new site draft from defaults (or from an existing site's config clone).
 func CreateSiteProfileDraft(ctx context.Context, siteKey, ecosystem, host, cloneFrom, actor string) (*SiteProfile, SiteProfileDoc, error) {
+	if IsTokenPlanNotifyScope(siteKey) {
+		return nil, SiteProfileDoc{}, ErrTokenPlanNotifyOnly
+	}
 	siteDraftMu.Lock()
 	defer siteDraftMu.Unlock()
 

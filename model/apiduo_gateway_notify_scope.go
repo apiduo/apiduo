@@ -21,6 +21,21 @@ func IsTokenPlanNotifyScope(siteKey string) bool {
 	return strings.EqualFold(strings.TrimSpace(siteKey), TokenPlanNotifySiteKey)
 }
 
+// NormalizeNotifyScopeSiteKey canonicalizes gateway-surface notification scope keys so that
+// DB reads/writes for site notify configs, user remind preferences and reminder claims never split
+// across casing variants (e.g. "TokenPlan" vs "tokenplan") on case-sensitive collations.
+func NormalizeNotifyScopeSiteKey(siteKey string) string {
+	scope := strings.TrimSpace(siteKey)
+	if IsTokenPlanNotifyScope(scope) {
+		return TokenPlanNotifySiteKey
+	}
+	return scope
+}
+
+// ErrTokenPlanNotifyOnly is returned when a caller attempts to create, draft, publish or bind
+// plans on the reserved Token Plan notification-only scope key.
+var ErrTokenPlanNotifyOnly = errors.New("Token Plan gateway surface only supports notification configuration (notify-config / remind endpoints); plans and billing mode cannot be bound by a site profile")
+
 // defaultGatewaySurfaceNotifyConfig disables scheduled reminders by default for the static Token Plan
 // facade so an upgrade never silently starts messaging existing subscribers. Operators enable it
 // explicitly in Site Matrix -> Notification Config.

@@ -129,7 +129,7 @@ func TestSiteNotifySMSHandler(c *gin.Context) {
 
 // GetUserSiteRemindPref GET /api/apiduo/coding-plan/remind-pref?site_key=...
 func GetUserSiteRemindPref(c *gin.Context) {
-	siteKey := strings.TrimSpace(c.Query("site_key"))
+	siteKey := model.NormalizeNotifyScopeSiteKey(c.Query("site_key"))
 	if siteKey == "" {
 		if doc := model.FindPublishedSiteByHost(c.Request.Host); doc != nil {
 			siteKey = doc.SiteKey
@@ -137,6 +137,7 @@ func GetUserSiteRemindPref(c *gin.Context) {
 			siteKey = model.TokenPlanNotifySiteKey
 		}
 	}
+	siteKey = model.NormalizeNotifyScopeSiteKey(siteKey)
 	disabled := model.IsUserSiteRemindDisabled(c.GetInt("id"), siteKey)
 	common.ApiSuccess(c, gin.H{"site_key": siteKey, "remind_enabled": !disabled})
 }
@@ -151,7 +152,7 @@ func PutUserSiteRemindPref(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	siteKey := strings.TrimSpace(req.SiteKey)
+	siteKey := model.NormalizeNotifyScopeSiteKey(req.SiteKey)
 	if siteKey == "" {
 		if doc := model.FindPublishedSiteByHost(c.Request.Host); doc != nil {
 			siteKey = doc.SiteKey
@@ -163,9 +164,7 @@ func PutUserSiteRemindPref(c *gin.Context) {
 		common.ApiErrorT(c, "site_key required")
 		return
 	}
-	if model.IsTokenPlanNotifyScope(siteKey) {
-		siteKey = model.TokenPlanNotifySiteKey
-	}
+	siteKey = model.NormalizeNotifyScopeSiteKey(siteKey)
 	if err := model.SetUserSiteRemindDisabled(c.GetInt("id"), siteKey, !*req.RemindEnabled); err != nil {
 		common.ApiErrorT(c, "Failed to update reminder preference")
 		return

@@ -309,7 +309,7 @@ func ExpiryStageBit(daysIndex int, thresholdDays int) int {
 
 // LoadSiteNotifyConfig returns site config (never nil; defaults applied when row missing).
 func LoadSiteNotifyConfig(siteKey string) *SiteNotifyConfig {
-	siteKey = strings.TrimSpace(siteKey)
+	siteKey = NormalizeNotifyScopeSiteKey(siteKey)
 	if siteKey == "" || DB == nil {
 		return defaultSiteNotifyConfig(siteKey)
 	}
@@ -350,7 +350,7 @@ func GetSiteNotifyConfigPublic(siteKey string) *PublicSiteNotifyConfig {
 var ErrSiteNotifyRevisionConflict = errors.New("site notify config revision conflict")
 
 func SaveSiteNotifyConfig(siteKey string, patch SiteNotifyConfigPatch) (*PublicSiteNotifyConfig, error) {
-	siteKey = strings.TrimSpace(siteKey)
+	siteKey = NormalizeNotifyScopeSiteKey(siteKey)
 	if siteKey == "" {
 		return nil, errors.New("site_key required")
 	}
@@ -657,7 +657,8 @@ func EnsureSiteUserRemindPrefTables() error {
 }
 
 func IsUserSiteRemindDisabled(userId int, siteKey string) bool {
-	if userId <= 0 || strings.TrimSpace(siteKey) == "" || DB == nil {
+	siteKey = NormalizeNotifyScopeSiteKey(siteKey)
+	if userId <= 0 || siteKey == "" || DB == nil {
 		return false
 	}
 	if err := EnsureSiteUserRemindPrefTables(); err != nil {
@@ -671,7 +672,7 @@ func IsUserSiteRemindDisabled(userId int, siteKey string) bool {
 }
 
 func SetUserSiteRemindDisabled(userId int, siteKey string, disabled bool) error {
-	siteKey = strings.TrimSpace(siteKey)
+	siteKey = NormalizeNotifyScopeSiteKey(siteKey)
 	if userId <= 0 || siteKey == "" {
 		return errors.New("invalid user or site_key")
 	}
@@ -687,6 +688,7 @@ func SetUserSiteRemindDisabled(userId int, siteKey string, disabled bool) error 
 
 // UserRemindDisabledSet batch-loads disabled user_ids for a set of users on a site.
 func UserRemindDisabledSet(siteKey string, userIds []int) map[int]bool {
+	siteKey = NormalizeNotifyScopeSiteKey(siteKey)
 	out := map[int]bool{}
 	if len(userIds) == 0 || siteKey == "" || DB == nil {
 		return out
