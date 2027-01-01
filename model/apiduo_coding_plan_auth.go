@@ -119,5 +119,8 @@ func resolveSitePoolContextForToken(token *CodingPlanToken, now int64, bound Use
 	}
 	out := chosen
 	mergeSitePoolModelLists(&out, active)
+	// Keep a request-scoped copy of active pools so downstream pricing in this same HTTP request
+	// reuses them instead of issuing another active-pool SELECT (never cached across requests).
+	out.CachedSitePools = append([]UserSubscription(nil), active...)
 	return &out
 }

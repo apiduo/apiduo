@@ -234,6 +234,9 @@ type SubscriptionPlan struct {
 	SiteKey            string `json:"site_key" gorm:"type:varchar(64);default:''"`
 	EntitlementVersion int    `json:"entitlement_version" gorm:"not null;default:0"`
 	SalePriceFen       int64  `json:"sale_price_fen" gorm:"not null;default:0"`
+	// Site credit pool typing on main table ("" = non-site main plan; otherwise subscription/yearly/topup).
+	PoolKind   string `json:"pool_kind" gorm:"type:varchar(32);not null;default:''"`
+	WindowMode string `json:"window_mode" gorm:"type:varchar(24);not null;default:''"`
 	// APIDUO:coding-plan:END
 
 	CreatedAt int64 `json:"created_at" gorm:"bigint"`
@@ -365,6 +368,11 @@ type UserSubscription struct {
 	EntitlementVersion int    `json:"entitlement_version" gorm:"not null;default:0"`
 	QuotaPerCredit     int64  `json:"quota_per_credit" gorm:"not null;default:0"`
 	CodingModelRates   string `json:"coding_model_rates" gorm:"type:text"` // 购买时冻结的模型积分单价快照 JSON
+	// Site credit pool typing on main table ("" = non-site; otherwise subscription/yearly/topup).
+	PoolKind   string `json:"pool_kind" gorm:"type:varchar(32);not null;default:''"`
+	WindowMode string `json:"window_mode" gorm:"type:varchar(24);not null;default:''"`
+	// Request-scoped cache of active pools for the same site (never persisted, never cross-request cached).
+	CachedSitePools []UserSubscription `json:"-" gorm:"-"`
 	// APIDUO:coding-plan:END
 
 	CreatedAt int64 `json:"created_at" gorm:"bigint"`
@@ -706,6 +714,8 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		EntitlementVersion:         plan.EntitlementVersion,
 		QuotaPerCredit:             siteQuotaPerCreditForPlan(plan.SiteKey),
 		CodingModelRates:           snapshotModelRatesForPlanJSON(plan),
+		PoolKind:                   poolKindForNewSubscription(plan),
+		WindowMode:                 windowModeForNewSubscription(plan),
 		// APIDUO:coding-plan:END
 	}
 	if err := tx.Create(sub).Error; err != nil {
@@ -768,6 +778,8 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		if !plan.Enabled {
 			// still allow completion for already purchased orders
 		}
+		// 将订单 ID/流水号写入上下文，供积分池发放事件表记录精确来源。
+		tx = contextWithSitePoolOrder(tx, order.Id, order.TradeNo)
 		/* APIDUO:order-plan-snapshot:END */
 		// 锁定用户行：并发完成同一用户的不同订单（包括多实例部署下）时，
 		// 使 CreateUserSubscriptionFromPlanTx 的 MaxPurchasePerUser 检查按用户串行。
