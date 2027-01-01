@@ -26,6 +26,9 @@ func siteAdminError(c *gin.Context, err error) {
 	code := "SITE_INVALID_REQUEST"
 	data := gin.H{}
 	switch {
+	case errors.Is(err, model.ErrTokenPlanNotifyOnly):
+		status = http.StatusBadRequest
+		code = "TOKENPLAN_NOTIFY_ONLY"
 	case errors.Is(err, model.ErrSiteProfileVersionConflict):
 		status = http.StatusConflict
 		code = "SITE_REVISION_CONFLICT"
@@ -78,7 +81,15 @@ func AdminListSiteProfiles(c *gin.Context) {
 	}
 	// Static Token Plan facade (APIDUO_CODING_HOSTS) is managed by env/surface, never a credit site profile;
 	// surface it in Site Matrix as a notify-only entry so operators can configure its expiry reminders.
-	items = append(items, model.ListNotifySiteSummaries()...)
+	// Defensive filter: reserved site_key='tokenplan' is served only as the virtual notification entry.
+	filtered := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		if sk, _ := item["site_key"].(string); model.IsTokenPlanNotifyScope(sk) {
+			continue
+		}
+		filtered = append(filtered, item)
+	}
+	items = append(filtered, model.ListNotifySiteSummaries()...)
 	common.ApiSuccess(c, items)
 }
 
@@ -96,6 +107,10 @@ func AdminCreateSiteProfile(c *gin.Context) {
 		return
 	}
 	req.SiteKey = strings.ToLower(strings.TrimSpace(req.SiteKey))
+	if model.IsTokenPlanNotifyScope(req.SiteKey) {
+		common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrTokenPlanNotifyOnly, gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
+		return
+	}
 	if req.Ecosystem == "" {
 		req.Ecosystem = model.EcosystemWorkBuddy
 	}
@@ -110,6 +125,27 @@ func AdminCreateSiteProfile(c *gin.Context) {
 }
 
 func AdminGetSiteProfile(c *gin.Context) {
+	if model.IsTokenPlanNotifyScope(c.Param("site_key")) {
+		draft := model.SiteProfileDoc{}
+		if items := model.ListNotifySiteSummaries(); len(items) > 0 {
+			if d, ok := items[0]["draft"].(model.SiteProfileDoc); ok {
+				draft = d
+			}
+		}
+		common.ApiSuccess(c, gin.H{
+			"id":            0,
+			"site_key":      model.TokenPlanNotifySiteKey,
+			"enabled":       true,
+			"lock_revision": 0,
+			"live_version":  0,
+			"kind":          "gateway_surface",
+			"notify_only":   true,
+			"draft":         draft,
+			"live":          nil,
+			"revisions":     []model.SiteProfileRevision{},
+		})
+		return
+	}
 	siteKey := c.Param("site_key")
 	p, err := model.GetSiteProfileByKey(c.Request.Context(), siteKey)
 	if err != nil || p == nil {
@@ -150,7 +186,7 @@ type saveSiteDraftRequest struct {
 
 func AdminSaveSiteProfileDraft(c *gin.Context) {
 	if model.IsTokenPlanNotifyScope(c.Param("site_key")) {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("Token Plan gateway surface only supports notification configuration (notify-config / remind endpoints); plans and billing mode cannot be bound by a site profile"), gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
+		common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrTokenPlanNotifyOnly, gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
 		return
 	}
 	siteKey := c.Param("site_key")
@@ -174,7 +210,7 @@ type preflightSiteRequest struct {
 
 func AdminPreflightSiteProfile(c *gin.Context) {
 	if model.IsTokenPlanNotifyScope(c.Param("site_key")) {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("Token Plan gateway surface only supports notification configuration (notify-config / remind endpoints); plans and billing mode cannot be bound by a site profile"), gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
+		common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrTokenPlanNotifyOnly, gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
 		return
 	}
 	siteKey := c.Param("site_key")
@@ -221,7 +257,7 @@ type publishSiteRequest struct {
 
 func AdminPublishSiteProfile(c *gin.Context) {
 	if model.IsTokenPlanNotifyScope(c.Param("site_key")) {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("Token Plan gateway surface only supports notification configuration (notify-config / remind endpoints); plans and billing mode cannot be bound by a site profile"), gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
+		common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrTokenPlanNotifyOnly, gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
 		return
 	}
 	siteKey := c.Param("site_key")
@@ -265,7 +301,7 @@ type rollbackSiteRequest struct {
 
 func AdminRollbackSiteProfile(c *gin.Context) {
 	if model.IsTokenPlanNotifyScope(c.Param("site_key")) {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("Token Plan gateway surface only supports notification configuration (notify-config / remind endpoints); plans and billing mode cannot be bound by a site profile"), gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
+		common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrTokenPlanNotifyOnly, gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
 		return
 	}
 	siteKey := c.Param("site_key")
@@ -293,7 +329,7 @@ type setSiteEnabledRequest struct {
 
 func AdminSetSiteProfileEnabled(c *gin.Context) {
 	if model.IsTokenPlanNotifyScope(c.Param("site_key")) {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("Token Plan gateway surface only supports notification configuration (notify-config / remind endpoints); plans and billing mode cannot be bound by a site profile"), gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
+		common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrTokenPlanNotifyOnly, gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
 		return
 	}
 	var req setSiteEnabledRequest
@@ -334,7 +370,7 @@ type upsertSitePlanRequest struct {
 
 func AdminUpsertSitePlan(c *gin.Context) {
 	if model.IsTokenPlanNotifyScope(c.Param("site_key")) {
-		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("Token Plan gateway surface only supports notification configuration (notify-config / remind endpoints); plans and billing mode cannot be bound by a site profile"), gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
+		common.ApiErrorStatus(c, http.StatusBadRequest, model.ErrTokenPlanNotifyOnly, gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
 		return
 	}
 	siteKey := c.Param("site_key")
