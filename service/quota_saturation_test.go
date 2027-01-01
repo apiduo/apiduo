@@ -134,7 +134,9 @@ func TestPreConsumeBillingRejectsNegativeQuotaBeforeDeduction(t *testing.T) {
 	apiErr := PreConsumeBilling(c, -1, info)
 
 	require.NotNil(t, apiErr)
+	// APIDUO:site-credit-fail-closed:BEGIN
 	require.Equal(t, types.ErrorCodeModelPriceNotConfigured, apiErr.GetErrorCode())
+	// APIDUO:site-credit-fail-closed:END
 	require.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
 	require.Nil(t, info.Billing)
 }

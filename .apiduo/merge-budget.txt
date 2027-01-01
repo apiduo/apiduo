@@ -1939,6 +1939,6 @@ deleted	9000
 # （会被 remap-hardening 目录改写为 500 internal_error 诱发客户端重试）改为网关原生 ErrorCodeModelPriceNotConfigured（映射为非重试 404 客户端码）。
 # 同步在既有上游测试文件 service/quota_saturation_test.go（+1 文件 +1 块 +1 行）更新该断言。逐池选池与 fail-closed 主体全部在 OWN 文件 service/apiduo_site_pricing.go。
 files	504
-blocks	2469
-added	28725
+blocks	2470
+added	28727
 deleted	9003
