@@ -134,7 +134,7 @@ func TestPreConsumeBillingRejectsNegativeQuotaBeforeDeduction(t *testing.T) {
 	apiErr := PreConsumeBilling(c, -1, info)
 
 	require.NotNil(t, apiErr)
-	require.Equal(t, types.ErrorCodeModelPriceError, apiErr.GetErrorCode())
+	require.Equal(t, types.ErrorCodeModelPriceNotConfigured, apiErr.GetErrorCode())
 	require.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
 	require.Nil(t, info.Billing)
 }

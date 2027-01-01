@@ -33,9 +33,11 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota int, relayInfo *relaycom
 		)
 	}
 	if preConsumedQuota < 0 {
+		/* APIDUO:site-credit-fail-closed:BEGIN */
 		return types.NewErrorWithStatusCode(
-			fmt.Errorf("pre-consume quota cannot be negative: %d", preConsumedQuota),
-			types.ErrorCodeModelPriceError,
+			fmt.Errorf("site credit pricing not configured or pre-consume quota negative: %d", preConsumedQuota),
+			types.ErrorCodeModelPriceNotConfigured,
+			/* APIDUO:site-credit-fail-closed:END */
 			http.StatusBadRequest,
 			types.ErrOptionWithSkipRetry(),
 		)

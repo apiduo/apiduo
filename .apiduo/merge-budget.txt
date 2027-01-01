@@ -1933,3 +1933,12 @@ files	503
 blocks	2468
 added	28720
 deleted	9000
+
+# 2027-01-01 站点积分池计费 fail-closed 对 0.0.480 预算基线 502/2466/28720/9000 的认账增量（+2 files / +3 blocks / +5 added / +3 deleted -> 504/2469/28725/9003）：
+# 在 service/billing.go（位于既有 legacy-unmarked 块内，不占上游块数）的 PreConsumeBilling 负预扣值保护分支，把错误码从 ErrorCodeModelPriceError
+# （会被 remap-hardening 目录改写为 500 internal_error 诱发客户端重试）改为网关原生 ErrorCodeModelPriceNotConfigured（映射为非重试 404 客户端码）。
+# 同步在既有上游测试文件 service/quota_saturation_test.go（+1 文件 +1 块 +1 行）更新该断言。逐池选池与 fail-closed 主体全部在 OWN 文件 service/apiduo_site_pricing.go。
+files	504
+blocks	2469
+added	28725
+deleted	9003
