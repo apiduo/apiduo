@@ -121,13 +121,16 @@ export function Hero(props: HeroProps) {
           >
             {props.isAuthenticated ? (
               <>
+                {/* APIDUO:hero-cta:BEGIN */}
+                {/* 顶栏已有「控制台」(/dashboard)，登录态首屏主按钮不再重复跳 /dashboard，直达高频操作「API 密钥」 */}
                 <Button
                   className='group h-11 rounded-lg px-5 text-sm font-medium'
-                  render={<Link to='/dashboard' />}
+                  render={<Link to='/keys' />}
                 >
-                  {t('Go to Dashboard')}
+                  {t('API Keys')}
                   <ArrowRight className='ml-1.5 size-4 transition-transform duration-200 group-hover:translate-x-0.5' />
                 </Button>
+                {/* APIDUO:hero-cta:END */}
                 {renderDocsButton()}
               </>
             ) : (

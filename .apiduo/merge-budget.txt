@@ -1922,7 +1922,14 @@ deleted	8967
 # 在 ExchangeToken 与 GetUserInfo 的 client.Do(req) 处改调 doProtectedOAuthHTTPRequest(&client, req)，补齐 token 交换与 userinfo 拉取阶段的 SSRF 与跨源 307 防泄密。
 # P0-f 信任锚二次验证（service/middleware/controller/router/前端 bridge 全在 OWN 新文件 + OWN layout 文件挂载，0 上游合并面）；
 # P0-g 未知 Key 单 IP 速率收紧与全局未知 Key 令牌桶在 OWN 文件 middleware/apiduo_security_ingress.go 内。
-files	502
-blocks	2466
-added	28702
-deleted	8971
+# 2027-01-01 下午（第 3 项落地页按钮清理）：
+# 1) web/src/features/home/components/sections/hero.tsx（新增 1 块，<=3 块上限）：
+#    登录态首屏主按钮由 /dashboard（与顶栏「控制台」重复）改为直达「API 密钥」/keys。
+# 2) web/src/components/layout/components/public-header.tsx（未新增块，仅替换原有未包块的上游 JSX 块）：
+#    移动端抽屉顶部导航已含 /dashboard 时不再重复渲染底部大号「前往仪表板」（关闭顶部控制台项时仍保留兜底）；
+#    替代 0.0.478 在 apiduo-appearance.css 中的纯 CSS display:none 方案（CSS 已还原）。
+#    因把上游原生 JSX 包进标记块，按 blame 归属将原 7 行上游 JSX 计入 deleted（+29 全部来自这次块包裹），真实代码净增量约 +18 行。
+files	503
+blocks	2468
+added	28720
+deleted	9000
