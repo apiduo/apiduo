@@ -44,6 +44,7 @@ python3 "$SKILL_DIR/scripts/invoke.py" get-contract --model <模型名> --operat
 - `enum` 非空且 `enum_open != true`：只能传枚举里的值；
 - `enum_open == true`：可传 `enum` 预设档位，或符合 `pattern` 的自定义值（如 `"2048x2048"`）；
 - `conditional` 中的参数（如 `temperature`、`top_p`）只在部分渠道生效，非必要不传；代码已内置一次「上游 400 自动剥离 `conditional` 可选参数重试」兜底。
+- **区分契约 `source`**：`source == "contract"` 是运营显式为该模型保存收紧后的契约（上限就是该模型真实配置上限）；`source == "template"` 来自协议模板默认值——其中的通用数值上限（例如部分模型 `max_tokens` 显示为 `1073741823`）只是模板防非法值的上限，**不代表该模型真能输出这么多 token**，给用户设置 `max_tokens` 时应按模型常识设合理值（如几百到几千）。
 
 ### 第 3 步：执行调用（优先用专用子命令，未覆盖的能力用 `call`）
 
@@ -108,7 +109,8 @@ python3 "$SKILL_DIR/scripts/invoke.py" call --model <模型名> --op responses.c
   - 视频：`urls`（`content.video_url` 等提取出的视频链接）与 `task_id`；
   - 文本对话：`text`（提取好的助手回复文本）以及 `raw`（已去掉超长 base64 的原始响应）；
   - 语音/文件产物：`files` 数组里每项含 `path`（已保存到本地的文件绝对路径）、`bytes`、`format`。
-- 失败：`{"ok": false, "code": "<稳定错误码>", "error": "<已脱敏原因>", "detail": {...}}`。
+- 失败：`{"ok": false, "code": "<稳定错误码>", "error": "<已脱敏原因>", "detail": {...}}`（所有 `ok:false` 的输出都保证带 `code` 和 `error`）。
+- `--dry-run` 预演：返回 `"dry_run": true`；通过时 `"ok": true` 退出码 `0`（含 `method`/`url`/`body`/`issues:[]`）；拦截时 `"ok": false` 退出码 `4`，同时给出 `code:"CONTRACT_VALIDATION_FAILED"`、`error`，非法明细同时位于顶层 `issues` 与 `detail.issues`（方便直接读取）。
 
 | 退出码 / 常见 code | 含义 | 你（Agent）该怎么做 |
 |---|---|---|

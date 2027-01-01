@@ -200,8 +200,9 @@ def _dry_run_plan(runner: InvocationRunner, model: str, op_name: str, params: di
     body, notes = preflight_fixes(op, body)
     issues = validate_request(op, body)
     url = runner._build_url(op, model, body)
+    ok = not issues
     plan = {
-        "ok": not issues,
+        "ok": ok,
         "dry_run": True,
         "method": op.get("method") or "POST",
         "url": url,
@@ -212,6 +213,10 @@ def _dry_run_plan(runner: InvocationRunner, model: str, op_name: str, params: di
         "body": body,
         "issues": issues,
     }
+    if not ok:
+        plan["code"] = "CONTRACT_VALIDATION_FAILED"
+        plan["error"] = f"request violates model contract ({len(issues)} issue(s)) — rejected locally before any billing"
+        plan["detail"] = {"issues": issues, "params": op.get("params"), "source": op.get("source")}
     if notes:
         plan["preflight_notes"] = notes
     return plan

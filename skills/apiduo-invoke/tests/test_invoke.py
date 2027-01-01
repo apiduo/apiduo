@@ -402,5 +402,61 @@ class CatalogBehaviorTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "OPERATION_NOT_SUPPORTED")
 
 
+
+class RealTransportRetryTests(unittest.TestCase):
+    def test_real_transport_429_backs_off_and_retries(self):
+        calls = []
+        sleeps = []
+
+        t = Transport("https://fake.local", "sk-testfake00000000000000000000000001", sleep=lambda s: sleeps.append(s))
+        seq = [
+            (429, {"error": {"message": "rate limit"}}, {"Retry-After": "2"}),
+            (429, {"error": {"message": "rate limit"}}, {}),
+            (200, {"data": [{"url": "https://cdn/ok.png"}]}, {}),
+        ]
+
+        def once(method, url, data, headers, timeout):
+            calls.append(method)
+            return seq.pop(0)
+
+        t._once = once  # type: ignore
+        st, obj, _ = t.request("POST", "https://fake.local/v1/images/generations", body={"a": 1})
+        self.assertEqual(st, 200)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(sleeps), 2)
+        self.assertGreaterEqual(sleeps[0], 2.0, "first retry must honor Retry-After: 2")
+
+    def test_real_transport_429_gives_up_after_max_retries(self):
+        calls = []
+        t = Transport("https://fake.local", "sk-testfake00000000000000000000000001", sleep=lambda s: None)
+        t._once = lambda *a, **k: (calls.append(1) or (429, {"error": {"message": "rpm"}}, {}))  # type: ignore
+        st, obj, _ = t.request("POST", "https://fake.local/v1/images/generations", body={"a": 1})
+        self.assertEqual(st, 429)
+        self.assertEqual(len(calls), 4, "initial attempt + max_429_retries(3) = 4 attempts")
+
+    def test_real_transport_5xx_never_retries_post_even_when_allow_retry_true_not_passed(self):
+        calls = []
+        t = Transport("https://fake.local", "sk-testfake00000000000000000000000001", sleep=lambda s: None)
+        t._once = lambda *a, **k: (calls.append(1) or (503, {"error": {"message": "unavailable"}}, {}))  # type: ignore
+        st, obj, _ = t.request("POST", "https://fake.local/v1/images/generations", body={"a": 1})
+        self.assertEqual(st, 503)
+        self.assertEqual(len(calls), 1, "POST must never be retried on 5xx")
+
+    def test_dry_run_failure_envelope_has_code_error_and_issues(self):
+        import subprocess
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "invoke.py")
+        env = {**os.environ, "APIDUO_SK_KEY": ""}
+        p = subprocess.run(
+            [sys.executable, script, "image", "--model", "doubao-seedream-5-0-flash-260915", "--prompt", "x", "--size", "BAD_SIZE", "--dry-run"],
+            env=env, capture_output=True, text=True, timeout=30,
+        )
+        obj = json.loads(p.stdout.strip().splitlines()[-1])
+        self.assertEqual(p.returncode, 4)
+        self.assertEqual(obj["ok"], False)
+        self.assertEqual(obj["code"], "CONTRACT_VALIDATION_FAILED")
+        self.assertIn("error", obj)
+        self.assertTrue(obj["issues"] and obj["detail"]["issues"] == obj["issues"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
