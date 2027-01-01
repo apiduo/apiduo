@@ -1909,7 +1909,11 @@ deleted	8964
 # 3) web/src/lib/http-client.ts（1->2 块，+28/-0 行）：在统一 axios 请求拦截器内把 turnstile query 转为 X-Turnstile-Token Header，避免 token 进 nginx access log。
 # 其余防护实现与测试全部在 OWN 文件（model/apiduo_token_negative_cache*.go、controller/apiduo_uptime_guard*.go、
 # middleware/apiduo_security_ingress*.go、middleware/apiduo_turnstile_guard*.go）或 OWN 上游豁免文件 model/apiduo_token_state.go 中，不计上游合并面。
+# 2027-01-01 下午：公共顶栏「文档」在 docs_link 为空时不再落到不存在的站内 /docs。
+# +7 行全部在 web/src/hooks/use-top-nav-links.ts 既有 APIDUO:dynamic-nav 块内（块数、文件数、
+# 上游删除行零增长；public-header 移动端抽屉去重改在自有 apiduo-appearance.css 实现，use-top-nav-links
+# 上游原行 href:'/docs' 保留不动以免计 deleted，故仅在既有 return 块内映射一次为官方文档外链）。
 files	502
 blocks	2462
-added	28683
+added	28690
 deleted	8967

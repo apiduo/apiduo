@@ -140,7 +140,14 @@ export function useTopNavLinks(): TopNavLink[] {
   // Configured entries are appended after the built-in links, matching the
   // header's capacity assumption: the fixed set is short, configuration adds
   // to the end rather than reordering what every deployment already shows.
-  return [...links, ...customLinks]
+  // 文档入口修正：未配置 docs_link 时上游默认回退到站内 `/docs`（若无该路由会渲染空壳页），
+  // 与首页 Hero 的文档按钮统一回退到官方文档站，避免出现顶栏「文档」与首屏「文档」指向两个不同页面。
+  const normalizedLinks = links.map((link) =>
+    link.href === '/docs' && link.title === t('Docs')
+      ? { ...link, href: 'https://docs.newapi.pro', external: true }
+      : link
+  )
+  return [...normalizedLinks, ...customLinks]
   // APIDUO:dynamic-nav:END
 }
 /* APIDUO:legacy-unmarked:END */

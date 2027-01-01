@@ -20,8 +20,8 @@ import { lazy, Suspense } from 'react'
 
 import { LoadingState } from '@/components/loading-state'
 
-import { useCodingSurface } from '../lib/surface'
 import { useCurrentSiteContext } from '../lib/site-context'
+import { useCodingSurface } from '../lib/surface'
 
 const Home = lazy(() =>
   import('@/features/home').then((module) => ({ default: module.Home }))
@@ -38,21 +38,37 @@ const CreditsSiteLanding = lazy(() =>
 )
 
 /**
+ * coding 门面的落地页按站点模板分发：
+ * - 站点模板为 credits-v1：积分制独立站皮肤（薄荷绿办公风）；
+ * - 其余：原 Coding Plan 独立运营落地页。
+ * 供 `/` 与 `/coding-plan` 共用，避免积分站访问 `/coding-plan` 时渲染成深色 Token Plan 皮肤。
+ */
+export function CodingSurfaceLanding() {
+  const siteContext = useCurrentSiteContext()
+  const Page =
+    siteContext?.template_key === 'credits-v1'
+      ? CreditsSiteLanding
+      : CodingPlanLanding
+  return (
+    <Suspense fallback={<LoadingState />}>
+      <Page />
+    </Suspense>
+  )
+}
+
+/**
  * 根路径 `/` 的门面分发：
- * - coding 且站点模板为 credits-v1：积分制独立站皮肤（薄荷绿办公风）；
- * - coding：原 Coding Plan 独立运营落地页；
+ * - coding：按站点模板选择积分站皮肤或 Coding Plan 落地页；
  * - full：apiduo 全站首页（保持原状）。
  */
 export function SurfaceHome() {
   const surface = useCodingSurface()
-  const siteContext = useCurrentSiteContext()
-  let Page = Home
   if (surface === 'coding') {
-    Page = siteContext?.template_key === 'credits-v1' ? CreditsSiteLanding : CodingPlanLanding
+    return <CodingSurfaceLanding />
   }
   return (
     <Suspense fallback={<LoadingState />}>
-      <Page />
+      <Home />
     </Suspense>
   )
 }

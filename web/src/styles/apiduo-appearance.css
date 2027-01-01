@@ -432,3 +432,12 @@ html:not([data-ap-ready]) .ap-pulse {
     display: none;
   }
 }
+
+/*
+ * 公共顶栏移动端全屏抽屉去重：抽屉顶部导航 <nav> 已包含「控制台」(/dashboard) 时，
+ * 相邻底部操作区不再重复显示同指向的大号「前往仪表板」按钮。
+ * 若后台关闭了顶部导航的控制台模块（nav 中无 /dashboard），底部兜底按钮照常保留。
+ */
+#public-mobile-menu:has(nav a[href='/dashboard']) nav + div > a[href='/dashboard'] {
+  display: none;
+}

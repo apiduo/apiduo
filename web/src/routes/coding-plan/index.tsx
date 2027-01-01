@@ -19,7 +19,14 @@ For commercial licensing, please contact support@quantumnous.com
 import { createFileRoute } from '@tanstack/react-router'
 
 import { CodingPlanLanding } from '@/features/apiduo-coding-plan/landing/coding-plan-landing'
+import { CodingSurfaceLanding } from '@/features/apiduo-coding-plan/landing/surface-home'
+import { useCodingSurface } from '@/features/apiduo-coding-plan/lib/surface'
+
+function CodingPlanLandingRoute() {
+  const surface = useCodingSurface()
+  return surface === 'coding' ? <CodingSurfaceLanding /> : <CodingPlanLanding />
+}
 
 export const Route = createFileRoute('/coding-plan/')({
-  component: CodingPlanLanding,
+  component: CodingPlanLandingRoute,
 })

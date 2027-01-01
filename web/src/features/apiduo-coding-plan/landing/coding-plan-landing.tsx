@@ -37,7 +37,6 @@ import {
   Layers,
   LayoutDashboard,
   LayoutGrid,
-  LogIn,
   MessageCircleQuestion,
   MessageSquareText,
   Network,
@@ -216,7 +215,10 @@ function LandingNav(props: { consolePath: string; authenticated: boolean }) {
             </a>
           ) : (
             <>
-              <a href='/sign-in' className='cpl-nav-login'>
+              <a
+                href={`/sign-in?redirect=${encodeURIComponent(props.consolePath)}`}
+                className='cpl-nav-login'
+              >
                 {t('Sign in')}
               </a>
               <a href='#pricing' className='cpl-btn cpl-btn-solid'>
@@ -1160,17 +1162,23 @@ export function CodingPlanLanding() {
           </p>
           <PlanPriceAnchor groups={offerGroups} />
           <div className='cpl-hero-cta'>
-            <a href='#pricing' className='cpl-btn cpl-btn-solid cpl-btn-sheen'>
-              <Rocket size={16} aria-hidden='true' />
-              {t('View plans')}
-            </a>
-            <a href={ctaHref} className='cpl-btn cpl-btn-ghost'>
-              {user ? (
-                <LayoutDashboard size={16} aria-hidden='true' />
-              ) : (
-                <LogIn size={16} aria-hidden='true' />
-              )}
-              {user ? t('Open console') : t('Sign in')} →
+            {user ? (
+              <a
+                href='#pricing'
+                className='cpl-btn cpl-btn-solid cpl-btn-sheen'
+              >
+                <Rocket size={16} aria-hidden='true' />
+                {t('View plans')}
+              </a>
+            ) : (
+              <a href={ctaHref} className='cpl-btn cpl-btn-solid cpl-btn-sheen'>
+                <Sparkles size={16} aria-hidden='true' />
+                {t('Subscribe Now')} →
+              </a>
+            )}
+            <a href='#quick-start' className='cpl-btn cpl-btn-ghost'>
+              <PlugZap size={16} aria-hidden='true' />
+              {t('Quick Start')}
             </a>
           </div>
 
@@ -1480,7 +1488,7 @@ export function CodingPlanLanding() {
             <p>{t('Pick a plan, get a token and start coding in minutes.')}</p>
             <a href={ctaHref} className='cpl-btn cpl-btn-solid cpl-btn-sheen'>
               <Rocket size={16} aria-hidden='true' />
-              {t('Get started')} →
+              {user ? t('Open console') : t('Get started')} →
             </a>
           </div>
         </section>
