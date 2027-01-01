@@ -44,20 +44,20 @@ func EnsureSitePoolQuotaAdjustmentTable() error {
 
 // SitePoolAdjustSummary describes how much of a pool's total can safely be deducted.
 type SitePoolAdjustSummary struct {
-	SubscriptionId    int              `json:"subscription_id"`
-	UserId            int              `json:"user_id"`
-	SiteKey           string           `json:"site_key"`
-	PoolKind          string           `json:"pool_kind"`
-	Status            string           `json:"status"`
-	EndTime           int64            `json:"end_time"`
-	QuotaPerCredit    int64            `json:"quota_per_credit"`
-	AmountTotal       int64            `json:"amount_total"`
-	AmountUsed        int64            `json:"amount_used"`
-	InflightReserved  int64            `json:"inflight_reserved"`
-	MinSafeTotal      int64            `json:"min_safe_total"`      // floor for amount_total so in-flight settlements never fail
-	RemainingQuota    int64            `json:"remaining_quota"`     // amount_total - amount_used
-	MaxDeductible     int64            `json:"max_deductible_quota"` // amount_total - min_safe_total (clamped >= 0)
-	CancelProtected   bool             `json:"cancel_protected"`    // whole-pool invalidate needs explicit scope=entire_pool
+	SubscriptionId   int    `json:"subscription_id"`
+	UserId           int    `json:"user_id"`
+	SiteKey          string `json:"site_key"`
+	PoolKind         string `json:"pool_kind"`
+	Status           string `json:"status"`
+	EndTime          int64  `json:"end_time"`
+	QuotaPerCredit   int64  `json:"quota_per_credit"`
+	AmountTotal      int64  `json:"amount_total"`
+	AmountUsed       int64  `json:"amount_used"`
+	InflightReserved int64  `json:"inflight_reserved"`
+	MinSafeTotal     int64  `json:"min_safe_total"`       // floor for amount_total so in-flight settlements never fail
+	RemainingQuota   int64  `json:"remaining_quota"`      // amount_total - amount_used
+	MaxDeductible    int64  `json:"max_deductible_quota"` // amount_total - min_safe_total (clamped >= 0)
+	CancelProtected  bool   `json:"cancel_protected"`     // whole-pool invalidate needs explicit scope=entire_pool
 }
 
 func inflightReservedQuotaTx(tx *gorm.DB, subId int) int64 {
@@ -118,13 +118,13 @@ type SitePoolAdjustInput struct {
 	UserSubscriptionId int
 	OperatorUserId     int
 	// Either DeductCredits (>0 credits, multiplied by pool Q) or DeductQuota (raw quota >0) must be provided.
-	DeductCredits     float64
-	DeductQuota       int64
-	ExpectedTotal     *int64 // optimistic lock on current amount_total
-	IdempotencyKey    string
-	OrderId           string
-	Reason            string
-	ExpectedOperator  int
+	DeductCredits    float64
+	DeductQuota      int64
+	ExpectedTotal    *int64 // optimistic lock on current amount_total
+	IdempotencyKey   string
+	OrderId          string
+	Reason           string
+	ExpectedOperator int
 }
 
 func (in *SitePoolAdjustInput) normalizedDelta(sub *UserSubscription) (int64, error) {
@@ -180,7 +180,7 @@ func AdjustSitePoolQuota(ctx context.Context, in SitePoolAdjustInput) (*SitePool
 		if err := lockForUpdate(tx).Where("id = ?", in.UserSubscriptionId).First(&sub).Error; err != nil {
 			return err
 		}
-		pk := PoolKindOfSubscription(sub.Id)
+		pk := poolKindOfSubscriptionTx(tx, &sub)
 		if strings.TrimSpace(sub.SiteKey) == "" {
 			return errors.New("only independent site credit pools support quota adjustment")
 		}

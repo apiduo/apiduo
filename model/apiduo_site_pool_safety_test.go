@@ -79,4 +79,13 @@ func TestPoolKindOfSubscriptionAndAdjustAuditSafety(t *testing.T) {
 	var cur UserSubscription
 	require.NoError(t, DB.Where("id = ?", sub.Id).First(&cur).Error)
 	assert.EqualValues(t, 70, cur.AmountTotal)
+
+	// Boundary: pool with AmountTotal=2, AmountUsed=0 -> MaxDeductible=2; deducting 2 lands at min(2,...) then clamps to >=1 -> newTotal=1, actual delta=-1 (not -2).
+	require.NoError(t, DB.Model(&UserSubscription{}).Where("id = ?", sub.Id).Updates(map[string]any{"amount_total": 2, "amount_used": 0}).Error)
+	_, rec3, err := AdjustSitePoolQuota(context.Background(), SitePoolAdjustInput{
+		UserSubscriptionId: sub.Id, DeductQuota: 2, IdempotencyKey: "adj-safe-full-1",
+	})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, rec3.NewAmountTotal)
+	assert.EqualValues(t, -1, rec3.DeltaQuota, "audit delta_quota must reflect actual applied change (-1 when clamped to 1), not requested (-2)")
 }

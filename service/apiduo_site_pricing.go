@@ -4,11 +4,15 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"sort"
+	"strings"
+	"time"
 )
 
 // ApplySiteCreditBillingForRequest runs BEFORE NewBillingSession / Gate pre-consume for every
@@ -34,18 +38,13 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 		return preConsumedQuota
 	}
 	tokenId := c.GetInt(model.CodingPlanTokenContextKey)
-	if tokenId <= 0 || sub.CodingTeamSeats > 0 || c.GetInt(model.CodingPlanSeatContextKey) > 0 {
-		return preConsumedQuota
-	}
 
-	// Image-per-call / async task detection: only token-metered text requests get credit expression override.
 	isTokenMetered := true
-	if relayInfo.TaskRelayInfo != nil {
+	if relayInfo.TaskRelayInfo != nil || relayInfo.PriceData.UsePrice {
 		isTokenMetered = false
 	}
 	if relayInfo.Request != nil {
-		switch relayInfo.Request.(type) {
-		case *dto.ImageRequest:
+		if _, isImg := relayInfo.Request.(*dto.ImageRequest); isImg {
 			isTokenMetered = false
 		}
 	}
@@ -55,37 +54,181 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 		mult = 1.0
 	}
 
-	// Build snapshot on the current context pool first to get estimate for pool fitting.
-	modelName := relayInfo.GetBillingModelName()
-	siteSnap, serr := model.BuildSiteCreditBillingSnapshot(sub, modelName, relayInfo.GetEstimatePromptTokens(), mult)
-	estQuota := preConsumedQuota
-	if isTokenMetered && serr == nil && siteSnap != nil {
-		estQuota = siteSnap.EstimatedQuotaAfterGroup
-	} else if estQuota <= 0 {
-		// For image / task requests where preConsumedQuota may not yet reflect the final estimate,
-		// pass 0 so pool selection picks the highest-priority pool with positive remaining balance.
-		estQuota = 0
+	// Snapshot builder on a specific pool for the current model (using that pool's OWN frozen rates).
+	snapForPool := func(pool *model.UserSubscription) *billingexpr.BillingSnapshot {
+		if pool == nil || strings.TrimSpace(pool.CodingModelRates) == "" || len(pool.SubscriptionRates()) == 0 {
+			return nil
+		}
+		modelName := relayInfo.GetBillingModelName()
+		snap, bErr := model.BuildSiteCreditBillingSnapshot(pool, modelName, relayInfo.GetEstimatePromptTokens(), mult)
+		if (bErr != nil || snap == nil) && relayInfo.OriginModelName != "" && relayInfo.OriginModelName != modelName {
+			snap, bErr = model.BuildSiteCreditBillingSnapshot(pool, relayInfo.OriginModelName, relayInfo.GetEstimatePromptTokens(), mult)
+		}
+		if bErr != nil || snap == nil || snap.EstimatedBillingUnit == billingexpr.BillingUnitRequest {
+			return nil
+		}
+		return snap
 	}
 
-	// FEFO-by-pool-type routing across the user's personal site pools (subscription -> yearly -> topup).
-	// When a BillingSession already exists (channel retry), stay on its pool so incremental reserves settle on it.
-	var chosen *model.UserSubscription
-	if relayInfo.Billing != nil {
-		chosen = sub
-	} else {
-		tok := model.CodingPlanToken{Id: tokenId, UserId: relayInfo.UserId, UserSubscriptionId: sub.Id}
-		if err := model.DB.Select("id", "user_id", "user_subscription_id", "seat_id").Where("id = ? AND user_id = ?", tokenId, relayInfo.UserId).First(&tok).Error; err == nil {
-			if tok.SeatId > 0 {
-				return preConsumedQuota
-			}
-		}
-		chosen = model.ResolveSiteCreditPoolForToken(&tok, sub, modelName, estQuota)
-		if chosen == nil {
-			chosen = sub
+	// Seat-bound or team subscriptions never hop pools: keep bound pool, but still validate its own rates.
+	isSeatBound := sub.CodingTeamSeats > 0 || c.GetInt(model.CodingPlanSeatContextKey) > 0
+	var tok model.CodingPlanToken
+	if !isSeatBound && tokenId > 0 {
+		tok.Id = tokenId
+		err := model.DB.Select("id", "seat_id").Where("id = ? AND user_id = ?", tokenId, relayInfo.UserId).First(&tok).Error
+		if err == nil && tok.SeatId > 0 {
+			isSeatBound = true
 		}
 	}
+
+	if !isTokenMetered {
+		// Per-call / per-image / async requests keep catalog pricing; only choose which pool pays.
+		chosen := sub
+		if !isSeatBound && relayInfo.Billing == nil {
+			pools, ok := loadActivePersonalPools(relayInfo.UserId, sub.SiteKey)
+			if ok && len(pools) > 0 {
+				chosen = selectPoolByBalance(pools, 0, nil)
+			}
+		}
+		applyChosenPoolContext(c, relayInfo, chosen, nil)
+		return preConsumedQuota
+	}
+
+	// Token-metered: if an existing BillingSession is already bound (channel retry), price with bound pool only.
+	if relayInfo.Billing != nil || isSeatBound {
+		chosen := sub
+		// Never trust a blended context object for pricing: load the real pool row by Id.
+		var realRow model.UserSubscription
+		err := model.DB.Where("id = ?", chosen.Id).First(&realRow).Error
+		if err != nil {
+			return -1
+		}
+		chosen = &realRow
+		snap := snapForPool(chosen)
+		if snap == nil {
+			return -1
+		}
+		applyChosenPoolContext(c, relayInfo, chosen, snap)
+		return snap.EstimatedQuotaAfterGroup
+	}
+
+	pools, ok := loadActivePersonalPools(relayInfo.UserId, sub.SiteKey)
+	if !ok {
+		// Never fall back to a potentially blended context pool when DB lookup failed.
+		return -1
+	}
+	ordered := orderPoolsByPriorityForPricing(pools)
+
+	type candidate struct {
+		pool *model.UserSubscription
+		snap *billingexpr.BillingSnapshot
+	}
+	var withCredit []candidate
+	for i := range ordered {
+		p := &ordered[i]
+		rem := p.AmountTotal - p.AmountUsed
+		if rem <= 0 {
+			continue
+		}
+		snap := snapForPool(p)
+		if snap == nil {
+			continue
+		}
+		withCredit = append(withCredit, candidate{pool: p, snap: snap})
+	}
+
+	var chosen *model.UserSubscription
+	var chosenSnap *billingexpr.BillingSnapshot
+	// Pass 1: highest-priority pool that can cover its own estimated cost AND allows the model.
+	for _, cand := range withCredit {
+		rem := cand.pool.AmountTotal - cand.pool.AmountUsed
+		if rem >= int64(cand.snap.EstimatedQuotaAfterGroup) && model.SitePoolAllowsModelPublic(cand.pool, relayInfo.OriginModelName) {
+			chosen, chosenSnap = cand.pool, cand.snap
+			break
+		}
+	}
+	// Pass 2: if none fully covers, pick the highest-priority pool with positive balance that has a valid rate
+	// for this model (partial consumption from higher-priority pool first, consistent with prior rule).
+	if chosen == nil {
+		for _, cand := range withCredit {
+			if model.SitePoolAllowsModelPublic(cand.pool, relayInfo.OriginModelName) {
+				chosen, chosenSnap = cand.pool, cand.snap
+				break
+			}
+		}
+	}
+	if chosen == nil {
+		// No pool has a valid rate for this model: fail closed (400 ModelPriceError via preConsumedQuota < 0).
+		return -1
+	}
+	applyChosenPoolContext(c, relayInfo, chosen, chosenSnap)
+	return chosenSnap.EstimatedQuotaAfterGroup
+}
+
+func loadActivePersonalPools(userId int, siteKey string) ([]model.UserSubscription, bool) {
+	if model.DB == nil || userId <= 0 || strings.TrimSpace(siteKey) == "" {
+		return nil, false
+	}
+	now := time.Now().Unix()
+	var pools []model.UserSubscription
+	if err := model.DB.Where("user_id = ? AND site_key = ? AND coding_enabled = ? AND status = ? AND end_time > ? AND coding_team_seats = 0",
+		userId, siteKey, true, "active", now).
+		Order("end_time asc, id asc").Find(&pools).Error; err != nil {
+		return nil, false
+	}
+	return pools, true
+}
+
+func poolPriorityRank(kind string) int {
+	switch kind {
+	case model.CreditPoolKindSubscription:
+		return 0
+	case model.CreditPoolKindYearly:
+		return 1
+	case model.CreditPoolKindTopup:
+		return 2
+	default:
+		return 3
+	}
+}
+
+func orderPoolsByPriorityForPricing(pools []model.UserSubscription) []model.UserSubscription {
+	sorted := append([]model.UserSubscription(nil), pools...)
+	kinds := model.PoolKindsForUserSubscriptions(sorted)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		ri, rj := poolPriorityRank(kinds[sorted[i].Id]), poolPriorityRank(kinds[sorted[j].Id])
+		if ri != rj {
+			return ri < rj
+		}
+		if sorted[i].EndTime != sorted[j].EndTime {
+			return sorted[i].EndTime < sorted[j].EndTime
+		}
+		return sorted[i].Id < sorted[j].Id
+	})
+	return sorted
+}
+
+func selectPoolByBalance(pools []model.UserSubscription, estQuota int, allowFn func(*model.UserSubscription) bool) *model.UserSubscription {
+	ordered := orderPoolsByPriorityForPricing(pools)
+	for i := range ordered {
+		p := &ordered[i]
+		rem := p.AmountTotal - p.AmountUsed
+		if rem <= 0 {
+			continue
+		}
+		if allowFn != nil && !allowFn(p) {
+			continue
+		}
+		if estQuota > 0 && rem < int64(estQuota) {
+			continue
+		}
+		return p
+	}
+	return nil
+}
+
+func applyChosenPoolContext(c *gin.Context, relayInfo *relaycommon.RelayInfo, chosen *model.UserSubscription, snap *billingexpr.BillingSnapshot) {
 	c.Set(model.CodingPlanSubscriptionContextKey, chosen)
-	// Keep context mapping aligned with the chosen pool's model whitelist + frozen rates.
 	model.ApplySiteSubscriptionModelMapping(c, chosen)
 	if relayInfo.OriginModelName != "" {
 		if target, ok := mappedTargetForModel(c, relayInfo.OriginModelName, chosen); ok {
@@ -99,34 +242,12 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 			}
 		}
 	}
-
-	if !isTokenMetered {
-		return preConsumedQuota
+	if snap != nil {
+		relayInfo.TieredBillingSnapshot = snap
+		relayInfo.PriceData.FreeModel = false
+		relayInfo.PriceData.UsePrice = false
+		relayInfo.PriceData.GroupRatioInfo = types.GroupRatioInfo{GroupRatio: 1.0, GroupSpecialRatio: -1}
 	}
-	// Credit pools have no model-rate snapshot (or malformed snapshot): refuse to silently
-	// fall back to catalog USD pricing, which would drain credit quota (Q=50,000) at USD units.
-	if serr != nil || len(chosen.SubscriptionRates()) == 0 {
-		return -1
-	}
-	// Always price against the CHOSEN pool's OWN frozen rates (never another pool's rates,
-	// and never catalog USD prices). Model mapping for the chosen pool was applied above.
-	chosenSnap, cErr := model.BuildSiteCreditBillingSnapshot(chosen, relayInfo.GetBillingModelName(), relayInfo.GetEstimatePromptTokens(), mult)
-	if cErr != nil || chosenSnap == nil {
-		// Try original client-facing name in case mapping already rewrote BillingModelName.
-		chosenSnap, cErr = model.BuildSiteCreditBillingSnapshot(chosen, modelName, relayInfo.GetEstimatePromptTokens(), mult)
-	}
-	if cErr != nil || chosenSnap == nil {
-		return -1
-	}
-	snap := chosenSnap
-
-	// Freeze into relayInfo so settlement (TryTieredSettle), retries (refreshTieredBillingGroup)
-	// and logs read the exact same expression.
-	relayInfo.TieredBillingSnapshot = snap
-	relayInfo.PriceData.FreeModel = false
-	relayInfo.PriceData.UsePrice = false
-	relayInfo.PriceData.GroupRatioInfo = types.GroupRatioInfo{GroupRatio: 1.0, GroupSpecialRatio: -1}
-	return snap.EstimatedQuotaAfterGroup
 }
 
 func mappedTargetForModel(c *gin.Context, modelName string, sub *model.UserSubscription) (string, bool) {

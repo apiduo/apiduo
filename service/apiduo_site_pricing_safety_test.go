@@ -70,13 +70,63 @@ func TestSiteCreditBillingFailsClosedOnMissingOrWrongPoolRates(t *testing.T) {
 	got := ApplySiteCreditBillingForRequest(c, info, 123456)
 	assert.Equal(t, -1, got, "missing rate on chosen pool must fail closed (-1 -> 400 ModelPriceError), never charge another pool's rate or catalog USD price")
 
-	// Case 2: empty coding_model_rates on the pool -> return -1 (fail closed), not catalog USD price.
-	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("id = ?", subPool.Id).Updates(map[string]any{"amount_used": 0, "coding_model_rates": ""}).Error)
+	// Case 2: all pools lack coding_model_rates -> return -1 (fail closed), not catalog USD price.
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("user_id = ?", 987655).Update("coding_model_rates", "").Error)
 	c2, _ := gin.CreateTestContext(nil)
 	c2.Set(model.CodingPlanTokenContextKey, tok.Id)
 	c2.Set(model.CodingPlanSubscriptionContextKey, &subPool)
 	info2 := &relaycommon.RelayInfo{UserId: 987655, OriginModelName: "m1", Request: &dto.GeneralOpenAIRequest{Model: "m1"}}
 	info2.SetEstimatePromptTokens(1000)
 	got2 := ApplySiteCreditBillingForRequest(c2, info2, 123456)
-	assert.Equal(t, -1, got2, "empty model rate snapshot must fail closed")
+	assert.Equal(t, -1, got2, "all pools missing model rate snapshot must fail closed (-1 -> 400 ModelPriceError)")
+
+	// Case 3: subscription pool has 30 credits remaining with rate 20/M, topup pool has 100 credits with rate 40/M.
+	// Input estimate needs 25 credits -> subscription pool CAN cover it with its OWN 20 rate and must be chosen.
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("id = ?", subPool.Id).Updates(map[string]any{
+		"amount_total": 100 * 50000, "amount_used": 70 * 50000, "coding_model_rates": string(rawSub),
+	}).Error)
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("id = ?", topPool.Id).Updates(map[string]any{
+		"amount_total": 100 * 50000, "amount_used": 0,
+	}).Error)
+	c3, _ := gin.CreateTestContext(nil)
+	c3.Set(model.CodingPlanTokenContextKey, tok.Id)
+	c3.Set(model.CodingPlanSubscriptionContextKey, &topPool)
+	info3 := &relaycommon.RelayInfo{UserId: 987655, OriginModelName: "m1", Request: &dto.GeneralOpenAIRequest{Model: "m1"}}
+	info3.SetEstimatePromptTokens(1_000_000)
+	got3 := ApplySiteCreditBillingForRequest(c3, info3, 123456)
+	assert.Equal(t, 20*50_000, got3, "subscription pool must be evaluated with its OWN rate (20*50k=1,000,000 quota = 20 credits < 30 remaining)")
+	cv3, _ := c3.Get(model.CodingPlanSubscriptionContextKey)
+	assert.Equal(t, subPool.Id, cv3.(*model.UserSubscription).Id, "subscription pool chosen over topup when it fits by its own rate")
+
+	// Case 4: seat-bound subscription (CodingTeamSeats > 0) with empty rates must also fail closed (-1).
+	seatSub := subPool
+	seatSub.Id = 888001
+	seatSub.CodingTeamSeats = 3
+	seatSub.CodingModelRates = ""
+	c4, _ := gin.CreateTestContext(nil)
+	c4.Set(model.CodingPlanTokenContextKey, tok.Id)
+	c4.Set(model.CodingPlanSubscriptionContextKey, &seatSub)
+	// Persist seatSub row so DB.First(&realRow) finds it
+	row4 := model.UserSubscription{
+		Id: 888001, UserId: 987655, PlanId: planSub.Id, SiteKey: sk, EntitlementVersion: 1, QuotaPerCredit: 50000,
+		Status: "active", StartTime: now, EndTime: now + 86400, AmountTotal: 1000000,
+		CodingEnabled: true, CodingTeamSeats: 3, CodingModelPrefixes: prefixes, CodingModelRates: "",
+	}
+	require.NoError(t, model.DB.Create(&row4).Error)
+	defer model.DB.Where("id = ?", 888001).Delete(&model.UserSubscription{})
+	info4 := &relaycommon.RelayInfo{UserId: 987655, OriginModelName: "m1", Request: &dto.GeneralOpenAIRequest{Model: "m1"}}
+	info4.SetEstimatePromptTokens(1000)
+	got4 := ApplySiteCreditBillingForRequest(c4, info4, 500000)
+	assert.Equal(t, -1, got4, "team seat subscription missing model rate snapshot must also fail closed")
+
+	// Case 5: PreConsumeBilling with -1 aborts cleanly (returns non-nil NewAPIError with HTTP 400) and creates NO BillingSession.
+	info5 := &relaycommon.RelayInfo{UserId: 987655, OriginModelName: "m1", Request: &dto.GeneralOpenAIRequest{Model: "m1"}}
+	info5.SetEstimatePromptTokens(1000)
+	c5, _ := gin.CreateTestContext(nil)
+	c5.Set(model.CodingPlanTokenContextKey, tok.Id)
+	c5.Set(model.CodingPlanSubscriptionContextKey, &seatSub)
+	apiErr := PreConsumeBilling(c5, 500000, info5)
+	require.NotNil(t, apiErr, "PreConsumeBilling must reject fail-closed (-1) pre-consumption")
+	assert.Nil(t, info5.Billing, "no BillingSession created when rate snapshot is missing")
+	assert.Equal(t, 400, apiErr.StatusCode)
 }

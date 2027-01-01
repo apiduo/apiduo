@@ -974,3 +974,33 @@ func CheckSitePoolConsistency(siteKey string, planIds []int) []SitePoolHealthIte
 	}
 	return out
 }
+
+// SitePoolAllowsModelPublic exposes the pool model allowlist check for the pre-billing pool selector.
+func SitePoolAllowsModelPublic(sub *UserSubscription, modelName string) bool {
+	return sitePoolAllowsModel(sub, modelName)
+}
+
+// poolKindOfSubscriptionTx resolves pool kind using the caller's transaction connection (no extra DB pool checkout).
+func poolKindOfSubscriptionTx(tx *gorm.DB, sub *UserSubscription) string {
+	if sub == nil || sub.Id <= 0 {
+		return CreditPoolKindTopup
+	}
+	var m SiteSubscriptionPoolMeta
+	if err := tx.Where("user_subscription_id = ?", sub.Id).First(&m).Error; err == nil {
+		return NormalizeCreditPoolKind(m.PoolKind)
+	}
+	if strings.TrimSpace(sub.SiteKey) == "" {
+		return CreditPoolKindTopup
+	}
+	if sub.PlanId > 0 {
+		var pm SitePlanPoolMeta
+		if err := tx.Where("plan_id = ?", sub.PlanId).First(&pm).Error; err == nil {
+			return NormalizeCreditPoolKind(pm.PoolKind)
+		}
+		var plan SubscriptionPlan
+		if err := tx.Select("id", "duration_unit").Where("id = ?", sub.PlanId).First(&plan).Error; err == nil {
+			return NormalizeCreditPoolKind(poolKindFromDuration(plan.DurationUnit))
+		}
+	}
+	return CreditPoolKindTopup
+}
