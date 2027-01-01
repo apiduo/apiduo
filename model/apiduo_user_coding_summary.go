@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"sort"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -359,7 +360,16 @@ func codingQuotaPct(used, total int64) int {
 
 // ---- 单用户 Token Plan 详情 ----
 
+type AdminUserSitePoolGroup struct {
+	SiteKey        string                  `json:"site_key"`
+	SiteName       string                  `json:"site_name"`
+	QuotaPerCredit int64                   `json:"quota_per_credit"`
+	UnitLabel      string                  `json:"unit_label"`
+	Report         SitePoolBalanceReport   `json:"report"`
+}
+
 type UserCodingSubscriptionDetail struct {
+	PoolKind             string           `json:"pool_kind"`
 	Subscription         UserSubscription `json:"subscription"`
 	PlanTitle            string           `json:"plan_title"`
 	PlanEnabled          bool             `json:"plan_enabled"`
@@ -408,6 +418,7 @@ type UserCodingWalletInfo struct {
 }
 
 type UserCodingDetail struct {
+	SitePools        []AdminUserSitePoolGroup       `json:"site_pools"`
 	Enabled          bool                           `json:"enabled"`
 	DisplayName      string                         `json:"display_name"`
 	ActiveCount      int                            `json:"active_count"`
@@ -453,6 +464,54 @@ func GetUserCodingDetail(ctx context.Context, userID int) (*UserCodingDetail, er
 		Order("CASE WHEN status = 'active' AND end_time > " + strconv.FormatInt(now, 10) + " THEN 0 ELSE 1 END, end_time asc, id asc").
 		Find(&subs).Error; err != nil {
 		return nil, err
+	}
+
+	poolKindMap := map[int]string{}
+	if len(subs) > 0 {
+		for id, k := range PoolKindsForUserSubscriptions(subs) {
+			if k != "" {
+				poolKindMap[id] = k
+			}
+		}
+	}
+	siteKeysSet := map[string]bool{}
+	for _, sub := range subs {
+		if strings.TrimSpace(sub.SiteKey) != "" && sub.Status == "active" && sub.EndTime > now {
+			siteKeysSet[sub.SiteKey] = true
+		}
+	}
+	if len(siteKeysSet) > 0 {
+		siteKeys := make([]string, 0, len(siteKeysSet))
+		for k := range siteKeysSet {
+			siteKeys = append(siteKeys, k)
+		}
+		sort.Strings(siteKeys)
+		for _, sk := range siteKeys {
+			rep, err := GetSitePoolBalanceReport(ctx, userID, sk)
+			if err != nil {
+				continue
+			}
+			q := int64(0)
+			unitLabel := "积分"
+			for _, item := range rep.Pools {
+				if item.QuotaPerCredit > 0 {
+					q = item.QuotaPerCredit
+					break
+				}
+			}
+			siteName := sk
+			if doc := FindPublishedSiteByKey(sk); doc != nil {
+				if doc.Brand.SiteName != "" {
+					siteName = doc.Brand.SiteName
+				}
+				if doc.Unit.UnitLabel != "" {
+					unitLabel = doc.Unit.UnitLabel
+				}
+			}
+			detail.SitePools = append(detail.SitePools, AdminUserSitePoolGroup{
+				SiteKey: sk, SiteName: siteName, QuotaPerCredit: q, UnitLabel: unitLabel, Report: rep,
+			})
+		}
 	}
 
 	planIDs := make([]int, 0, len(subs))
@@ -546,6 +605,7 @@ func GetUserCodingDetail(ctx context.Context, userID int) (*UserCodingDetail, er
 			item.ConcurrencyActive = u.ConcurrencyActive
 			item.RPMUsed = u.RPMUsed
 		}
+		item.PoolKind = poolKindMap[sub.Id]
 		detail.Subscriptions = append(detail.Subscriptions, item)
 		detail.Wallet.AllCodingUsedQuota += sub.AmountUsed
 		if effStatus == "active" {

@@ -209,3 +209,27 @@ it('代客重置：接口返回业务失败（success=false）时不关闭弹窗
   })
   expect(onChanged).not.toHaveBeenCalled()
 })
+
+it('renders site credit pool in credits unit with deduct action and hides window-only controls', async () => {
+  const item = makeItem({
+    site_key: 'workbuddy',
+    quota_per_credit: 50_000,
+    amount_total: 6_000 * 50_000,
+    amount_used: 1_000 * 50_000,
+  })
+  item.pool_kind = 'topup'
+  render(
+    <I18nextProvider i18n={i18n}>
+      <UserCodingSubscriptionCard
+        item={item}
+        displayName='Token Plan'
+        onChanged={vi.fn()}
+      />
+    </I18nextProvider>
+  )
+  expect(screen.getByTestId('pool-deduct-btn-3')).toBeInTheDocument()
+  expect(screen.getByText('积分加量包池')).toBeInTheDocument()
+  expect(screen.getByText('作废整个池')).toBeInTheDocument()
+  expect(screen.queryByText('重置窗口用量')).not.toBeInTheDocument()
+  expect(screen.queryByText('赠送重置次数')).not.toBeInTheDocument()
+})

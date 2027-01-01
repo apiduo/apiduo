@@ -60,6 +60,10 @@ var apiduoModules = []apiduoModule{
 // 必须在 apiRouter 的 Use(...) 之后调用：gzip、访问令牌审计、请求体清理、
 // 全局限流四个中间件要先挂上，否则这里注册的路由会绕过它们。
 func registerApiduoRoutes(g *gin.RouterGroup) {
+	// Protect merged site credit pools from accidental whole-pool invalidate/delete on upstream routes
+	// registered AFTER this call (subscriptionAdminRoute group is declared later in api-router.go).
+	g.Use(SitePoolAdminWriteGuard())
+
 	// APIDUO:user-coding-admin:BEGIN
 	// 用户管理的业务域视图：静态子路径 /admin-coding 与 /domains 优先于 /api/user/:id，不与现有路由冲突。
 	userCodingAdmin := g.Group("/user/admin-coding", middleware.DisableCache(), middleware.AdminAuth())

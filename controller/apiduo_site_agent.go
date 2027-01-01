@@ -26,6 +26,9 @@ func AdminSiteMatrixGuide(c *gin.Context) {
 		},
 		"endpoints": gin.H{
 			"guide":       "GET /api/apiduo/admin/site-matrix/guide",
+			"pool_summary":  "GET /api/apiduo/admin/site-pools/:id/summary",
+			"pool_adjust":   "POST /api/apiduo/admin/site-pools/:id/adjust",
+			"pool_ledger":   "GET /api/apiduo/admin/site-pools/:id/adjustments",
 			"get_notify_config": "GET /api/apiduo/admin/sites/:site_key/notify-config (PAT site:read)",
 			"put_notify_config": "PUT /api/apiduo/admin/sites/:site_key/notify-config (PAT site:write; expected_revision optimistic lock)",
 			"test_notify_sms":   "POST /api/apiduo/admin/sites/:site_key/notify-config/test-sms (PAT site:write; supports dry_run:true)",
@@ -42,6 +45,7 @@ func AdminSiteMatrixGuide(c *gin.Context) {
 			"upsert_plan": "POST /api/apiduo/admin/sites/:site_key/plans",
 		},
 		"rules": []string{
+					"Merged credit pool protection & safe quota deduction: upstream admin routes POST /api/subscription/admin/user_subscriptions/:id/invalidate and DELETE /api/subscription/admin/user_subscriptions/:id (and /api/apiduo/admin/coding/subscriptions/:id/cancel) are intercepted for site pools (site_key != ''): DELETE returns 409 SITE_POOL_DELETE_PROTECTED; invalidate/cancel returns 409 SITE_POOL_CANCEL_PROTECTED unless body includes {scope: \"entire_pool\", reason: \"...\"}. To deduct specific credits (e.g. one purchased pack after refund) WITHOUT wiping merged balances, call GET /api/apiduo/admin/site-pools/:id/summary (site:read) to see max_deductible_quota / recent_orders, then POST /api/apiduo/admin/site-pools/:id/adjust (site:write) with {deduct_credits (or deduct_quota), expected_total (optimistic lock), idempotency_key (recommended, 128 chars max), order_id, reason}. Deduction never lowers amount_total below max(amount_used, 1); audit trail: GET /api/apiduo/admin/site-pools/:id/adjustments (site:read).",
 			"Optimistic locking: draft/publish/rollback/enabled accept expected_lock_revision (use the value returned by the previous write or GET). Mismatch returns HTTP 409 with code SITE_REVISION_CONFLICT and data.current_lock_revision.",
 			"Plans are site-owned by site_key. Main/default plans (site_key='') and APIDUO_CODING_HOSTS static hosts (e.g. tokenplan.apiduo.cn) can NEVER be claimed or modified by a site profile.",
 			"pool_kind has THREE independent pool types per user per site_key: 'subscription' (monthly pool, month/1), 'yearly' (annual pool, year/1, 10 months price for 12 months credits), and 'topup' (credit pack pool, day/validity_days default 365, independent type that coexists with both subscription pools).",
@@ -87,7 +91,7 @@ func AdminSiteMatrixSchema(c *gin.Context) {
 			"public_origin": gin.H{"type": "string", "rule": "https://<primary-host> (http only allowed for localhost)"},
 			"brand": gin.H{
 				"site_name": "string (<=40 chars, no < >)", "logo": "https URL or /relative path", "primary_color": "#RRGGBB",
-				"icp_number": "optional, matches 苏ICP备2026109671号 format", "brand_short": "string <= 8 chars",
+				"icp_number": "optional, matches 苏ICP备2026109671号 format", "brand_short": "string <= 3 chars (CJK or ASCII)",
 			},
 			"auth": gin.H{
 				"auth_methods": "non-empty subset of [mobile, wechat, password]", "mobile_register_enabled": "bool",

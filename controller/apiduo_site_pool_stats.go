@@ -118,3 +118,120 @@ func AdminRunSitePoolReminders(c *gin.Context) {
 	}
 	common.ApiSuccess(c, res)
 }
+
+// AdminSitePoolAdjustSummary returns safe deduction capacity for one site pool.
+// GET /api/apiduo/admin/site-pools/:id/summary (billing:read or session admin)
+func AdminSitePoolAdjustSummary(c *gin.Context) {
+	subId, _ := strconv.Atoi(c.Param("id"))
+	sum, err := model.GetSitePoolAdjustSummary(subId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	// Recent completed orders for this pool (for "deduct by this order" reference)
+	var orders []model.SubscriptionOrder
+	model.DB.Where("user_id = ? AND status = ?", sum.UserId, common.TopUpStatusSuccess).
+		Order("complete_time desc, id desc").Limit(10).Find(&orders)
+	type orderRef struct {
+		Id           int     `json:"id"`
+		TradeNo      string  `json:"trade_no"`
+		PlanId       int     `json:"plan_id"`
+		Money        float64 `json:"money"`
+		CompleteTime int64   `json:"complete_time"`
+		PoolKind     string  `json:"pool_kind"`
+		Credits      int64   `json:"credits"`
+	}
+	refs := make([]orderRef, 0, len(orders))
+	for _, o := range orders {
+		planCredits := int64(0)
+		var plan model.SubscriptionPlan
+		if err := model.DB.Select("total_amount").Where("id = ?", o.PlanId).First(&plan).Error; err == nil && sum.QuotaPerCredit > 0 {
+			planCredits = plan.TotalAmount / sum.QuotaPerCredit
+		}
+		refs = append(refs, orderRef{
+			Id: o.Id, TradeNo: o.TradeNo, PlanId: o.PlanId, Money: o.Money,
+			CompleteTime: o.CompleteTime, PoolKind: model.PoolKindOfPlan(o.PlanId), Credits: planCredits,
+		})
+	}
+	common.ApiSuccess(c, gin.H{"summary": sum, "recent_orders": refs})
+}
+
+// AdminAdjustSitePoolQuota deducts credit quota from one merged pool safely.
+// POST /api/apiduo/admin/site-pools/:id/adjust
+func AdminAdjustSitePoolQuota(c *gin.Context) {
+	subId, _ := strconv.Atoi(c.Param("id"))
+	var req struct {
+		DeductCredits   float64 `json:"deduct_credits"`
+		DeductQuota     int64   `json:"deduct_quota"`
+		ExpectedTotal   *int64  `json:"expected_total"`
+		IdempotencyKey  string  `json:"idempotency_key"`
+		OrderId         string  `json:"order_id"`
+		Reason          string  `json:"reason"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, err)
+		return
+	}
+	if req.DeductCredits <= 0 && req.DeductQuota <= 0 {
+		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("deduct_credits or deduct_quota must be positive"))
+		return
+	}
+	summary, rec, err := model.AdjustSitePoolQuota(c.Request.Context(), model.SitePoolAdjustInput{
+		UserSubscriptionId: subId,
+		OperatorUserId:     c.GetInt("id"),
+		DeductCredits:      req.DeductCredits,
+		DeductQuota:        req.DeductQuota,
+		ExpectedTotal:      req.ExpectedTotal,
+		IdempotencyKey:     req.IdempotencyKey,
+		OrderId:            req.OrderId,
+		Reason:             req.Reason,
+	})
+	if err != nil {
+		var ins *model.SitePoolAdjustInsufficientError
+		switch {
+		case errors.Is(err, model.ErrSitePoolRevisionConflict):
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{
+				"success": false, "code": "SITE_POOL_REVISION_CONFLICT", "message": err.Error(),
+			})
+			return
+		case errors.As(err, &ins):
+			cur, _ := model.GetSitePoolAdjustSummary(subId)
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{
+				"success": false, "code": "SITE_POOL_INSUFFICIENT_DEDUCTIBLE",
+				"message": err.Error(), "data": gin.H{"max_deductible_quota": ins.MaxDeductible, "summary": cur},
+			})
+			return
+		default:
+			common.ApiErrorStatus(c, http.StatusBadRequest, err)
+			return
+		}
+	}
+	recordManageAuditFor(c, summary.UserId, "site_pool.quota_adjust", map[string]any{
+		"user_subscription_id": subId,
+		"site_key":             summary.SiteKey,
+		"pool_kind":            summary.PoolKind,
+		"delta_quota":          rec.DeltaQuota,
+		"prev_amount_total":    rec.PrevAmountTotal,
+		"new_amount_total":     rec.NewAmountTotal,
+		"order_id":             rec.OrderId,
+		"reason":               rec.Reason,
+		"idempotency_key":      rec.IdempotencyKey,
+	})
+	common.ApiSuccess(c, gin.H{"summary": summary, "adjustment": rec})
+}
+
+// AdminListSitePoolAdjustments returns the audit trail of quota deductions for a pool.
+// GET /api/apiduo/admin/site-pools/:id/adjustments
+func AdminListSitePoolAdjustments(c *gin.Context) {
+	subId, _ := strconv.Atoi(c.Param("id"))
+	if err := model.EnsureSitePoolQuotaAdjustmentTable(); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	var rows []model.SitePoolQuotaAdjustment
+	if err := model.DB.Where("user_subscription_id = ?", subId).Order("id desc").Limit(50).Find(&rows).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, rows)
+}
