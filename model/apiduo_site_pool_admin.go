@@ -71,12 +71,11 @@ func inflightReservedQuotaTx(tx *gorm.DB, subId int) int64 {
 }
 
 func buildSitePoolAdjustSummaryTx(tx *gorm.DB, sub *UserSubscription, poolKind string) SitePoolAdjustSummary {
-	// AmountUsed already includes reserved (pre-consumed) quota. Keep floor >= AmountUsed (and >= 1 so
-	// a positive-total pool never turns into AmountTotal==0 which Gate treats as unlimited).
+	// AmountUsed already includes reserved (pre-consumed) quota. Max deductible is exact remaining credits
+	// (amount_total - amount_used). At write time, hitting exactly 0 lands on 1 quota so Gate never treats
+	// amount_total == 0 ("unlimited" sentinel) as true.
 	inflight := inflightReservedQuotaTx(tx, sub.Id)
-	minSafe := max(sub.AmountUsed, 1)
-	// amount_total == 0 means unlimited in Gate; never lower to 0 through deduction.
-	floorTotal := minSafe
+	floorTotal := max(sub.AmountUsed, 0)
 	maxDed := max(sub.AmountTotal-floorTotal, 0)
 	return SitePoolAdjustSummary{
 		SubscriptionId:   sub.Id,
@@ -220,7 +219,7 @@ func AdjustSitePoolQuota(ctx context.Context, in SitePoolAdjustInput) (*SitePool
 			return &SitePoolAdjustInsufficientError{MaxDeductible: sBefore.MaxDeductible, Requested: delta}
 		}
 		if sub.AmountTotal > 0 && newTotal <= 0 {
-			return &SitePoolAdjustInsufficientError{MaxDeductible: sBefore.MaxDeductible, Requested: delta}
+			newTotal = 1
 		}
 
 		now := common.GetTimestamp()

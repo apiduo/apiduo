@@ -165,6 +165,21 @@ func TestAdjustSitePoolQuotaSafetyAndIdempotency(t *testing.T) {
 	assert.ErrorAs(t, err, &ins)
 	assert.EqualValues(t, 4000*50000, ins.MaxDeductible)
 
+	// 4b. Full deduction when AmountUsed=0 deducts exact AmountTotal and lands at 1 (never 0=unlimited)
+	full := model.UserSubscription{
+		UserId: 90003, PlanId: 72, SiteKey: "wb-adjust-test", EntitlementVersion: 1, QuotaPerCredit: 50000,
+		AmountTotal: 6000 * 50000, AmountUsed: 0, StartTime: now - 100, EndTime: now + 300*86400, Status: "active", CodingEnabled: true,
+	}
+	require.NoError(t, model.DB.Create(&full).Error)
+	sf, err := model.GetSitePoolAdjustSummary(full.Id)
+	require.NoError(t, err)
+	assert.EqualValues(t, 6000*50000, sf.MaxDeductible, "unused pool max deductible must equal exact remaining credits")
+	sFull, _, err := model.AdjustSitePoolQuota(ctx, model.SitePoolAdjustInput{
+		UserSubscriptionId: full.Id, DeductCredits: 6000, IdempotencyKey: "adj-full-1",
+	})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, sFull.AmountTotal, "deducting exact remaining lands on 1 quota, never 0 (unlimited sentinel)")
+
 	// 5. Non-site subscription rejected from site-pool adjust endpoint
 	ns := model.UserSubscription{UserId: 90002, PlanId: 99, SiteKey: "", AmountTotal: 1000, Status: "active"}
 	require.NoError(t, model.DB.Create(&ns).Error)
