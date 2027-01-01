@@ -93,16 +93,21 @@ func runSitePoolRemind(ctx context.Context, onlySiteKey string) (SitePoolRemindR
 	if model.IsTokenPlanNotifyScope(onlySiteKey) {
 		// Explicitly invoked on Token Plan facade scope: include it even when no active subscriptions exist.
 		siteKeys = []string{model.TokenPlanNotifySiteKey}
+	} else if onlySiteKey == "" {
+		// Full sweep (scheduled task / unscoped manual run) shares the exact scope-key source used by
+		// reminder preview, which also appends TokenPlanNotifySiteKey when active window subscriptions exist.
+		var err error
+		siteKeys, err = model.ListActiveSitePoolSiteKeys(ctx)
+		if err != nil {
+			return res, err
+		}
 	} else {
 		q := model.DB.WithContext(ctx).Model(&model.UserSubscription{}).
-			Where("site_key <> '' AND coding_enabled = ? AND status = ? AND end_time > ?", true, "active", now)
-		if onlySiteKey != "" {
-			q = q.Where("site_key = ?", onlySiteKey)
-		}
+			Where("site_key <> '' AND coding_enabled = ? AND status = ? AND end_time > ? AND site_key = ?", true, "active", now, onlySiteKey)
 		if err := q.Distinct().Pluck("site_key", &siteKeys).Error; err != nil {
 			return res, err
 		}
-		if onlySiteKey != "" && len(siteKeys) == 0 {
+		if len(siteKeys) == 0 {
 			siteKeys = []string{onlySiteKey}
 		}
 	}
