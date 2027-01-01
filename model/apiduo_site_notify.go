@@ -213,7 +213,7 @@ func defaultSiteNotifyConfig(siteKey string) *SiteNotifyConfig {
 		AllowEmail:            true,
 		AllowWebhook:          true,
 		SMSProvider:           "inherit",
-		Revision:              1,
+		Revision:              0,
 	}
 }
 
@@ -472,9 +472,14 @@ func SaveSiteNotifyConfig(siteKey string, patch SiteNotifyConfigPatch) (*PublicS
 		}
 		now := common.GetTimestamp()
 		row.UpdatedAt = now
+		// Every successful write strictly increments revision (new row: default 0 -> 1; subsequent -> 2, 3...).
+		// Never reset revision on create, otherwise the 1st write returns 1 and a duplicate write with
+		// expected_revision=1 would wrongly pass the optimistic lock check.
+		if row.Revision <= 0 {
+			row.Revision = 0
+		}
 		row.Revision++
 		if row.ID == 0 {
-			row.Revision = 1
 			if err := tx.Create(&row).Error; err != nil {
 				return err
 			}

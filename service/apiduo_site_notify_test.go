@@ -123,6 +123,19 @@ func TestMultiSiteNotifyConfigSMSMappingAndIsolation(t *testing.T) {
 	})
 	require.ErrorIs(t, err, model.ErrSiteNotifyRevisionConflict)
 
+	// Exact optimistic-lock invariant: revision N after first save; saving again with expected_revision=N bumps to N+1;
+	// a third save reusing expected_revision=N MUST conflict.
+	afterFirst := cfgAlpha.Revision
+	cfgMid, mErr := model.SaveSiteNotifyConfig("site-alpha", model.SiteNotifyConfigPatch{
+		ExpiryTemplateID: strPtr("ST_alpha_exp"), ExpectedRevision: int64Ptr(afterFirst),
+	})
+	require.NoError(t, mErr)
+	assert.Equal(t, afterFirst+1, cfgMid.Revision)
+	_, errDup := model.SaveSiteNotifyConfig("site-alpha", model.SiteNotifyConfigPatch{
+		Enabled: boolPtr(false), ExpectedRevision: int64Ptr(afterFirst),
+	})
+	require.ErrorIs(t, errDup, model.ErrSiteNotifyRevisionConflict)
+
 	// Create 2 users with encrypted mobile identities
 	u1 := model.User{Username: "notify-ms-user-1", Password: "x", AffCode: "msaff001", Role: 1, Status: common.UserStatusEnabled, AuthVersion: 1}
 	u2 := model.User{Username: "notify-ms-user-2", Password: "x", AffCode: "msaff002", Role: 1, Status: common.UserStatusEnabled, AuthVersion: 1}
