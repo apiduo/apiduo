@@ -33,7 +33,8 @@ func UserGetSitePoolBalances(c *gin.Context) {
 	common.ApiSuccess(c, rep)
 }
 
-// AdminPreviewSitePoolRemindPreview lists pools that would currently receive reminders without sending anything.
+// AdminPreviewSitePoolReminders lists alerts that the reminder engine would currently claim, evaluated with
+// each site's own notify-config (enabled, expiry_days, low_balance_percent) and user remind-pref opt-out.
 func AdminPreviewSitePoolReminders(c *gin.Context) {
 	ctx := c.Request.Context()
 	type previewItem struct {
@@ -41,59 +42,40 @@ func AdminPreviewSitePoolReminders(c *gin.Context) {
 		UserId             int    `json:"user_id"`
 		SiteKey            string `json:"site_key"`
 		PoolKind           string `json:"pool_kind"`
-		Stage              string `json:"stage"` // expiry_7d | expiry_1d | low_balance
+		Stage              string `json:"stage"` // expiry_<days>d (e.g. expiry_3d) or low_balance
 		RemainingCredits   string `json:"remaining_credits_preview"`
 		EndTime            int64  `json:"end_time"`
 	}
 	out := []previewItem{}
-	now := model.GetDBTimestamp()
-	var rows []model.UserSubscription
-	if err := model.DB.WithContext(ctx).
-		Where("site_key <> '' AND coding_enabled = ? AND status = ? AND end_time > ? AND coding_team_seats = 0 AND amount_total > 0",
-			true, "active", now).
-		Order("end_time asc").Limit(500).Find(&rows).Error; err != nil {
-		common.ApiErrorT(c, "Query failed")
-		return
-	}
-	kinds := model.PoolKindsForUserSubscriptions(rows)
-	ids := make([]int, 0, len(rows))
-	for _, r := range rows {
-		ids = append(ids, r.Id)
-	}
-	var metas []model.SiteSubscriptionPoolMeta
-	if len(ids) > 0 {
-		_ = model.DB.WithContext(ctx).Where("user_subscription_id IN ?", ids).Find(&metas).Error
-	}
-	metaMap := map[int]model.SiteSubscriptionPoolMeta{}
-	for _, m := range metas {
-		metaMap[m.UserSubscriptionId] = m
-	}
-	for _, s := range rows {
-		kind := kinds[s.Id]
-		rem := max(s.AmountTotal-s.AmountUsed, 0)
-		m := metaMap[s.Id]
-		mask := m.ExpiryRemindStage
-		if m.ExpiryRemindEndTime != s.EndTime {
-			mask = 0
+	onlySiteKey := strings.TrimSpace(c.Query("site_key"))
+	var siteKeys []string
+	if onlySiteKey != "" {
+		siteKeys = []string{onlySiteKey}
+	} else {
+		keys, err := model.ListActiveSitePoolSiteKeys(ctx)
+		if err != nil {
+			common.ApiErrorT(c, "Query failed")
+			return
 		}
-		q := s.QuotaPerCredit
-		if q <= 0 {
-			q = 50000
+		siteKeys = keys
+	}
+	for _, sk := range siteKeys {
+		cfg := model.LoadSiteNotifyConfig(sk)
+		items, err := model.PreviewSitePoolRemindersForSite(ctx, sk, cfg, 500)
+		if err != nil {
+			common.SysLog(common.LogText("site pool remind preview failed: %s", err.Error()))
+			common.ApiErrorT(c, "Query failed")
+			return
 		}
-		creditsStr := formatPreviewCredits(rem, q)
-		add := func(stage string) {
+		for _, it := range items {
+			q := it.Sub.QuotaPerCredit
+			if q <= 0 {
+				q = 50000
+			}
 			out = append(out, previewItem{
-				UserSubscriptionId: s.Id, UserId: s.UserId, SiteKey: s.SiteKey, PoolKind: kind,
-				Stage: stage, RemainingCredits: creditsStr, EndTime: s.EndTime,
+				UserSubscriptionId: it.Sub.Id, UserId: it.Sub.UserId, SiteKey: it.Sub.SiteKey, PoolKind: it.PoolKind,
+				Stage: it.Stage, RemainingCredits: formatPreviewCredits(it.RemQuota, q), EndTime: it.Sub.EndTime,
 			})
-		}
-		if s.EndTime <= now+86400 && mask&2 == 0 {
-			add("expiry_1d")
-		} else if s.EndTime <= now+7*86400 && mask&1 == 0 {
-			add("expiry_7d")
-		}
-		if float64(rem) < model.SitePoolLowBalanceRatio()*float64(s.AmountTotal) && !m.LowBalanceReminded {
-			add("low_balance")
 		}
 	}
 	common.ApiSuccess(c, gin.H{"count": len(out), "items": out, "remind_task_type": service.SystemTaskTypeSitePoolRemind})
@@ -104,6 +86,7 @@ func formatPreviewCredits(rem, q int64) string {
 }
 
 // AdminRunSitePoolReminders triggers a reminder sweep immediately (root only), or with ?dry_run=true returns preview.
+// Optional ?site_key=... restricts both preview and actual sweep to a single independent site.
 func AdminRunSitePoolReminders(c *gin.Context) {
 	if c.Query("dry_run") == "true" || c.Query("preview") == "true" {
 		AdminPreviewSitePoolReminders(c)
@@ -111,7 +94,13 @@ func AdminRunSitePoolReminders(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
-	res, err := service.RunSitePoolRemindOnce(ctx)
+	var res service.SitePoolRemindRunResult
+	var err error
+	if siteKey := strings.TrimSpace(c.Query("site_key")); siteKey != "" {
+		res, err = service.RunSitePoolRemindForSite(ctx, siteKey)
+	} else {
+		res, err = service.RunSitePoolRemindOnce(ctx)
+	}
 	if err != nil {
 		common.ApiErrorStatus(c, http.StatusInternalServerError, errors.New("pool remind failed"), gin.H{"code": "POOL_REMIND_FAILED"})
 		return
