@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -88,17 +89,22 @@ func runSitePoolRemind(ctx context.Context, onlySiteKey string) (SitePoolRemindR
 		return res, err
 	}
 	now := model.GetDBTimestamp()
-	q := model.DB.WithContext(ctx).Model(&model.UserSubscription{}).
-		Where("site_key <> '' AND coding_enabled = ? AND status = ? AND end_time > ?", true, "active", now)
-	if onlySiteKey != "" {
-		q = q.Where("site_key = ?", onlySiteKey)
-	}
 	var siteKeys []string
-	if err := q.Distinct().Pluck("site_key", &siteKeys).Error; err != nil {
-		return res, err
-	}
-	if onlySiteKey != "" && len(siteKeys) == 0 {
-		siteKeys = []string{onlySiteKey}
+	if model.IsTokenPlanNotifyScope(onlySiteKey) {
+		// Explicitly invoked on Token Plan facade scope: include it even when no active subscriptions exist.
+		siteKeys = []string{model.TokenPlanNotifySiteKey}
+	} else {
+		q := model.DB.WithContext(ctx).Model(&model.UserSubscription{}).
+			Where("site_key <> '' AND coding_enabled = ? AND status = ? AND end_time > ?", true, "active", now)
+		if onlySiteKey != "" {
+			q = q.Where("site_key = ?", onlySiteKey)
+		}
+		if err := q.Distinct().Pluck("site_key", &siteKeys).Error; err != nil {
+			return res, err
+		}
+		if onlySiteKey != "" && len(siteKeys) == 0 {
+			siteKeys = []string{onlySiteKey}
+		}
 	}
 
 	for _, siteKey := range siteKeys {
@@ -110,12 +116,12 @@ func runSitePoolRemind(ctx context.Context, onlySiteKey string) (SitePoolRemindR
 			continue
 		}
 		res.SitesScanned++
-		exps, err := model.ClaimSitePoolExpiryAlertsForSite(ctx, siteKey, cfg, sitePoolRemindBatchLimit)
+		exps, err := model.ScopeClaimSitePoolExpiryAlerts(ctx, siteKey, cfg, sitePoolRemindBatchLimit)
 		if err != nil {
 			common.SysLog(common.LogText("site %s expiry claim failed: %s", siteKey, common.MaskSensitiveInfo(err.Error())))
 			continue
 		}
-		lows, err := model.ClaimSitePoolLowBalanceAlertsForSite(ctx, siteKey, cfg, sitePoolRemindBatchLimit)
+		lows, err := model.ScopeClaimSitePoolLowBalanceAlerts(ctx, siteKey, cfg, sitePoolRemindBatchLimit)
 		if err != nil {
 			common.SysLog(common.LogText("site %s low-balance claim failed: %s", siteKey, common.MaskSensitiveInfo(err.Error())))
 			continue
@@ -341,15 +347,18 @@ func expiryVarsFromAlert(siteKey string, e model.SitePoolExpiryAlert) siteNotify
 	siteName := siteKey
 	if doc := model.FindPublishedSiteByKey(siteKey); doc != nil && doc.Brand.SiteName != "" {
 		siteName = doc.Brand.SiteName
+	} else if model.IsTokenPlanNotifyScope(siteKey) {
+		siteName = "Token Plan"
 	}
 	days := int((e.Sub.EndTime - time.Now().Unix() + 86399) / 86400)
 	if days < 1 {
 		days = 1
 	}
+	poolLabel, credText := poolDisplayLabelAndQuota(e.Sub, e.PoolKind, e.RemQuota)
 	return siteNotifyVars{
 		SiteName:   siteName,
-		PoolName:   sitePoolKindLabelZh(e.PoolKind),
-		Credits:    creditsText(e.RemQuota, e.Sub.QuotaPerCredit),
+		PoolName:   poolLabel,
+		Credits:    credText,
 		Days:       fmt.Sprintf("%d", days),
 		ExpireDate: time.Unix(e.Sub.EndTime, 0).Format("2006-01-02"),
 		Scene:      "expiry",
@@ -360,15 +369,18 @@ func lowVarsFromAlert(siteKey string, l model.PoolLowBalanceItem) siteNotifyVars
 	siteName := siteKey
 	if doc := model.FindPublishedSiteByKey(siteKey); doc != nil && doc.Brand.SiteName != "" {
 		siteName = doc.Brand.SiteName
+	} else if model.IsTokenPlanNotifyScope(siteKey) {
+		siteName = "Token Plan"
 	}
 	days := int(time.Until(time.Unix(l.Sub.EndTime, 0)).Hours() / 24)
 	if days < 0 {
 		days = 0
 	}
+	poolLabel, credText := poolDisplayLabelAndQuota(l.Sub, l.PoolKind, l.RemQuota)
 	return siteNotifyVars{
 		SiteName:   siteName,
-		PoolName:   sitePoolKindLabelZh(l.PoolKind),
-		Credits:    creditsText(l.RemQuota, l.Sub.QuotaPerCredit),
+		PoolName:   poolLabel,
+		Credits:    credText,
 		Days:       fmt.Sprintf("%d", days),
 		ExpireDate: time.Unix(l.Sub.EndTime, 0).Format("2006-01-02"),
 		Scene:      "low_balance",
@@ -445,6 +457,17 @@ func normalizePoolLang(lang string) string {
 }
 
 func poolConsoleLink(siteKey string) string {
+	if model.IsTokenPlanNotifyScope(siteKey) {
+		if origin := strings.TrimRight(strings.TrimSpace(os.Getenv(common.ApiduoCodingPublicOriginEnv)), "/"); origin != "" {
+			return origin + "/console"
+		}
+		hosts, _ := common.ApiduoCodingHosts()
+		for h := range hosts {
+			if h != "" {
+				return "https://" + h + "/console"
+			}
+		}
+	}
 	if doc := model.FindPublishedSiteByKey(siteKey); doc != nil {
 		origin := strings.TrimRight(strings.TrimSpace(doc.PublicOrigin), "/")
 		if origin != "" {
@@ -454,18 +477,57 @@ func poolConsoleLink(siteKey string) string {
 	return strings.TrimRight(system_setting.ServerAddress, "/") + "/coding-plan/console?tab=plans"
 }
 
+func isWindowSubscription(u model.UserSubscription) bool {
+	return strings.TrimSpace(u.SiteKey) == "" && u.EntitlementVersion < 1
+}
+
+func windowQuotaUSD(quota int64) string {
+	per := int64(common.QuotaPerUnit)
+	if per <= 0 {
+		per = 500000
+	}
+	return fmt.Sprintf("%.2f", float64(quota)/float64(per))
+}
+
 func renderPoolExpiryText(item model.SitePoolExpiryCandidate, days int, lang string) (string, string) {
 	lang = normalizePoolLang(lang)
+	date := time.Unix(item.Sub.EndTime, 0).Format("2006-01-02 15:04")
+	notifyKey := item.Sub.SiteKey
+	if isWindowSubscription(item.Sub) {
+		notifyKey = model.TokenPlanNotifySiteKey
+	}
+	link := poolConsoleLink(notifyKey)
+	if isWindowSubscription(item.Sub) {
+		usd := windowQuotaUSD(item.RemQuota)
+		switch lang {
+		case "zh-CN":
+			title := "您的 Token Plan 订阅即将到期"
+			if days == 1 {
+				title = "【紧急】您的 Token Plan 订阅将于 24 小时内到期"
+			}
+			return title, fmt.Sprintf("Token Plan 订阅（到期时间：%s）即将到期，当前剩余额度 $%s。请及时续期，避免权益失效。\n前往处理：%s", date, usd, link)
+		case "zh-TW":
+			title := "您的 Token Plan 訂閱即將到期"
+			if days == 1 {
+				title = "【緊急】您的 Token Plan 訂閱將於 24 小時內到期"
+			}
+			return title, fmt.Sprintf("Token Plan 訂閱（到期時間：%s）即將到期，目前剩餘額度 $%s。請及時續期，避免權益失效。\n前往處理：%s", date, usd, link)
+		default:
+			title := "Your Token Plan subscription is expiring soon"
+			if days == 1 {
+				title = "Urgent: your Token Plan subscription expires within 24h"
+			}
+			return title, fmt.Sprintf("Your Token Plan subscription (expires at %s) is expiring soon with $%s quota remaining. Renew before expiry to keep your access.\nManage: %s", date, usd, link)
+		}
+	}
 	kindName := poolKindDisplayName(item.PoolKind, lang)
 	credits := creditsText(item.RemQuota, item.Sub.QuotaPerCredit)
-	date := time.Unix(item.Sub.EndTime, 0).Format("2006-01-02 15:04")
-	link := poolConsoleLink(item.Sub.SiteKey)
 	switch lang {
 	case "zh-CN":
 		title := fmt.Sprintf("您的%s即将到期", kindName)
 		content := fmt.Sprintf("%s（到期时间：%s）即将到期，当前剩余 %s 积分。请及时续期或充值，避免未使用积分失效。\n前往处理：%s", kindName, date, credits, link)
 		if days == 1 {
-			title = fmt.Sprintf("【紧急】您的%s将于 24 小时内到期", kindName)
+			title = fmt.Sprintf("【紧急】您的%s即将到期", kindName)
 		}
 		return title, content
 	case "zh-TW":
@@ -484,13 +546,31 @@ func renderPoolExpiryText(item model.SitePoolExpiryCandidate, days int, lang str
 
 func renderPoolLowBalanceText(item model.PoolLowBalanceItem, cfg *model.SiteNotifyConfig, lang string) (string, string) {
 	lang = normalizePoolLang(lang)
-	kindName := poolKindDisplayName(item.PoolKind, lang)
-	credits := creditsText(item.RemQuota, item.Sub.QuotaPerCredit)
-	link := poolConsoleLink(item.Sub.SiteKey)
+	notifyKey := item.Sub.SiteKey
+	if isWindowSubscription(item.Sub) {
+		notifyKey = model.TokenPlanNotifySiteKey
+	}
+	link := poolConsoleLink(notifyKey)
 	pct := 10
 	if cfg != nil && cfg.LowBalancePercent > 0 {
 		pct = int(cfg.LowBalancePercent)
 	}
+	if isWindowSubscription(item.Sub) {
+		usd := windowQuotaUSD(item.RemQuota)
+		switch lang {
+		case "zh-CN":
+			return "您的 Token Plan 剩余额度不足",
+				fmt.Sprintf("您的 Token Plan 当前仅剩余 $%s 额度（低于订阅总额 %d%%）。续期套餐可恢复完整额度。\n前往续期：%s", usd, pct, link)
+		case "zh-TW":
+			return "您的 Token Plan 剩餘額度不足",
+				fmt.Sprintf("您的 Token Plan 目前僅剩餘 $%s 額度（低於訂閱總額 %d%%）。續期套餐可恢復完整額度。\n前往續期：%s", usd, pct, link)
+		default:
+			return "Low quota remaining on your Token Plan",
+				fmt.Sprintf("Your Token Plan has only $%s quota remaining (below %d%% of plan total). Renew your plan to restore full quota.\nRenew: %s", usd, pct, link)
+		}
+	}
+	kindName := poolKindDisplayName(item.PoolKind, lang)
+	credits := creditsText(item.RemQuota, item.Sub.QuotaPerCredit)
 	switch lang {
 	case "zh-CN":
 		return fmt.Sprintf("您的%s剩余积分不足", kindName),
@@ -510,24 +590,28 @@ func sendCombinedPoolRemindNotice(cfg *model.SiteNotifyConfig, user model.User, 
 	lines := []string{}
 	siteKey := ""
 	for _, e := range exps {
-		siteKey = e.Sub.SiteKey
+		if siteKey == "" {
+			siteKey = notifyConfigKey(cfg, e.Sub.SiteKey)
+		}
 		cand := model.SitePoolExpiryCandidate{Sub: e.Sub, PoolKind: e.PoolKind, Stage: e.Days, RemQuota: e.RemQuota}
 		subject, body := renderPoolExpiryText(cand, e.Days, lang)
-		vars := expiryVarsFromAlert(e.Sub.SiteKey, e)
+		vars := expiryVarsFromAlert(notifyConfigKey(cfg, e.Sub.SiteKey), e)
 		if cfg != nil && cfg.CustomExpiryTitle != "" {
 			subject = renderSiteCustomTemplate(cfg.CustomExpiryTitle, vars)
 		}
 		if cfg != nil && cfg.CustomExpiryBody != "" {
-			body = renderSiteCustomTemplate(cfg.CustomExpiryBody, vars) + "\n" + poolConsoleLink(e.Sub.SiteKey)
+			body = renderSiteCustomTemplate(cfg.CustomExpiryBody, vars) + "\n" + poolConsoleLink(notifyConfigKey(cfg, e.Sub.SiteKey))
 		}
 		lines = append(lines, "• "+subject+"："+strings.SplitN(body, "\n", 2)[0])
 	}
 	for _, l := range lbs {
-		siteKey = l.Sub.SiteKey
+		if siteKey == "" {
+			siteKey = notifyConfigKey(cfg, l.Sub.SiteKey)
+		}
 		_, body := renderPoolLowBalanceText(l, cfg, lang)
-		vars := lowVarsFromAlert(l.Sub.SiteKey, l)
+		vars := lowVarsFromAlert(notifyConfigKey(cfg, l.Sub.SiteKey), l)
 		if cfg != nil && cfg.CustomLowBody != "" {
-			body = renderSiteCustomTemplate(cfg.CustomLowBody, vars) + "\n" + poolConsoleLink(l.Sub.SiteKey)
+			body = renderSiteCustomTemplate(cfg.CustomLowBody, vars) + "\n" + poolConsoleLink(notifyConfigKey(cfg, l.Sub.SiteKey))
 		}
 		lines = append(lines, "• "+body)
 	}
@@ -537,7 +621,11 @@ func sendCombinedPoolRemindNotice(cfg *model.SiteNotifyConfig, user model.User, 
 	var title string
 	switch lang {
 	case "zh-CN":
-		title = fmt.Sprintf("积分池到期/余额提醒（共 %d 项）", len(lines))
+		if model.IsTokenPlanNotifyScope(notifyConfigKey(cfg, "")) {
+			title = fmt.Sprintf("Token Plan 到期/额度提醒（共 %d 项）", len(lines))
+		} else {
+			title = fmt.Sprintf("积分池到期/余额提醒（共 %d 项）", len(lines))
+		}
 	case "zh-TW":
 		title = fmt.Sprintf("積分池到期／餘額提醒（共 %d 項）", len(lines))
 	default:
@@ -567,4 +655,21 @@ func sendCombinedPoolRemindNotice(cfg *model.SiteNotifyConfig, user model.User, 
 	return true
 }
 
+func notifyConfigKey(cfg *model.SiteNotifyConfig, subSiteKey string) string {
+	if cfg != nil && cfg.SiteKey != "" {
+		return cfg.SiteKey
+	}
+	if subSiteKey != "" {
+		return subSiteKey
+	}
+	return model.TokenPlanNotifySiteKey
+}
+
 const notifyTypeSitePoolRemind = "site_pool_remind"
+
+func poolDisplayLabelAndQuota(u model.UserSubscription, kind string, rem int64) (string, string) {
+	if isWindowSubscription(u) {
+		return "Token Plan 订阅", windowQuotaUSD(rem)
+	}
+	return sitePoolKindLabelZh(kind), creditsText(rem, u.QuotaPerCredit)
+}

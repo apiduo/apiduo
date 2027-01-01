@@ -57,11 +57,11 @@ func SaveSiteNotifyConfigHandler(c *gin.Context) {
 }
 
 type siteNotifyTestRequest struct {
-	Phone       string `json:"phone"`        // E.164 or mainland 11-digit mobile; empty -> use user_id's bound phone
-	UserId      int    `json:"user_id"`      // optional user whose bound phone to use
-	Scene       string `json:"scene"`        // expiry | low_balance
-	DryRun      bool   `json:"dry_run"`      // preview payload without sending SMS
-	OverrideDays    int `json:"override_days"`    // optional test value for days variable
+	Phone           string `json:"phone"`            // E.164 or mainland 11-digit mobile; empty -> use user_id's bound phone
+	UserId          int    `json:"user_id"`          // optional user whose bound phone to use
+	Scene           string `json:"scene"`            // expiry | low_balance
+	DryRun          bool   `json:"dry_run"`          // preview payload without sending SMS
+	OverrideDays    int    `json:"override_days"`    // optional test value for days variable
 	OverrideCredits string `json:"override_credits"` // optional test value for credits variable
 }
 
@@ -133,6 +133,8 @@ func GetUserSiteRemindPref(c *gin.Context) {
 	if siteKey == "" {
 		if doc := model.FindPublishedSiteByHost(c.Request.Host); doc != nil {
 			siteKey = doc.SiteKey
+		} else if common.ApiduoSurfaceForHost(c.Request.Host) == common.SurfaceCoding {
+			siteKey = model.TokenPlanNotifySiteKey
 		}
 	}
 	disabled := model.IsUserSiteRemindDisabled(c.GetInt("id"), siteKey)
@@ -142,8 +144,8 @@ func GetUserSiteRemindPref(c *gin.Context) {
 // PutUserSiteRemindPref PUT /api/apiduo/coding-plan/remind-pref
 func PutUserSiteRemindPref(c *gin.Context) {
 	var req struct {
-		SiteKey        string `json:"site_key"`
-		RemindEnabled  *bool  `json:"remind_enabled"`
+		SiteKey       string `json:"site_key"`
+		RemindEnabled *bool  `json:"remind_enabled"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.RemindEnabled == nil {
 		common.ApiErrorT(c, "Invalid parameters")
@@ -153,11 +155,16 @@ func PutUserSiteRemindPref(c *gin.Context) {
 	if siteKey == "" {
 		if doc := model.FindPublishedSiteByHost(c.Request.Host); doc != nil {
 			siteKey = doc.SiteKey
+		} else if common.ApiduoSurfaceForHost(c.Request.Host) == common.SurfaceCoding {
+			siteKey = model.TokenPlanNotifySiteKey
 		}
 	}
 	if siteKey == "" {
 		common.ApiErrorT(c, "site_key required")
 		return
+	}
+	if model.IsTokenPlanNotifyScope(siteKey) {
+		siteKey = model.TokenPlanNotifySiteKey
 	}
 	if err := model.SetUserSiteRemindDisabled(c.GetInt("id"), siteKey, !*req.RemindEnabled); err != nil {
 		common.ApiErrorT(c, "Failed to update reminder preference")

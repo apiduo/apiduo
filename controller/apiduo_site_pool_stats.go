@@ -61,7 +61,7 @@ func AdminPreviewSitePoolReminders(c *gin.Context) {
 	}
 	for _, sk := range siteKeys {
 		cfg := model.LoadSiteNotifyConfig(sk)
-		items, err := model.PreviewSitePoolRemindersForSite(ctx, sk, cfg, 500)
+		items, err := model.ScopePreviewSitePoolReminders(ctx, sk, cfg, 500)
 		if err != nil {
 			common.SysLog(common.LogText("site pool remind preview failed: %s", err.Error()))
 			common.ApiErrorT(c, "Query failed")
@@ -70,10 +70,17 @@ func AdminPreviewSitePoolReminders(c *gin.Context) {
 		for _, it := range items {
 			q := it.Sub.QuotaPerCredit
 			if q <= 0 {
-				q = 50000
+				if strings.TrimSpace(it.Sub.SiteKey) == "" && it.Sub.EntitlementVersion < 1 {
+					q = int64(common.QuotaPerUnit)
+					if q <= 0 {
+						q = 500000
+					}
+				} else {
+					q = 50000
+				}
 			}
 			out = append(out, previewItem{
-				UserSubscriptionId: it.Sub.Id, UserId: it.Sub.UserId, SiteKey: it.Sub.SiteKey, PoolKind: it.PoolKind,
+				UserSubscriptionId: it.Sub.Id, UserId: it.Sub.UserId, SiteKey: sk, PoolKind: it.PoolKind,
 				Stage: it.Stage, RemainingCredits: formatPreviewCredits(it.RemQuota, q), EndTime: it.Sub.EndTime,
 			})
 		}
@@ -168,12 +175,12 @@ func AdminAdjustSitePoolQuota(c *gin.Context) {
 		return
 	}
 	var req struct {
-		DeductCredits   float64 `json:"deduct_credits"`
-		DeductQuota     int64   `json:"deduct_quota"`
-		ExpectedTotal   *int64  `json:"expected_total"`
-		IdempotencyKey  string  `json:"idempotency_key"`
-		OrderId         string  `json:"order_id"`
-		Reason          string  `json:"reason"`
+		DeductCredits  float64 `json:"deduct_credits"`
+		DeductQuota    int64   `json:"deduct_quota"`
+		ExpectedTotal  *int64  `json:"expected_total"`
+		IdempotencyKey string  `json:"idempotency_key"`
+		OrderId        string  `json:"order_id"`
+		Reason         string  `json:"reason"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		common.ApiErrorStatus(c, http.StatusBadRequest, err)

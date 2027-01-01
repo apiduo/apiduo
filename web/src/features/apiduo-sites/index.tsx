@@ -61,6 +61,12 @@ const ECOSYSTEM_OPTIONS = [
   { value: 'generic_openai', label: '通用 OpenAI 生态' },
 ]
 
+function statusBadgeFor(s: { notify_only?: boolean; live_version: number }, liveDoc: unknown, t: (k: string) => string) {
+  if (s.notify_only) return <Badge variant='secondary'>{t('Notifications')}</Badge>
+  if (liveDoc) return <Badge>{t('Published')} v{s.live_version}</Badge>
+  return <Badge variant='outline'>{t('Draft only')}</Badge>
+}
+
 const TABS = [
   ['basic', '基础与域名'],
   ['brand', '品牌与主题'],
@@ -71,6 +77,43 @@ const TABS = [
   ['hero', '落地页文案'],
   ['history', '发布记录'],
 ] as const
+
+function GatewaySurfaceNotifyView({
+  siteKey,
+  onBack,
+}: {
+  siteKey: string
+  onBack: () => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <SectionPageLayout>
+      <SectionPageLayout.Title>{t('Expiry & balance reminders')} · Token Plan</SectionPageLayout.Title>
+      <SectionPageLayout.Content>
+        <div className='mb-4 flex flex-wrap items-center gap-3'>
+          <Button variant='ghost' size='sm' onClick={onBack}>
+            <ArrowLeft className='mr-1 h-4 w-4' /> {t('Back')}
+          </Button>
+          <div>
+            <h2 className='text-lg font-bold'>{t('Expiry & balance reminders')}</h2>
+            <p className='text-muted-foreground font-mono text-xs'>
+              {siteKey} · APIDUO_CODING_HOSTS
+            </p>
+          </div>
+          <Badge variant='secondary'>{t('Notifications')}</Badge>
+        </div>
+        <Card className='mb-4 border-blue-200 bg-blue-50/50 dark:border-blue-900 dark:bg-blue-950/20'>
+          <CardContent className='py-3 text-sm text-muted-foreground'>
+            Token Plan 静态门面（site_key=&apos;&apos; 的窗口订阅套餐，含 5h/7d 窗口限制）。
+            此处仅管理到期/额度不足提醒的阈值、渠道与短信模板；不修改套餐归属、积分池模式或计费规则。
+            站点级定时提醒默认关闭，开启本页「启用提醒」并保存后生效；用户在控制台可随时自行开关个人提醒。
+          </CardContent>
+        </Card>
+        <SiteNotifyTab siteKey={siteKey} />
+      </SectionPageLayout.Content>
+    </SectionPageLayout>
+  )
+}
 
 function newSiteKeySafe(key: string): string {
   return key.trim().toLowerCase().replaceAll(/[^a-z0-9-]/g, '-').replaceAll(/-+/g, '-')
@@ -126,6 +169,17 @@ export function SiteMatrixAdminPage() {
   )
 
   if (editingKey) {
+    if (editingKey === 'tokenplan') {
+      return (
+        <GatewaySurfaceNotifyView
+          siteKey={editingKey}
+          onBack={() => {
+            setEditingKey(null)
+            void queryClient.invalidateQueries({ queryKey: SITE_MATRIX_QUERY_KEY })
+          }}
+        />
+      )
+    }
     return (
       <SiteEditor
         siteKey={editingKey}
@@ -208,11 +262,7 @@ export function SiteMatrixAdminPage() {
                       </div>
                     </td>
                     <td className='px-4 py-3'>
-                      {liveDoc ? (
-                        <Badge>{t('Published')} v{s.live_version}</Badge>
-                      ) : (
-                        <Badge variant='outline'>{t('Draft only')}</Badge>
-                      )}
+                      {statusBadgeFor(s, liveDoc, t)}
                       {s.enabled === false ? <Badge variant='destructive' className='ml-1'>{t('Disabled')}</Badge> : null}
                     </td>
                     <td className='text-muted-foreground px-4 py-3 text-xs'>
@@ -276,7 +326,7 @@ export function SiteMatrixAdminPage() {
                 onChange={(e) => setCloneFrom(e.target.value)}
               >
                 <option value=''>{t('Use ecosystem defaults')}</option>
-                {sites.map((s) => (
+                {sites.filter((s) => !s.notify_only).map((s) => (
                   <option key={s.site_key} value={s.site_key}>{s.draft?.brand?.site_name || s.site_key} ({s.site_key})</option>
                 ))}
               </select>

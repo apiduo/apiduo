@@ -76,6 +76,9 @@ func AdminListSiteProfiles(c *gin.Context) {
 		siteAdminError(c, err)
 		return
 	}
+	// Static Token Plan facade (APIDUO_CODING_HOSTS) is managed by env/surface, never a credit site profile;
+	// surface it in Site Matrix as a notify-only entry so operators can configure its expiry reminders.
+	items = append(items, model.ListNotifySiteSummaries()...)
 	common.ApiSuccess(c, items)
 }
 
@@ -146,6 +149,10 @@ type saveSiteDraftRequest struct {
 }
 
 func AdminSaveSiteProfileDraft(c *gin.Context) {
+	if model.IsTokenPlanNotifyScope(c.Param("site_key")) {
+		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("Token Plan gateway surface only supports notification configuration (notify-config / remind endpoints); plans and billing mode cannot be bound by a site profile"), gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
+		return
+	}
 	siteKey := c.Param("site_key")
 	var req saveSiteDraftRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -166,6 +173,10 @@ type preflightSiteRequest struct {
 }
 
 func AdminPreflightSiteProfile(c *gin.Context) {
+	if model.IsTokenPlanNotifyScope(c.Param("site_key")) {
+		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("Token Plan gateway surface only supports notification configuration (notify-config / remind endpoints); plans and billing mode cannot be bound by a site profile"), gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
+		return
+	}
 	siteKey := c.Param("site_key")
 	var req preflightSiteRequest
 	_ = c.ShouldBindJSON(&req)
@@ -209,6 +220,10 @@ type publishSiteRequest struct {
 }
 
 func AdminPublishSiteProfile(c *gin.Context) {
+	if model.IsTokenPlanNotifyScope(c.Param("site_key")) {
+		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("Token Plan gateway surface only supports notification configuration (notify-config / remind endpoints); plans and billing mode cannot be bound by a site profile"), gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
+		return
+	}
 	siteKey := c.Param("site_key")
 	var req publishSiteRequest
 	_ = c.ShouldBindJSON(&req)
@@ -249,6 +264,10 @@ type rollbackSiteRequest struct {
 }
 
 func AdminRollbackSiteProfile(c *gin.Context) {
+	if model.IsTokenPlanNotifyScope(c.Param("site_key")) {
+		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("Token Plan gateway surface only supports notification configuration (notify-config / remind endpoints); plans and billing mode cannot be bound by a site profile"), gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
+		return
+	}
 	siteKey := c.Param("site_key")
 	var req rollbackSiteRequest
 	if err := c.ShouldBindJSON(&req); err != nil || req.Version <= 0 {
@@ -273,6 +292,10 @@ type setSiteEnabledRequest struct {
 }
 
 func AdminSetSiteProfileEnabled(c *gin.Context) {
+	if model.IsTokenPlanNotifyScope(c.Param("site_key")) {
+		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("Token Plan gateway surface only supports notification configuration (notify-config / remind endpoints); plans and billing mode cannot be bound by a site profile"), gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
+		return
+	}
 	var req setSiteEnabledRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		siteAdminError(c, errors.New("invalid JSON body"))
@@ -288,28 +311,32 @@ func AdminSetSiteProfileEnabled(c *gin.Context) {
 
 // AdminUpsertSitePlan creates or updates a Coding Plan bound to this site (one-click from site editor).
 type upsertSitePlanRequest struct {
-	PlanID              int     `json:"plan_id"`
-	Title               string  `json:"title"`
-	Subtitle            string  `json:"subtitle"`
-	SalePriceCNY        float64 `json:"sale_price_cny"`
-	Credits             int64   `json:"credits"`
-	WindowShortCredits  int64   `json:"window_short_credits"`
-	WindowLongCredits   int64   `json:"window_long_credits"`
-	Concurrency         int     `json:"concurrency"`
-	TokenLimit          int     `json:"token_limit"`
-	RPMLimit            int     `json:"rpm_limit"`
-	DurationUnit        string  `json:"duration_unit"`
-	DurationValue       int     `json:"duration_value"`
-	ValidityDays        int     `json:"validity_days"`
-	PoolKind            string  `json:"pool_kind"`
-	Enabled             bool    `json:"enabled"`
-	SortOrder           int     `json:"sort_order"`
-	AllowBalancePay     *bool   `json:"allow_balance_pay"`
-	AllowWalletOverflow *bool   `json:"allow_wallet_overflow"`
-	ExpectedLockRevision int64  `json:"expected_lock_revision"`
+	PlanID               int     `json:"plan_id"`
+	Title                string  `json:"title"`
+	Subtitle             string  `json:"subtitle"`
+	SalePriceCNY         float64 `json:"sale_price_cny"`
+	Credits              int64   `json:"credits"`
+	WindowShortCredits   int64   `json:"window_short_credits"`
+	WindowLongCredits    int64   `json:"window_long_credits"`
+	Concurrency          int     `json:"concurrency"`
+	TokenLimit           int     `json:"token_limit"`
+	RPMLimit             int     `json:"rpm_limit"`
+	DurationUnit         string  `json:"duration_unit"`
+	DurationValue        int     `json:"duration_value"`
+	ValidityDays         int     `json:"validity_days"`
+	PoolKind             string  `json:"pool_kind"`
+	Enabled              bool    `json:"enabled"`
+	SortOrder            int     `json:"sort_order"`
+	AllowBalancePay      *bool   `json:"allow_balance_pay"`
+	AllowWalletOverflow  *bool   `json:"allow_wallet_overflow"`
+	ExpectedLockRevision int64   `json:"expected_lock_revision"`
 }
 
 func AdminUpsertSitePlan(c *gin.Context) {
+	if model.IsTokenPlanNotifyScope(c.Param("site_key")) {
+		common.ApiErrorStatus(c, http.StatusBadRequest, errors.New("Token Plan gateway surface only supports notification configuration (notify-config / remind endpoints); plans and billing mode cannot be bound by a site profile"), gin.H{"code": "TOKENPLAN_NOTIFY_ONLY"})
+		return
+	}
 	siteKey := c.Param("site_key")
 	var req upsertSitePlanRequest
 	if err := c.ShouldBindJSON(&req); err != nil {

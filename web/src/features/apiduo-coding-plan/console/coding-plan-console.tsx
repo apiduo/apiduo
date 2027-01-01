@@ -83,6 +83,7 @@ import { CodingPlanTokensCard } from './coding-plan-tokens-card'
 import { CodingPlanUsagePage } from './coding-plan-usage-page'
 import { CreditsWorkBuddyImport } from './credits-workbuddy-import'
 import { SitePoolBalanceOverview } from './site-pool-balance-overview'
+import { TokenPlanRemindSwitchCard } from './token-plan-remind-switch-card'
 
 const TAB_ICONS: Record<CodingPlanTab, LucideIcon> = {
   overview: LayoutDashboard,
@@ -356,22 +357,32 @@ export function CodingPlanConsole() {
       tabBody = <CodingPlanIntegrationCard displayName={displayName} />
     } else if (tab === 'plans') {
       tabBody = (
-        <CodingPlanPlansSection
-          displayName={displayName}
-          plans={plans}
-          subscriptions={subscriptions}
-          onPurchase={setPurchasePlan}
-        />
+        <div className='flex flex-col gap-5'>
+          {!isCreditsSite && !siteContext && subscriptions.length > 0 ? (
+            <TokenPlanRemindSwitchCard />
+          ) : null}
+          <CodingPlanPlansSection
+            displayName={displayName}
+            plans={plans}
+            subscriptions={subscriptions}
+            onPurchase={setPurchasePlan}
+          />
+        </div>
       )
     } else if (subscriptions.length > 0) {
       tabBody = (
-        <CodingPlanOverview
-          displayName={displayName}
-          siteKey={siteContext?.site_key}
-          subscriptions={subscriptions}
-          onReset={setResetTarget}
-          onOpenTab={selectTab}
-        />
+        <div className='flex flex-col gap-5'>
+          {!isCreditsSite && !siteContext ? (
+            <TokenPlanRemindSwitchCard />
+          ) : null}
+          <CodingPlanOverview
+            displayName={displayName}
+            siteKey={siteContext?.site_key}
+            subscriptions={subscriptions}
+            onReset={setResetTarget}
+            onOpenTab={selectTab}
+          />
+        </div>
       )
     } else {
       tabBody = (
