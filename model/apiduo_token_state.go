@@ -213,8 +213,12 @@ func writeTokenBatch(ctx context.Context, id, delta int, last tokenBatchAttempt)
 				return err
 			}
 			attempt = tokenBatchAttempt{before: before, after: after, delta: delta, unknown: true, deferred: last.deferred}
+			fields := map[string]any{"remain_quota": after.Remaining, "used_quota": after.Used, "accessed_time": common.GetTimestamp()}
+			if delta > 0 && after.Remaining > 0 {
+				fields["status"] = gorm.Expr("CASE WHEN status = ? AND unlimited_quota = ? THEN ? ELSE status END", common.TokenStatusExhausted, false, common.TokenStatusEnabled)
+			}
 			update := tx.Unscoped().Model(&Token{}).Where("id = ? AND remain_quota = ? AND used_quota = ?", id, before.Remaining, before.Used).
-				Updates(map[string]any{"remain_quota": after.Remaining, "used_quota": after.Used, "accessed_time": common.GetTimestamp()})
+				Updates(fields)
 			if update.Error != nil {
 				return update.Error
 			}
@@ -351,7 +355,11 @@ func SettleTokenDelta(userID, id int, key string, delta int) error {
 		} else {
 			q = q.Where(map[string]any{"key": key})
 		}
-		result := q.Updates(map[string]any{"remain_quota": gorm.Expr("remain_quota + ?", delta), "used_quota": gorm.Expr("used_quota - ?", delta), "accessed_time": common.GetTimestamp()})
+		fields := map[string]any{"remain_quota": gorm.Expr("remain_quota + ?", delta), "used_quota": gorm.Expr("used_quota - ?", delta), "accessed_time": common.GetTimestamp()}
+		if delta > 0 {
+			fields["status"] = exhaustedRecoveryStatusExpr(delta)
+		}
+		result := q.Updates(fields)
 		if err := receipt.outcome(result); err != nil {
 			distrustTokenQuota(id)
 			return err
@@ -362,7 +370,38 @@ func SettleTokenDelta(userID, id int, key string, delta int) error {
 		}
 	}
 	syncTokenQuotaLocked(id, key, delta)
+	if delta > 0 {
+		clearStaleExhaustedTokenCacheLocked(id, key)
+	}
 	return nil
+}
+
+// clearStaleExhaustedTokenCacheLocked busts cached Exhausted metadata via epoch mismatch (never edits MAC-signed hash).
+func clearStaleExhaustedTokenCacheLocked(id int, key string) {
+	if !common.RedisEnabled || common.RDB == nil || key == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	val, err := common.RDB.HGet(ctx, getTokenCacheKey(key), "Status").Result()
+	if err == nil && val == strconv.Itoa(common.TokenStatusExhausted) {
+		distrustTokenQuota(id)
+	}
+}
+
+// 临时保证金/并发预扣可把有限额令牌余额短暂扣到 0，触发鉴权在无 Redis 模式下把状态落库为 Exhausted。
+// 当结算找零或退款（delta>0）把余额加回正数时，在同一条 UPDATE 中原子恢复 Enabled：
+// 只恢复 status=Exhausted 的行，绝不触碰管理员手动禁用（Disabled）或过期（Expired）的令牌，也不增加 SQL 条数。
+func exhaustedRecoveryStatusExpr(delta int) any {
+	// 注意 GORM 按 key 字典序生成 SET 子句：remain_quota 排在 status 之前。
+	// MySQL 单表 UPDATE 从左到右逐列赋值，执行到 status 时 remain_quota 已是新值；
+	// PostgreSQL / SQLite 对同行列引用求的是语句开始前的旧值（含正在更新的列的旧快照），因此需加 delta。
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		return gorm.Expr("CASE WHEN status = ? AND unlimited_quota = ? AND remain_quota > 0 THEN ? ELSE status END",
+			common.TokenStatusExhausted, false, common.TokenStatusEnabled)
+	}
+	return gorm.Expr("CASE WHEN status = ? AND unlimited_quota = ? AND (remain_quota + ?) > 0 THEN ? ELSE status END",
+		common.TokenStatusExhausted, false, delta, common.TokenStatusEnabled)
 }
 
 func applyTokenQuotaDelta(id int, key string, delta int) error {
@@ -584,6 +623,17 @@ func (token *Token) updateMetadata(statusOnly bool) error {
 			return err
 		}
 		if statusOnly {
+			// Guard stale auth write-back: only transition to Exhausted/Expired from current Enabled
+			// and only when balance/expiry still satisfies it under the row lock (never overwrite Disabled).
+			if token.Status == common.TokenStatusExhausted {
+				if current.Status != common.TokenStatusEnabled || current.UnlimitedQuota || current.RemainQuota+pendingTokenQuota(current.Id) > 0 {
+					return nil
+				}
+			} else if token.Status == common.TokenStatusExpired {
+				if current.Status != common.TokenStatusEnabled || current.ExpiredTime == -1 || current.ExpiredTime > common.GetTimestamp() {
+					return nil
+				}
+			}
 			return tx.Model(token).Select("accessed_time", "status").Updates(token).Error
 		}
 		return token.updateInDB(tx)

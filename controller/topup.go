@@ -192,8 +192,9 @@ func epayCallbackPartnerMatches(client *epay.Client, params map[string]string) b
 		return false
 	}
 	return params["pid"] == expectedPID
-	// APIDUO:official-payment:END
 }
+
+// getPayMoney 统一按 RoundHalfUp 舍入到分，使各收银台下单金额、落库 Money 与预览一致。
 func getPayMoney(amount int64, group string) float64 {
 	dAmount := decimal.NewFromInt(amount)
 	// 充值金额以“展示类型”为准：
@@ -221,7 +222,8 @@ func getPayMoney(amount int64, group string) float64 {
 
 	payMoney := dAmount.Mul(dPrice).Mul(dTopupGroupRatio).Mul(dDiscount)
 
-	return payMoney.InexactFloat64()
+	return canonicalTopUpPayMoney(payMoney.InexactFloat64())
+	// APIDUO:official-payment:END
 }
 
 func getMinTopup() int64 {

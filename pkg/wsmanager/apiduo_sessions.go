@@ -359,3 +359,76 @@ func (g *SessionGroup) Shutdown(ctx context.Context) []SessionInfo {
 		return pending
 	}
 }
+
+// ReservationStepDual records reservation step with explicit per-leg attempt amounts.
+func (s *Session) ReservationStepDual(id, funding, token string, fundingAttempt, tokenAttempt int, uncertain bool) {
+	s.group.mu.Lock()
+	defer s.group.mu.Unlock()
+	r := s.requestLocked(id)
+	if r.uncertain {
+		return
+	}
+	r.Phase, r.Attempted = "reservation", fundingAttempt
+	r.Funding, r.Token, r.uncertain = funding, token, uncertain
+	r.FundingAttempt, r.TokenAttempt = fundingAttempt, tokenAttempt
+}
+
+// RefundAttemptDual records refund phase with independent funding/token amounts.
+func (s *Session) RefundAttemptDual(id string, fundingAttempt, tokenAttempt int) {
+	s.group.mu.Lock()
+	defer s.group.mu.Unlock()
+	r := s.requestLocked(id)
+	if !r.uncertain {
+		r.Phase = "refund"
+		r.Attempted = fundingAttempt
+		r.FundingAttempt, r.TokenAttempt = fundingAttempt, tokenAttempt
+	}
+}
+
+// ApplyDualLegs applies explicit per-leg delta amounts after SetOutcome without
+// changing Funding/Token states or flush outcomes computed by confirmCharge.
+func (row *SessionInfo) ApplyDualLegs(out ChargeOutcome, fundingAttempt, tokenAttempt int, tokenAttempted bool) {
+	row.SetOutcome(out)
+	row.FundingAttempt = fundingAttempt
+	row.TokenAttempt = tokenAttempt
+	if !tokenAttempted {
+		row.TokenAttempt = 0
+	}
+	row.FundingConfirmed, row.TokenConfirmed = 0, 0
+	if out.Funding == "confirmed" {
+		row.FundingConfirmed = fundingAttempt
+	}
+	if out.Token == "confirmed" {
+		row.TokenConfirmed = row.TokenAttempt
+	}
+}
+
+// RecordOutcomeDual records outcome under group lock using per-account attempt amounts.
+func (s *Session) RecordOutcomeDual(id string, out ChargeOutcome, err error, fundingAttempt, tokenAttempt int, tokenAttempted bool) {
+	s.group.mu.Lock()
+	defer s.group.mu.Unlock()
+	row := s.requestLocked(id)
+	if row.uncertain {
+		return
+	}
+	row.ApplyDualLegs(out, fundingAttempt, tokenAttempt, tokenAttempted)
+	row.uncertain = err != nil
+}
+
+// SupplementDual mirrors Supplement with independent funding/token deltas.
+func (s *Session) SupplementDual(id string, fundingDelta, tokenDelta, held, tokenHeld int, funding, token, compensation string, uncertain bool) {
+	s.group.mu.Lock()
+	defer s.group.mu.Unlock()
+	row := s.requestLocked(id)
+	if row.uncertain {
+		return
+	}
+	row.SetSupplement(fundingDelta, held, tokenHeld, funding, token, compensation, uncertain)
+	row.TokenAttempt = 0
+	if token != "not_attempted" {
+		row.TokenAttempt = tokenDelta
+	}
+	if token == "confirmed" {
+		row.TokenConfirmed = tokenHeld + tokenDelta
+	}
+}
