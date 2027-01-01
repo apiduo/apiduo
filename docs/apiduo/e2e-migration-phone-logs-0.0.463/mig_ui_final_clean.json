@@ -1,0 +1,27 @@
+[
+  {
+    "name": "F1 迁移开关通过后台 UI 保存并热加载生效",
+    "pass": true,
+    "detail": "legacy_password_migration_enabled=true"
+  },
+  {
+    "name": "F2 真实日志页 /usage-logs/common 存在「按手机号、用户名或邮箱筛选...」输入框",
+    "pass": true,
+    "detail": "url=https://apiduo.cn/usage-logs/common"
+  },
+  {
+    "name": "F3 未读紧急公告正常显示且可点击「我已阅读」关闭（无遮罩死锁）",
+    "pass": true,
+    "detail": "公告在顶层且不被迁移弹窗叠加"
+  },
+  {
+    "name": "F4 紧急公告关闭后迁移引导弹窗自动弹出且在最上层",
+    "pass": true,
+    "detail": "绑定手机号，升级账号安全弹窗自动显示"
+  },
+  {
+    "name": "F5 点击「暂不绑定，下次提醒」正常关闭引导弹窗",
+    "pass": true,
+    "detail": "left=0"
+  }
+]
