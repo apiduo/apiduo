@@ -119,7 +119,7 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 		// Per-call / per-image / async / fixed-price requests keep catalog pricing; pick the pool that can cover preConsumedQuota.
 		chosen := sub
 		if !isSeatBound && relayInfo.Billing == nil {
-			pools, qErr := loadActivePersonalPools(relayInfo.UserId, sub.SiteKey)
+			pools, qErr := loadActivePersonalPoolsForRequest(sub)
 			if qErr != nil {
 				return -1
 			}
@@ -173,7 +173,7 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 		return snap.EstimatedQuotaAfterGroup
 	}
 
-	pools, qErr := loadActivePersonalPools(relayInfo.UserId, sub.SiteKey)
+	pools, qErr := loadActivePersonalPoolsForRequest(sub)
 	if qErr != nil {
 		// Never fall back to a potentially blended context pool when DB lookup failed.
 		return -1
@@ -251,10 +251,30 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 	return preConsumedQuota
 }
 
-func loadActivePersonalPools(userId int, siteKey string) ([]model.UserSubscription, error) {
-	if model.DB == nil || userId <= 0 || strings.TrimSpace(siteKey) == "" {
+func loadActivePersonalPoolsForRequest(sub *model.UserSubscription) ([]model.UserSubscription, error) {
+	if sub == nil {
+		return nil, errors.New("missing context subscription for pool lookup")
+	}
+	if len(sub.CachedSitePools) > 0 {
+		now := time.Now().Unix()
+		out := make([]model.UserSubscription, 0, len(sub.CachedSitePools))
+		for _, p := range sub.CachedSitePools {
+			if p.SiteKey == sub.SiteKey && p.Status == "active" && p.EndTime > now && p.CodingTeamSeats == 0 {
+				out = append(out, p)
+			}
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
+	}
+	return loadActivePersonalPools(sub)
+}
+
+func loadActivePersonalPools(sub *model.UserSubscription) ([]model.UserSubscription, error) {
+	if sub == nil || model.DB == nil || sub.UserId <= 0 || strings.TrimSpace(sub.SiteKey) == "" {
 		return nil, errors.New("invalid site pool query parameters")
 	}
+	userId, siteKey := sub.UserId, sub.SiteKey
 	now := time.Now().Unix()
 	var pools []model.UserSubscription
 	if err := model.DB.Where("user_id = ? AND site_key = ? AND coding_enabled = ? AND status = ? AND end_time > ? AND coding_team_seats = 0",

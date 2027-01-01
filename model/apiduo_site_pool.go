@@ -130,10 +130,13 @@ func ensureSitePoolTables() error {
 	if sitePoolTablesReadyFor == any(DB) {
 		return nil
 	}
-	if err := DB.AutoMigrate(&SitePlanPoolMeta{}, &SiteSubscriptionPoolMeta{}); err != nil {
+	if err := DB.AutoMigrate(&SitePlanPoolMeta{}, &SiteSubscriptionPoolMeta{}, &SitePoolGrant{}); err != nil {
 		return err
 	}
 	_ = ensurePoolMetaRemindColumns()
+	if err := ensureSitePoolMainSchema(); err != nil {
+		return err
+	}
 	sitePoolTablesReadyFor = any(DB)
 	return nil
 }
@@ -145,12 +148,17 @@ func PoolKindOfPlan(planId int) string {
 		return CreditPoolKindTopup
 	}
 	_ = ensureSitePoolTables()
-	var m SitePlanPoolMeta
-	if err := DB.Where("plan_id = ?", planId).First(&m).Error; err == nil {
-		return NormalizeCreditPoolKind(m.PoolKind)
-	}
 	var p SubscriptionPlan
-	if err := DB.Select("duration_unit").Where("id = ?", planId).First(&p).Error; err == nil {
+	if err := DB.Select("id", "duration_unit", "pool_kind", "site_key").Where("id = ?", planId).First(&p).Error; err == nil {
+		if strings.TrimSpace(p.SiteKey) != "" {
+			if k := strings.TrimSpace(p.PoolKind); IsValidCreditPoolKind(k) {
+				return k
+			}
+			var m SitePlanPoolMeta
+			if err := DB.Where("plan_id = ?", planId).First(&m).Error; err == nil && IsValidCreditPoolKind(m.PoolKind) {
+				return NormalizeCreditPoolKind(m.PoolKind)
+			}
+		}
 		return poolKindFromDuration(p.DurationUnit)
 	}
 	return CreditPoolKindTopup
@@ -163,13 +171,19 @@ func PoolKindOfSubscription(userSubscriptionId int) string {
 		return CreditPoolKindTopup
 	}
 	_ = ensureSitePoolTables()
+	var sub UserSubscription
+	if err := DB.Select("id", "plan_id", "site_key", "pool_kind").Where("id = ?", userSubscriptionId).First(&sub).Error; err != nil {
+		return CreditPoolKindTopup
+	}
+	if strings.TrimSpace(sub.SiteKey) == "" {
+		return CreditPoolKindTopup
+	}
+	if k := strings.TrimSpace(sub.PoolKind); IsValidCreditPoolKind(k) {
+		return k
+	}
 	var m SiteSubscriptionPoolMeta
 	if err := DB.Where("user_subscription_id = ?", userSubscriptionId).First(&m).Error; err == nil {
 		return NormalizeCreditPoolKind(m.PoolKind)
-	}
-	var sub UserSubscription
-	if err := DB.Select("id", "plan_id", "site_key").Where("id = ?", userSubscriptionId).First(&sub).Error; err != nil {
-		return CreditPoolKindTopup
 	}
 	kindMap := PoolKindsForUserSubscriptions([]UserSubscription{sub})
 	return NormalizeCreditPoolKind(kindMap[userSubscriptionId])
@@ -188,10 +202,23 @@ func PoolKindsForUserSubscriptions(subs []UserSubscription) map[int]string {
 		ids = append(ids, s.Id)
 	}
 	known := map[int]string{}
-	var rows []SiteSubscriptionPoolMeta
-	if err := DB.Where("user_subscription_id IN ?", ids).Find(&rows).Error; err == nil {
-		for _, r := range rows {
-			known[r.UserSubscriptionId] = NormalizeCreditPoolKind(r.PoolKind)
+	needMetaIds := make([]int, 0)
+	for _, s := range subs {
+		if strings.TrimSpace(s.SiteKey) == "" {
+			continue
+		}
+		if k := strings.TrimSpace(s.PoolKind); IsValidCreditPoolKind(k) {
+			known[s.Id] = k
+		} else {
+			needMetaIds = append(needMetaIds, s.Id)
+		}
+	}
+	if len(needMetaIds) > 0 {
+		var rows []SiteSubscriptionPoolMeta
+		if err := DB.Where("user_subscription_id IN ?", needMetaIds).Find(&rows).Error; err == nil {
+			for _, r := range rows {
+				known[r.UserSubscriptionId] = NormalizeCreditPoolKind(r.PoolKind)
+			}
 		}
 	}
 	// Batch-fetch plans for any missing metadata rows so backfill costs O(1) queries, not N.
@@ -214,12 +241,16 @@ func PoolKindsForUserSubscriptions(subs []UserSubscription) map[int]string {
 	planKinds := map[int]string{}
 	if len(planIds) > 0 {
 		var plans []SubscriptionPlan
-		if err := DB.Select("id", "duration_unit").Where("id IN ?", planIds).Find(&plans).Error; err == nil {
+		if err := DB.Select("id", "duration_unit", "pool_kind").Where("id IN ?", planIds).Find(&plans).Error; err == nil {
 			for _, p := range plans {
-				planKinds[p.Id] = poolKindFromDuration(p.DurationUnit)
+				if IsValidCreditPoolKind(p.PoolKind) {
+					planKinds[p.Id] = p.PoolKind
+				} else {
+					planKinds[p.Id] = poolKindFromDuration(p.DurationUnit)
+				}
 			}
 		}
-		// Prefer explicit plan meta when present.
+		// Explicit plan meta still wins over duration fallback when main pool_kind was empty.
 		var pmetas []SitePlanPoolMeta
 		if err := DB.Where("plan_id IN ?", planIds).Find(&pmetas).Error; err == nil {
 			for _, pm := range pmetas {
@@ -280,6 +311,11 @@ func PoolKindsForPlans(plans []SubscriptionPlan) map[int]string {
 			out[p.Id] = ""
 			continue
 		}
+		if IsValidCreditPoolKind(p.PoolKind) {
+			out[p.Id] = p.PoolKind
+			known[p.Id] = true
+			continue
+		}
 		ids = append(ids, p.Id)
 		siteSet[p.Id] = true
 	}
@@ -306,8 +342,19 @@ func SetSitePlanPoolKindTx(tx *gorm.DB, planId int, siteKey, poolKind string) er
 		return nil
 	}
 	poolKind = NormalizeCreditPoolKind(poolKind)
-	m := SitePlanPoolMeta{PlanId: planId, SiteKey: siteKey, PoolKind: poolKind, UpdatedAt: common.GetTimestamp()}
-	return tx.Save(&m).Error
+	now := common.GetTimestamp()
+	m := SitePlanPoolMeta{PlanId: planId, SiteKey: siteKey, PoolKind: poolKind, UpdatedAt: now}
+	if err := tx.Save(&m).Error; err != nil {
+		return err
+	}
+	if tx.Migrator().HasColumn(&SubscriptionPlan{}, "pool_kind") {
+		if err := tx.Model(&SubscriptionPlan{}).Where("id = ?", planId).Updates(map[string]any{
+			"pool_kind": poolKind, "window_mode": WindowModeExempt, "updated_at": now,
+		}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // setSubscriptionPoolKindTx records pool kind for a subscription row inside tx.
@@ -316,18 +363,32 @@ func setSubscriptionPoolKindTx(tx *gorm.DB, userSubscriptionId int, siteKey, poo
 		return nil
 	}
 	poolKind = NormalizeCreditPoolKind(poolKind)
-	return tx.Clauses(clause.OnConflict{
+	now := common.GetTimestamp()
+	if err := tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_subscription_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{"site_key", "pool_kind", "updated_at"}),
 	}).Create(&SiteSubscriptionPoolMeta{
-		UserSubscriptionId: userSubscriptionId, SiteKey: siteKey, PoolKind: poolKind, UpdatedAt: common.GetTimestamp(),
-	}).Error
+		UserSubscriptionId: userSubscriptionId, SiteKey: siteKey, PoolKind: poolKind, UpdatedAt: now,
+	}).Error; err != nil {
+		return err
+	}
+	if tx.Migrator().HasColumn(&UserSubscription{}, "pool_kind") {
+		if err := tx.Model(&UserSubscription{}).Where("id = ?", userSubscriptionId).Updates(map[string]any{
+			"pool_kind": poolKind, "window_mode": WindowModeExempt, "updated_at": now,
+		}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // poolKindOfPlanTx resolves pool_kind from the plan's metadata row using tx, falling back to duration_unit.
 func poolKindOfPlanTx(tx *gorm.DB, plan *SubscriptionPlan) string {
 	if plan == nil || strings.TrimSpace(plan.SiteKey) == "" || plan.EntitlementVersion < 1 || !plan.CodingEnabled {
 		return ""
+	}
+	if IsValidCreditPoolKind(plan.PoolKind) {
+		return plan.PoolKind
 	}
 	if tx.Migrator().HasTable("apiduo_site_plan_pool_meta") {
 		var m SitePlanPoolMeta
@@ -378,9 +439,17 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 		candidateIDs = append(candidateIDs, c.Id)
 	}
 	kindByID := map[int]string{}
-	if len(candidateIDs) > 0 && tx.Migrator().HasTable("apiduo_site_subscription_pool_meta") {
+	missingKindIDs := make([]int, 0)
+	for _, c := range candidates {
+		if IsValidCreditPoolKind(c.PoolKind) {
+			kindByID[c.Id] = c.PoolKind
+		} else {
+			missingKindIDs = append(missingKindIDs, c.Id)
+		}
+	}
+	if len(missingKindIDs) > 0 && tx.Migrator().HasTable("apiduo_site_subscription_pool_meta") {
 		var metas []SiteSubscriptionPoolMeta
-		if err := tx.Where("user_subscription_id IN ?", candidateIDs).Find(&metas).Error; err == nil {
+		if err := tx.Where("user_subscription_id IN ?", missingKindIDs).Find(&metas).Error; err == nil {
 			for _, m := range metas {
 				kindByID[m.UserSubscriptionId] = NormalizeCreditPoolKind(m.PoolKind)
 			}
@@ -395,9 +464,13 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 	candPlanKind := map[int]string{}
 	if len(planIDsToLookup) > 0 {
 		var candPlans []SubscriptionPlan
-		if err := tx.Select("id", "duration_unit").Where("id IN ?", compactUniqueInts(planIDsToLookup)).Find(&candPlans).Error; err == nil {
+		if err := tx.Select("id", "duration_unit", "pool_kind").Where("id IN ?", compactUniqueInts(planIDsToLookup)).Find(&candPlans).Error; err == nil {
 			for _, cp := range candPlans {
-				candPlanKind[cp.Id] = poolKindFromDuration(cp.DurationUnit)
+				if IsValidCreditPoolKind(cp.PoolKind) {
+					candPlanKind[cp.Id] = cp.PoolKind
+				} else {
+					candPlanKind[cp.Id] = poolKindFromDuration(cp.DurationUnit)
+				}
 			}
 		}
 	}
@@ -423,10 +496,14 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 		}
 		updates := map[string]any{}
 		// All site pool types (monthly subscription, yearly subscription, top-up packs) have no rolling-window caps.
+		updates["pool_kind"] = poolKind
+		updates["window_mode"] = WindowModeExempt
 		updates["coding_window_5h_quota"] = CreditPackWindowQuotaSentinel
 		updates["coding_window_week_quota"] = CreditPackWindowQuotaSentinel
 		updates["coding_window_short_seconds"] = int64(5 * 3600)
 		updates["coding_window_long_seconds"] = int64(7 * 86400)
+		sub.PoolKind = poolKind
+		sub.WindowMode = WindowModeExempt
 		sub.CodingWindow5hQuota = CreditPackWindowQuotaSentinel
 		sub.CodingWindowWeekQuota = CreditPackWindowQuotaSentinel
 		sub.CodingWindowShortSeconds = 5 * 3600
@@ -455,11 +532,22 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 				return err
 			}
 		}
-		return nil
+		orderId, tradeNo := sitePoolOrderFromTx(tx)
+		return insertSitePoolGrantTx(tx, &SitePoolGrant{
+			UserSubscriptionId: sub.Id, UserId: userId, SiteKey: sub.SiteKey, PoolKind: poolKind,
+			OrderId: orderId, TradeNo: tradeNo, PlanId: sub.PlanId,
+			EventKind: "purchase", EventKey: fmt.Sprintf("purchase:sub:%d", sub.Id),
+			RequestedDeltaQuota: sub.AmountTotal, DeltaQuota: sub.AmountTotal,
+			PrevAmountTotal: 0, NewAmountTotal: sub.AmountTotal,
+			PrevEndTime: 0, NewEndTime: sub.EndTime,
+			SnapshotJson: buildSitePoolGrantSnapshotJSON(sub, poolKind), CreatedAt: now,
+		})
 	}
 
 	// Merge into the matching pool row of the SAME pool_kind (other kinds are never touched).
 	target := matching[0]
+	incomingIDSaved := sub.Id
+	incomingAmtSaved := sub.AmountTotal
 	if sub.AmountTotal > 0 && target.AmountTotal > math.MaxInt64-sub.AmountTotal {
 		return errors.New("credit pool quota overflow")
 	}
@@ -490,6 +578,8 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 		q = siteQuotaPerCreditForPlan(sub.SiteKey)
 	}
 	updates := map[string]any{
+		"pool_kind":                poolKind,
+		"window_mode":              WindowModeExempt,
 		"status":                   "active",
 		"end_time":                 newEnd,
 		"amount_total":             newTotal,
@@ -522,6 +612,20 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 		sub.PlanId = plan.Id
 	}
 	if err := tx.Model(&UserSubscription{}).Where("id = ?", target.Id).Updates(updates).Error; err != nil {
+		return err
+	}
+	orderId, tradeNo := sitePoolOrderFromTx(tx)
+	// Permanent grant event onto the surviving pool row: written BEFORE deleting the temporary sub.Id row.
+	// event_key uses the temporary row's auto-increment ID so each real purchase merges at most once.
+	if err := insertSitePoolGrantTx(tx, &SitePoolGrant{
+		UserSubscriptionId: target.Id, UserId: userId, SiteKey: target.SiteKey, PoolKind: poolKind,
+		OrderId: orderId, TradeNo: tradeNo, PlanId: sub.PlanId,
+		EventKind: "merge", EventKey: fmt.Sprintf("merge:target:%d:src:%d", target.Id, incomingIDSaved),
+		RequestedDeltaQuota: incomingAmtSaved, DeltaQuota: newTotal - target.AmountTotal,
+		PrevAmountTotal: target.AmountTotal, NewAmountTotal: newTotal,
+		PrevEndTime: target.EndTime, NewEndTime: newEnd,
+		SnapshotJson: buildSitePoolGrantSnapshotJSON(buildMergedGrantSnapshotView(sub, target, mergedPrefixes), poolKind), CreatedAt: now,
+	}); err != nil {
 		return err
 	}
 	if err := tx.Where("id = ?", sub.Id).Delete(&UserSubscription{}).Error; err != nil {
@@ -832,17 +936,23 @@ func poolKindsOfPlansTx(tx *gorm.DB, planIds []int) map[int]string {
 		return out
 	}
 	var plans []SubscriptionPlan
-	_ = tx.Select("id", "duration_unit").Where("id IN ?", planIds).Find(&plans).Error
-	for _, p := range plans {
-		out[p.Id] = poolKindFromDuration(p.DurationUnit)
-	}
+	_ = tx.Select("id", "duration_unit", "pool_kind").Where("id IN ?", planIds).Find(&plans).Error
 	known := map[int]bool{}
-	if tx.Migrator().HasTable("apiduo_site_plan_pool_meta") {
+	missingMain := make([]int, 0)
+	for _, p := range plans {
+		if IsValidCreditPoolKind(p.PoolKind) {
+			out[p.Id] = p.PoolKind
+			known[p.Id] = true
+		} else {
+			out[p.Id] = poolKindFromDuration(p.DurationUnit)
+			missingMain = append(missingMain, p.Id)
+		}
+	}
+	if len(missingMain) > 0 && tx.Migrator().HasTable("apiduo_site_plan_pool_meta") {
 		var rows []SitePlanPoolMeta
-		if err := tx.Where("plan_id IN ?", planIds).Find(&rows).Error; err == nil {
+		if err := tx.Where("plan_id IN ?", missingMain).Find(&rows).Error; err == nil {
 			for _, r := range rows {
 				out[r.PlanId] = NormalizeCreditPoolKind(r.PoolKind)
-				known[r.PlanId] = true
 			}
 		}
 	}
@@ -985,6 +1095,15 @@ func poolKindOfSubscriptionTx(tx *gorm.DB, sub *UserSubscription) string {
 	if sub == nil || sub.Id <= 0 {
 		return CreditPoolKindTopup
 	}
+	if IsValidCreditPoolKind(sub.PoolKind) {
+		return sub.PoolKind
+	}
+	if strings.TrimSpace(sub.SiteKey) == "" {
+		return CreditPoolKindTopup
+	}
+	if !tx.Migrator().HasTable("apiduo_site_subscription_pool_meta") {
+		return poolKindFromPlanTxFallback(tx, sub)
+	}
 	var m SiteSubscriptionPoolMeta
 	if err := tx.Where("user_subscription_id = ?", sub.Id).First(&m).Error; err == nil {
 		return NormalizeCreditPoolKind(m.PoolKind)
@@ -1003,4 +1122,48 @@ func poolKindOfSubscriptionTx(tx *gorm.DB, sub *UserSubscription) string {
 		}
 	}
 	return CreditPoolKindTopup
+}
+
+func poolKindFromPlanTxFallback(tx *gorm.DB, sub *UserSubscription) string {
+	if sub.PlanId > 0 && tx.Migrator().HasTable("subscription_plans") {
+		var p SubscriptionPlan
+		if err := tx.Select("duration_unit", "pool_kind").Where("id = ?", sub.PlanId).First(&p).Error; err == nil {
+			if IsValidCreditPoolKind(p.PoolKind) {
+				return p.PoolKind
+			}
+			return poolKindFromDuration(p.DurationUnit)
+		}
+	}
+	return CreditPoolKindTopup
+}
+
+func poolKindForNewSubscription(plan *SubscriptionPlan) string {
+	if plan == nil || strings.TrimSpace(plan.SiteKey) == "" || plan.EntitlementVersion < 1 || !plan.CodingEnabled {
+		return ""
+	}
+	return ResolveSitePlanPoolKind(plan.PoolKind, plan.DurationUnit)
+}
+
+func windowModeForNewSubscription(plan *SubscriptionPlan) string {
+	if poolKindForNewSubscription(plan) != "" {
+		return WindowModeExempt
+	}
+	return ""
+}
+
+func mergedRatesForEvent(sub *UserSubscription, target UserSubscription) string {
+	r := unionPoolModelRatesJSON(&target, sub)
+	if r == "" {
+		return target.CodingModelRates
+	}
+	return r
+}
+
+func buildMergedGrantSnapshotView(sub *UserSubscription, target UserSubscription, prefixes []string) *UserSubscription {
+	cp := *sub
+	if rates := mergedRatesForEvent(sub, target); rates != "" {
+		cp.CodingModelRates = rates
+	}
+	cp.CodingModelPrefixes = EncodeCodingStringList(prefixes)
+	return &cp
 }

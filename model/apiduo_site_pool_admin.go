@@ -246,6 +246,16 @@ func AdjustSitePoolQuota(ctx context.Context, in SitePoolAdjustInput) (*SitePool
 		if err := tx.Create(&rec).Error; err != nil {
 			return err
 		}
+		if err := insertSitePoolGrantTx(tx, &SitePoolGrant{
+			UserSubscriptionId: sub.Id, UserId: sub.UserId, SiteKey: sub.SiteKey, PoolKind: pk,
+			PlanId: sub.PlanId, EventKind: "admin_adjust", EventKey: "admin_adjust:" + key,
+			RequestedDeltaQuota: -delta, DeltaQuota: actualDelta,
+			PrevAmountTotal: sub.AmountTotal, NewAmountTotal: newTotal,
+			PrevEndTime: sub.EndTime, NewEndTime: sub.EndTime,
+			SnapshotJson: buildSitePoolGrantSnapshotJSON(&sub, pk), CreatedAt: now,
+		}); err != nil {
+			return err
+		}
 		sub.AmountTotal = newTotal
 		sAfter := buildSitePoolAdjustSummaryTx(tx, &sub, pk)
 		summary = &sAfter

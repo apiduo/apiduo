@@ -1946,7 +1946,10 @@ deleted	9003
 # 2027-01-01 商务联系与社群官媒第一期（rebase 到 origin/main d28f5ae78 / 0.0.484 后合并预算认账）：
 # 基线实测 504/2470/28727/9003，净增 +12 blocks、+45 added（files +0、deleted +0、unmarked=0），全部在 APIDUO:contact-support 标记块内：
 # home/footer/app-header/public-header 各 2 块、site/section-registry.tsx 2 块、section-meta.ts 1 块、apiduo-marks/marks.ts 3 块、model/main.go 1 块、router/access_token_scope_test.go 1 块。
+# 2027-01-01 站点积分池 P1：pool_kind/window_mode 落主表与发放流水表（merge-budget added 28772->28784，+12 行，files/blocks/deleted 均 0）：
+# 新列直接加在 model/subscription.go 既有 APIDUO:coding-plan 块内（SubscriptionPlan +2 字段+注释、UserSubscription +2 字段+1 非持久化请求缓存字段+注释），
+# 订单上下文传递 2 行加在既有 APIDUO:order-plan-snapshot 块内；其它改动全部位于 apiduo_site_pool*.go / apiduo_site_profile.go 等自有零上游文件。
 files	504
 blocks	2482
-added	28772
+added	28784
 deleted	9003

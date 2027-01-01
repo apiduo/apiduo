@@ -1626,6 +1626,8 @@ func UpsertSiteCodingPlanWithLock(ctx context.Context, siteKey string, in SitePl
 		// Both subscription pools and 1-year credit pack pools do not throttle by 5h/weekly windows:
 		// apply sentinel window limits and never-reset so each pool's own credit balance governs usage.
 		poolKind := ResolveSitePlanPoolKind(in.PoolKind, in.DurationUnit)
+		out.PoolKind = poolKind
+		out.WindowMode = WindowModeExempt
 		ApplyPureCreditPackWindowDefaults(&out)
 		// Pin duration to the pool_kind so pool rows created from this plan always get the pool's own lifecycle:
 		//   subscription -> month/1, yearly -> year/1, topup -> day/ValidityDays(default 365).

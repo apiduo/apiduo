@@ -844,8 +844,8 @@ function SitePlansTab(props: { siteKey: string; q: number; draft: SiteProfileDoc
           <div className='space-y-1'><Label>档位名称</Label><Input value={title} onChange={(e) => setTitle(e.target.value)} /></div>
           <div className='space-y-1'><Label>人民币售价（¥）</Label><Input type='number' value={price} onChange={(e) => setPrice(e.target.value)} /></div>
           <div className='space-y-1'><Label>每月含积分</Label><Input type='number' value={credits} onChange={(e) => setCredits(e.target.value)} /></div>
-          <div className='space-y-1'><Label>5 小时短窗积分</Label><Input type='number' value={winShort} onChange={(e) => setWinShort(e.target.value)} /></div>
-          <div className='space-y-1'><Label>7 天长窗积分</Label><Input type='number' value={winLong} onChange={(e) => setWinLong(e.target.value)} /></div>
+          <div className='space-y-1'><Label>5 小时短窗积分（当前积分池免滚动窗，仅存档）</Label><Input type='number' value={winShort} onChange={(e) => setWinShort(e.target.value)} /></div>
+          <div className='space-y-1'><Label>7 天长窗积分（当前积分池免滚动窗，仅存档）</Label><Input type='number' value={winLong} onChange={(e) => setWinLong(e.target.value)} /></div>
           <div className='space-y-1'><Label>并发数</Label><Input type='number' value={concurrency} onChange={(e) => setConcurrency(e.target.value)} /></div>
           <div className='space-y-1 md:col-span-3'>
             <Label>所属积分池类型（pool_kind）</Label>
