@@ -396,7 +396,9 @@ func sanitizeTimeWindow(raw string) (string, error) {
 	}
 	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02 15:04"} {
 		if t, err := time.ParseInLocation(layout, raw, time.Local); err == nil {
-			return t.Format("2006-01-02T15:04:05"), nil
+			// RFC3339 with Z / ±HH:MM carries its own offset; convert to local wall time before formatting
+			// so window comparison against time.Local wall strings stays correct and idempotent.
+			return t.In(time.Local).Format("2006-01-02T15:04:05"), nil
 		}
 	}
 	return "", fmt.Errorf("invalid datetime format: %s", raw)

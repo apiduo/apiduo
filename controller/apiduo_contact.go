@@ -101,6 +101,12 @@ func CreatePublicContactInquiry(c *gin.Context) {
 		return
 	}
 
+	// 幂等短路放在 IP 限流之前：已达频控上限的客户端重试同一 client_token 时，仍应拿回自己的原单号而非 429。
+	if existing, err := model.FindInquiryByClientToken(req.ClientToken); err == nil && existing != nil {
+		common.ApiSuccess(c, gin.H{"ticket_no": existing.TicketNo, "status": existing.Status, "duplicated": true})
+		return
+	}
+
 	ipHash := sha256Hex(c.ClientIP())
 	limit := pub.FormIPLimit
 	if limit <= 0 {
@@ -189,9 +195,12 @@ func sha256Hex(s string) string {
 }
 
 func notifyWeComInquiry(in *model.BizInquiry, siteKey string) {
-	draft := model.GetDraftContactTree()
-	tree := draft
-	r := tree.Resolve(siteKey, "")
+	// 只按「已发布（Published）」快照里的通知配置外发；草稿里的 webhook 未经发布绝不可生效。
+	env := model.GetPublishedContactEnvelope()
+	if env == nil {
+		return
+	}
+	r := env.Tree.Resolve(siteKey, "")
 	hook := strings.TrimSpace(r.Inquiries.WecomWebhook)
 	if hook == "" {
 		return
@@ -359,7 +368,7 @@ func mustMarshalTree(t contact_setting.Tree) string {
 }
 
 // UpdateContactDraft PUT /api/apiduo/admin/contact-setting/draft
-// 请求体：{ "expected_published_revision": <int64>, "draft": <Tree>, "draft_json": "<原始草稿字符串（可选，作并发基线）>" }
+// 请求体：{ "expected_published_revision": <int64>, "draft": <Tree>, "base_draft_json": "<读取草稿时的原始 JSON 基线，必填校验>" }
 func UpdateContactDraft(c *gin.Context) {
 	var req struct {
 		ExpectedPublishedRevision *int64               `json:"expected_published_revision"`
@@ -645,7 +654,7 @@ func GetContactGuide(c *gin.Context) {
 		},
 		"rollout": gin.H{
 			"site_keys_served_publicly": contact_setting.RolloutSiteKeys,
-			"host_resolution":           "Non-main BrandSite hosts resolve to their public_origin host; unknown/localhost/main hosts resolve to main",
+			"host_resolution":           "Only ServerAddress host and loopback (localhost/127.0.0.1/::1) resolve to main; BrandSite hosts resolve to their BrandSiteKey; all other hosts resolve to their normalized hostname (not rolled out in phase 1)",
 		},
 		"channel_types": contact_setting.ChannelTypes(),
 		"profiles":      contact_setting.Profiles(),

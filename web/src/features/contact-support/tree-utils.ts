@@ -149,7 +149,8 @@ export function writeSectionToLayer(
   sectionId: string,
   profileKey: string,
   target: { kind: 'site'; siteKey: string } | { kind: 'profile' } | { kind: 'global' },
-  updater: (cur: ContactSection) => ContactSection | null
+  updater: (cur: ContactSection) => ContactSection | null,
+  seedWhenMissing?: ContactSection
 ): ContactTree {
   const next = clone(tree)
   const profileOfView =
@@ -170,23 +171,36 @@ export function writeSectionToLayer(
   if (!(sectionId in secs)) {
     const resolved = resolveSections(next, target.kind === 'site' ? target.siteKey : 'main', profileOfView)
     const found = resolved.find((s) => s.id === sectionId)
-    if (!found) return next
-    const clean = clone(found)
-    delete clean.origin
-    delete clean.overridden
-    delete clean.is_new_in_site
-    secs[sectionId] = clean
-    if (target.kind === 'site' && layer.order && !ord.includes(sectionId)) {
-      // keep original template order position; do not push duplicate to end
+    if (found) {
+      const clean = clone(found)
+      delete clean.origin
+      delete clean.overridden
+      delete clean.is_new_in_site
+      secs[sectionId] = clean
+      if (target.kind === 'site' && layer.order && !ord.includes(sectionId)) {
+        // keep original template order position; do not push duplicate to end
+      }
+    } else if (seedWhenMissing && seedWhenMissing.id === sectionId) {
+      // Brand-new section that does not exist in any inherited layer: write it into the target layer.
+      const seed = clone(seedWhenMissing)
+      delete seed.origin
+      delete seed.overridden
+      delete seed.is_new_in_site
+      secs[sectionId] = seed
+      if (!ord.includes(sectionId)) ord.push(sectionId)
+    } else {
+      return next
     }
   }
 
   const currentSec = secs[sectionId]
   if (!currentSec) return next
   const updated = updater(clone(currentSec))
-  secs[sectionId] = updated
   if (updated === null) {
+    delete secs[sectionId]
     layer.order = ord.filter((x) => x !== sectionId)
+  } else {
+    secs[sectionId] = updated
   }
   return next
 }

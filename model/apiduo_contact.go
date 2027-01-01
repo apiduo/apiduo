@@ -45,8 +45,10 @@ func (e *ContactDraftConflictError) Error() string {
 
 // ContactRelease 不可变发布快照：回滚 = 复制旧快照生成新 revision，绝不 UPDATE/DELETE 历史。
 type ContactRelease struct {
-	Revision    int64     `json:"revision" gorm:"primaryKey;autoIncrement:false"`
-	TreeJSON    string    `json:"-" gorm:"type:text"`
+	Revision int64 `json:"revision" gorm:"primaryKey;autoIncrement:false"`
+	// TreeJSON is omitted in list responses (ListContactReleases selects metadata columns only)
+	// and included in single-release detail responses so callers can inspect historical snapshots.
+	TreeJSON    string    `json:"tree_json,omitempty" gorm:"type:text"`
 	Note        string    `json:"note" gorm:"type:varchar(255)"`
 	Operator    string    `json:"operator" gorm:"type:varchar(64)"`
 	PublishedAt int64     `json:"published_at" gorm:"index"`
@@ -231,31 +233,50 @@ func SaveContactDraft(tree contact_setting.Tree) (string, error) {
 	return encoded, err
 }
 
-// MutateContactDraft 串行读-改-写草稿（带并发基线检查）。baseRaw 为调用方读取草稿时拿到的原始 JSON（空串代表尚未写过草稿）。
+// MutateContactDraft 串行读-改-写草稿（带强制并发基线检查）。baseRaw 为调用方读取草稿时拿到的原始 JSON。
+// 乐观锁规则：
+//   - 若 options 中已有草稿（current 非空）：baseRaw 必须非空、可解析且与 current 规范化后一致，否则一律返回 409 ContactDraftConflictError。
+//     禁止空串或非法 JSON 绕过并发检查覆盖他人草稿。
+//   - 若 options 中尚无草稿（首次写入）：baseRaw 为空、可解析为空 Tree，或与 DefaultTree 规范化后一致时均视为基线匹配。
 func MutateContactDraft(baseRaw string, mutate func(cur contact_setting.Tree) (contact_setting.Tree, error)) (string, error) {
 	var nextRaw string
+	trimmedBase := strings.TrimSpace(baseRaw)
 	_, err := MutateOption(ContactDraftOptionKey, func(current string) (string, error) {
-		// current 与 baseRaw 比较：双方都为空/仅规范化差异时视为一致
 		curTree, err := contact_setting.ParseTree(current)
 		if err != nil {
 			curTree = contact_setting.DefaultTree()
 		}
 		normCurrent := rawOfTree(curTree)
-		if baseRaw != "" {
-			baseTree, bErr := contact_setting.ParseTree(baseRaw)
-			if bErr == nil && rawOfTree(baseTree) != normCurrent {
-				return "", &ContactDraftConflictError{}
+		hasStoredDraft := strings.TrimSpace(current) != ""
+
+		baseMatches := false
+		if trimmedBase != "" {
+			if baseTree, bErr := contact_setting.ParseTree(trimmedBase); bErr == nil {
+				normBase := rawOfTree(baseTree)
+				if normBase == normCurrent {
+					baseMatches = true
+				} else if !hasStoredDraft {
+					// 首次落库前允许以默认树作为基线
+					defNorm := rawOfTree(contact_setting.DefaultTree())
+					if normBase == defNorm && normCurrent == defNorm {
+						baseMatches = true
+					}
+				}
 			}
+		} else if !hasStoredDraft {
+			baseMatches = true
 		}
+		if !baseMatches {
+			return "", &ContactDraftConflictError{}
+		}
+
 		nextTree, err := mutate(curTree)
 		if err != nil {
 			return "", err
 		}
 		nextRaw = rawOfTree(nextTree)
-		if strings.TrimSpace(current) != "" {
-			if t2, e2 := contact_setting.ParseTree(current); e2 == nil && rawOfTree(t2) == nextRaw {
-				return current, nil
-			}
+		if hasStoredDraft && rawOfTree(curTree) == nextRaw {
+			return current, nil
 		}
 		return nextRaw, nil
 	})
@@ -441,6 +462,22 @@ func findInquiryByToken(token string) (*BizInquiry, error) {
 		return nil, err
 	}
 	return &in, nil
+}
+
+// FindInquiryByClientToken 按幂等键查找已受理的需求单（供提交接口在限流前做幂等短路，避免重试被 429 误伤）。
+func FindInquiryByClientToken(token string) (*BizInquiry, error) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return nil, ErrInquiryNotFound
+	}
+	in, err := findInquiryByToken(token)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrInquiryNotFound
+		}
+		return nil, err
+	}
+	return in, nil
 }
 
 func CountRecentInquiriesByIPHash(ipHash string, since time.Time) (int64, error) {
