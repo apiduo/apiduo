@@ -890,41 +890,82 @@ func generateUniqueAffCodeTx(tx *gorm.DB) (string, error) {
 	return "", errors.New("failed to allocate unique aff code")
 }
 
+// phoneUsernameCandidates returns ordered username candidates for a phone registration:
+// plain 11-digit phone first, then "p"+phone (12 chars), then opaque random aliases.
+func phoneUsernameCandidates(digits string, tx *gorm.DB) []string {
+	candidates := make([]string, 0, 8)
+	for _, primary := range []string{digits, "p" + digits} {
+		var count int64
+		if err := tx.Unscoped().Model(&User{}).Where("username = ?", primary).Count(&count).Error; err == nil && count == 0 {
+			candidates = append(candidates, primary)
+		}
+	}
+	for range 8 {
+		u := "u" + strings.ToLower(common.GetRandomString(8))
+		var count int64
+		if err := tx.Unscoped().Model(&User{}).Where("username = ?", u).Count(&count).Error; err == nil && count == 0 {
+			candidates = append(candidates, u)
+		}
+	}
+	return candidates
+}
+
 // CreatePhoneUserWithTx creates a password-less phone-anchored user without calling upstream
 // InsertWithTx (which overwrites AffCode with 4 characters). Caller must run FinishInsert after commit.
-// username is an opaque random alias; display_name does not embed phone digits.
+// username uses the 11-digit phone number when available (fallback to p<phone> / random alias if taken);
+// display_name is the masked phone number.
 func CreatePhoneUserWithTx(tx *gorm.DB, phoneE164 string) (*User, error) {
-	if _, err := NormalizePhoneE164(phoneE164); err != nil {
-		return nil, err
-	}
-	username, err := generateUniqueUsernameTx(tx)
+	norm, err := NormalizePhoneE164(phoneE164)
 	if err != nil {
 		return nil, err
 	}
+	digits := strings.TrimPrefix(norm, "+86")
 	affCode, err := generateUniqueAffCodeTx(tx)
 	if err != nil {
 		return nil, err
 	}
-	displayName := strings.TrimPrefix(MaskPhoneE164(phoneE164), "+86")
+	displayName := strings.TrimPrefix(MaskPhoneE164(norm), "+86")
 	if len(displayName) > 20 {
 		displayName = displayName[:20]
 	}
-	user := &User{
-		Username:    username,
-		Password:    "",
-		DisplayName: displayName,
-		Role:        common.RoleCommonUser,
-		Status:      common.UserStatusEnabled,
-		Email:       "",
-		Quota:       common.QuotaForNewUser,
-		Group:       "default",
-		AffCode:     affCode,
+
+	// Run each candidate insert in its own transaction scope: GORM uses a savepoint when
+	// tx is already inside a transaction and rolls back only that scope on error, keeping
+	// the outer transaction valid for the next candidate (MySQL / PostgreSQL / SQLite).
+	candidates := phoneUsernameCandidates(digits, tx)
+	var lastErr error
+	for _, username := range candidates {
+		user := &User{
+			Username:    username,
+			Password:    "",
+			DisplayName: displayName,
+			Role:        common.RoleCommonUser,
+			Status:      common.UserStatusEnabled,
+			Email:       "",
+			Quota:       common.QuotaForNewUser,
+			Group:       "default",
+			AffCode:     affCode,
+		}
+		user.SetSetting(dto.UserSetting{})
+		err := tx.Transaction(func(inner *gorm.DB) error {
+			return inner.Create(user).Error
+		})
+		if err == nil {
+			return user, nil
+		}
+		if !isDuplicateKeyError(err) {
+			return nil, err
+		}
+		lastErr = err
+		// Refresh aff_code in case the collision was on aff_code rather than username.
+		if affCode, err = generateUniqueAffCodeTx(tx); err != nil {
+			return nil, err
+		}
 	}
-	user.SetSetting(dto.UserSetting{})
-	if err := tx.Create(user).Error; err != nil {
-		return nil, err
+	if lastErr != nil {
+		return nil, lastErr
 	}
-	return user, nil
+	return nil, errors.New("failed to create phone user")
 }
 
 // UserHasAssets reports whether the user holds quota, an active subscription, or an enabled API token.
