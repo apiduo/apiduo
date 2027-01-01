@@ -22,6 +22,8 @@ import { ArrowLeft, CheckCircle2, Plus, RefreshCw, Rocket, ShieldCheck, XCircle 
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { SiteNotifyTab } from './site-notify-tab'
+
 import { SectionPageLayout } from '@/components/layout'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -64,6 +66,7 @@ const TABS = [
   ['brand', '品牌与主题'],
   ['unit', '量纲与收款'],
   ['plans', '套餐配置'],
+  ['notify', '到期与提醒通知'],
   ['models', '模型目录与积分价'],
   ['hero', '落地页文案'],
   ['history', '发布记录'],
@@ -614,6 +617,8 @@ function SiteEditor({ siteKey, onBack }: { siteKey: string; onBack: () => void }
           </CardContent>
         </Card>
       ) : null}
+
+      {tab === 'notify' ? <SiteNotifyTab siteKey={siteKey} /> : null}
 
       {tab === 'plans' ? (
         <SitePlansTab siteKey={siteKey} q={draft.unit.quota_per_unit} draft={draft} onSyncPlanIds={(ids) => update((d) => ({ ...d, plan_ids: ids }))} onChanged={async () => { await detailQuery.refetch(); }} />

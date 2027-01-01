@@ -67,6 +67,7 @@ import { getUserCodingDetail, grantUserCodingPlan } from './api'
 import { splitWalletUsage } from './format'
 import type { UserCodingTokenDetail } from './types'
 import { UserCodingSubscriptionCard } from './user-coding-subscription-card'
+import { UserSitePoolsSection } from './user-site-pools-section'
 
 interface Props {
   open: boolean
@@ -375,6 +376,10 @@ export function TokenPlanDetailContent(props: Props) {
                   'Overview 7-day usage sums all Token Plan logs for this user; per-plan figures below are grouped by bound subscription and may differ for historical unbound logs.'
                 )}
               </p>
+            )}
+
+            {detail.site_pools && detail.site_pools.length > 0 && (
+              <UserSitePoolsSection sitePools={detail.site_pools} />
             )}
 
             {/* 订阅列表 */}

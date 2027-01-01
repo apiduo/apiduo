@@ -17,12 +17,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import dayjs from 'dayjs'
-import { AlertTriangle, Gauge, Gift, RotateCcw, ShieldOff } from 'lucide-react'
+import { AlertTriangle, Coins, Gauge, Gift, RotateCcw, ShieldOff } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -42,6 +59,16 @@ import {
   updateCodingPlanConcurrency,
 } from '@/features/apiduo-coding-plan/api'
 import { useCodingPlanMoney } from '@/features/apiduo-coding-plan/lib/currency'
+import {
+  sitePoolKindLabel,
+  type SiteCreditPoolKind,
+} from '@/features/apiduo-coding-plan/lib/credit-pools'
+import {
+  adjustAdminSitePoolQuota,
+  getAdminSitePoolSummary,
+  type SitePoolAdjustSummary,
+  type SitePoolRecentOrder,
+} from '@/features/apiduo-coding-plan/api'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatTimestampToDate, formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -109,6 +136,15 @@ export function UserCodingSubscriptionCard(props: Props) {
   const [grantIfEmpty, setGrantIfEmpty] = useState(true)
   const [resetReason, setResetReason] = useState('')
   const [invalidateOpen, setInvalidateOpen] = useState(false)
+  const [confirmEntirePool, setConfirmEntirePool] = useState(false)
+  const [invalidateReason, setInvalidateReason] = useState('')
+  const [adjustOpen, setAdjustOpen] = useState(false)
+  const [adjustSummary, setAdjustSummary] = useState<SitePoolAdjustSummary | null>(null)
+  const [recentOrders, setRecentOrders] = useState<SitePoolRecentOrder[]>([])
+  const [deductMode, setDeductMode] = useState<'credits' | 'order'>('credits')
+  const [deductCredits, setDeductCredits] = useState('')
+  const [selectedOrderId, setSelectedOrderId] = useState('')
+  const [adjustReason, setAdjustReason] = useState('')
   const [busy, setBusy] = useState(false)
 
   const sub = props.item.subscription
@@ -126,6 +162,18 @@ export function UserCodingSubscriptionCard(props: Props) {
     0,
     Math.ceil((sub.end_time * 1000 - nowMs) / 86400000)
   )
+  const siteKey = sub.site_key || ''
+  const isSitePool = Boolean(siteKey)
+  const poolQ =
+    sub.quota_per_credit && sub.quota_per_credit > 0
+      ? sub.quota_per_credit
+      : 50000
+  const poolKind = props.item.pool_kind || (siteKey ? 'topup' : '')
+  const isCreditPool = isSitePool && Boolean(poolKind)
+  const fmtCredits = (raw: number) => {
+    const val = Math.round((raw / poolQ) * 100) / 100
+    return `${val.toLocaleString(locale)} ${t('Credits')}`
+  }
   const totalPct = quotaPercent(sub.amount_used, sub.amount_total)
   const shortPct = quotaPercent(
     props.item.short_window_used,
@@ -216,9 +264,82 @@ export function UserCodingSubscriptionCard(props: Props) {
   const handleInvalidate = async () => {
     setBusy(true)
     try {
-      const msg = await invalidateUserCodingSubscription(sub.id)
+      const msg = await invalidateUserCodingSubscription(
+        sub.id,
+        invalidateReason.trim() || undefined,
+        isCreditPool ? 'entire_pool' : undefined
+      )
       toast.success(msg || t('Has been invalidated'))
       setInvalidateOpen(false)
+      setConfirmEntirePool(false)
+      setInvalidateReason('')
+      await props.onChanged()
+    } catch (err) {
+      handleServerError(err, t('Operation failed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openAdjustDialog = async () => {
+    setAdjustOpen(true)
+    setDeductCredits('')
+    setSelectedOrderId('')
+    setAdjustReason('')
+    setDeductMode('credits')
+    try {
+      const res = await getAdminSitePoolSummary(sub.id)
+      setAdjustSummary(res.summary)
+      setRecentOrders(res.recent_orders || [])
+    } catch (err) {
+      handleServerError(err, t('Operation failed'))
+      setAdjustOpen(false)
+    }
+  }
+
+  const handleAdjust = async () => {
+    if (!adjustReason.trim()) {
+      toast.error(t('Please enter a reason for audit log'))
+      return
+    }
+    let creditsToDeduct = 0
+    let orderId = ''
+    if (deductMode === 'order') {
+      const ord = recentOrders.find((o) => String(o.id) === selectedOrderId)
+      if (!ord || ord.credits <= 0) {
+        toast.error(t('Please select an order to deduct'))
+        return
+      }
+      creditsToDeduct = ord.credits
+      orderId = ord.trade_no
+    } else {
+      creditsToDeduct = Number(deductCredits)
+    }
+    if (!Number.isFinite(creditsToDeduct) || creditsToDeduct <= 0) {
+      toast.error(t('Enter a positive credit amount'))
+      return
+    }
+    const maxCredits = adjustSummary
+      ? Math.floor((adjustSummary.max_deductible_quota / poolQ) * 100) / 100
+      : creditsToDeduct
+    if (creditsToDeduct > maxCredits + 1e-9) {
+      toast.error(t('Cannot exceed safe deductible credits ({{count}})', { count: maxCredits }))
+      return
+    }
+    setBusy(true)
+    try {
+      await adjustAdminSitePoolQuota(sub.id, {
+        deduct_credits: creditsToDeduct,
+        expected_total: adjustSummary?.amount_total,
+        idempotency_key:
+          typeof crypto !== 'undefined' && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `adj-${sub.id}-${Date.now()}`,
+        order_id: orderId || undefined,
+        reason: adjustReason.trim(),
+      })
+      toast.success(t('Pool credits deducted successfully'))
+      setAdjustOpen(false)
       await props.onChanged()
     } catch (err) {
       handleServerError(err, t('Operation failed'))
@@ -240,6 +361,16 @@ export function UserCodingSubscriptionCard(props: Props) {
               effectiveStatus={props.item.effective_status}
               t={t}
             />
+            {isCreditPool && poolKind ? (
+              <StatusBadge
+                label={sitePoolKindLabel((poolKind === 'subscription' || poolKind === 'yearly' ? poolKind : 'topup') as SiteCreditPoolKind, t)}
+                variant='info'
+                copyable={false}
+              />
+            ) : null}
+            {siteKey ? (
+              <span className='text-muted-foreground text-[11px]'>site: {siteKey}</span>
+            ) : null}
           </div>
           <div className='text-muted-foreground text-xs'>
             {t('Source')}: {t(sourceLabelKey(sub.source))} ·{' '}
@@ -266,7 +397,7 @@ export function UserCodingSubscriptionCard(props: Props) {
               <Gauge className='size-3.5' />
               {t('Adjust concurrency')}
             </Button>
-            <Button
+{!isCreditPool && (<>            <Button
               type='button'
               size='sm'
               variant='outline'
@@ -292,15 +423,34 @@ export function UserCodingSubscriptionCard(props: Props) {
               <Gift className='size-3.5' />
               {t('Gift reset credits')}
             </Button>
+</>)}            {isCreditPool ? (
+              <Button
+                type='button'
+                size='sm'
+                variant='outline'
+                onClick={() => void openAdjustDialog()}
+                data-testid={`pool-deduct-btn-${sub.id}`}
+              >
+                <Coins className='size-3.5' />
+                {t('Deduct pool credits')}
+              </Button>
+            ) : null}
             <Button
               type='button'
               size='sm'
               variant='ghost'
               className='text-destructive hover:text-destructive'
-              onClick={() => setInvalidateOpen(true)}
+              onClick={() => {
+                setInvalidateReason('')
+                if (isCreditPool) {
+                  setConfirmEntirePool(true)
+                } else {
+                  setInvalidateOpen(true)
+                }
+              }}
             >
               <ShieldOff className='size-3.5' />
-              {t('Invalidate')}
+              {isCreditPool ? t('Invalidate entire pool') : t('Invalidate')}
             </Button>
           </div>
         )}
@@ -322,11 +472,15 @@ export function UserCodingSubscriptionCard(props: Props) {
       {/* 总额度 */}
       <div className='bg-muted/40 space-y-2 rounded-lg p-3'>
         <div className='flex items-center justify-between text-xs'>
-          <span className='font-medium'>{t('Plan period quota')}</span>
+          <span className='font-medium'>{isCreditPool ? t('Pool credits (used / total)') : t('Plan period quota')}</span>
           <span className='font-medium tabular-nums'>
-            {money.formatQuota(sub.amount_used)} /{' '}
+            {isCreditPool
+              ? fmtCredits(sub.amount_used)
+              : money.formatQuota(sub.amount_used)}{' '}/{' '}
             {sub.amount_total > 0
-              ? money.formatQuota(sub.amount_total)
+              ? isCreditPool
+                ? fmtCredits(sub.amount_total)
+                : money.formatQuota(sub.amount_total)
               : t('Unlimited')}{' '}
             ({formatNumber(totalPct, locale)}%)
           </span>
@@ -345,7 +499,11 @@ export function UserCodingSubscriptionCard(props: Props) {
         </p>
       </div>
 
-      {/* 双滚动窗口 */}
+      {isCreditPool ? (
+        <div className='rounded-lg border border-dashed p-3 text-xs text-muted-foreground'>
+          {t('Credit pool has no 5-hour or weekly window caps; deduction follows monthly pool → annual pool → top-up pool priority and uses this pool balance only.')}
+        </div>
+      ) : (
       <div className='grid gap-3 sm:grid-cols-2'>
         <div className='space-y-1.5 rounded-lg border p-3'>
           <div className='flex items-center justify-between text-xs'>
@@ -426,7 +584,7 @@ export function UserCodingSubscriptionCard(props: Props) {
           )}
         </div>
       </div>
-
+      )}
       {/* 并发 / 令牌 / 席位 / 清窗 */}
       <dl className='grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-4'>
         <div>
@@ -443,16 +601,20 @@ export function UserCodingSubscriptionCard(props: Props) {
             {sub.coding_token_limit || t('Unlimited')}
           </dd>
         </div>
-        <div>
-          <dt className='text-muted-foreground'>{t('Window reset credits')}</dt>
-          <dd className='font-medium tabular-nums'>
-            {resetRemaining} / {sub.coding_reset_total}
-          </dd>
-        </div>
+        {!isCreditPool && (
+          <div>
+            <dt className='text-muted-foreground'>{t('Window reset credits')}</dt>
+            <dd className='font-medium tabular-nums'>
+              {resetRemaining} / {sub.coding_reset_total}
+            </dd>
+          </div>
+        )}
         <div>
           <dt className='text-muted-foreground'>{t('7-day plan usage')}</dt>
           <dd className='font-medium tabular-nums'>
-            {money.formatQuota(props.item.usage_7d_quota)} ·{' '}
+            {isCreditPool
+              ? fmtCredits(props.item.usage_7d_quota)
+              : money.formatQuota(props.item.usage_7d_quota)} ·{' '}
             {formatNumber(props.item.usage_7d_requests, locale)} {t('requests')}
           </dd>
         </div>
@@ -651,6 +813,146 @@ export function UserCodingSubscriptionCard(props: Props) {
           isLoading={busy}
           handleConfirm={() => void handleInvalidate()}
         />
+      )}
+
+      {/* Site credit pool: double-confirm wiping the ENTIRE merged pool */}
+      <AlertDialog
+        open={confirmEntirePool}
+        onOpenChange={setConfirmEntirePool}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t('Invalidate ENTIRE merged credit pool?')}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(
+                'This pool merges all recharges of the same pool type. Invalidating immediately deactivates the ENTIRE merged balance, not just one purchase. To refund or deduct a specific order, cancel and use "Deduct pool credits" instead.'
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className='space-y-1.5'>
+            <Label>{t('Reason (required, recorded in audit log)')}</Label>
+            <Input
+              value={invalidateReason}
+              onChange={(e) => setInvalidateReason(e.target.value)}
+              maxLength={200}
+              placeholder={t('e.g. full account refund approved by support lead')}
+            />
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>{t('Cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busy || !invalidateReason.trim()}
+              onClick={(e) => {
+                e.preventDefault()
+                void handleInvalidate()
+              }}
+              className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
+            >
+              {t('Confirm invalidate entire pool')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Deduct specific credits from merged pool */}
+      {adjustOpen && (
+        <Dialog open={adjustOpen} onOpenChange={setAdjustOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>
+                {t('Deduct pool credits')} · {props.item.plan_title}
+              </DialogTitle>
+            </DialogHeader>
+            <div className='space-y-3 py-2 text-xs'>
+              <div className='bg-muted/50 rounded-lg p-3 space-y-1 tabular-nums'>
+                <div>
+                  {t('Current pool total')}:{' '}
+                  <b>{adjustSummary ? fmtCredits(adjustSummary.amount_total) : fmtCredits(sub.amount_total)}</b>
+                </div>
+                <div>
+                  {t('Already used')}:{' '}
+                  <b>{adjustSummary ? fmtCredits(adjustSummary.amount_used) : fmtCredits(sub.amount_used)}</b>
+                </div>
+                <div>
+                  {t('Max safe deductible')}:{' '}
+                  <b className='text-emerald-600'>
+                    {adjustSummary
+                      ? fmtCredits(adjustSummary.max_deductible_quota)
+                      : '-'}
+                  </b>
+                </div>
+              </div>
+              <div className='flex gap-2'>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant={deductMode === 'credits' ? 'default' : 'outline'}
+                  onClick={() => setDeductMode('credits')}
+                >
+                  {t('By credits')}
+                </Button>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant={deductMode === 'order' ? 'default' : 'outline'}
+                  onClick={() => setDeductMode('order')}
+                >
+                  {t('By recent order')}
+                </Button>
+              </div>
+              {deductMode === 'credits' ? (
+                <div className='space-y-1.5'>
+                  <Label>{t('Credits to deduct')}</Label>
+                  <Input
+                    type='number'
+                    min={1}
+                    value={deductCredits}
+                    onChange={(e) => setDeductCredits(e.target.value)}
+                    placeholder='6000'
+                  />
+                  <p className='text-muted-foreground text-[11px]'>
+                    {t('Only reduces total pool quota; remaining credits above used balance stay intact. Idempotent per submission.')}
+                  </p>
+                </div>
+              ) : (
+                <div className='space-y-1.5'>
+                  <Label>{t('Select recent paid order')}</Label>
+                  <Select value={selectedOrderId} onValueChange={(v) => setSelectedOrderId(v ?? '')}>
+                    <SelectTrigger className='w-full'>
+                      <SelectValue placeholder={t('Select an order')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {recentOrders.map((o) => (
+                        <SelectItem key={o.id} value={String(o.id)}>
+                          ¥{o.money} · {o.credits > 0 ? `${o.credits.toLocaleString()} ${t('Credits')}` : o.trade_no.slice(-8)} · {dayjs(o.complete_time * 1000).format('MM-DD HH:mm')}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              <div className='space-y-1.5'>
+                <Label>{t('Reason (required, recorded in audit log)')}</Label>
+                <Input
+                  value={adjustReason}
+                  onChange={(e) => setAdjustReason(e.target.value)}
+                  maxLength={200}
+                  placeholder={t('e.g. refund order TRADE_NO')}
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant='outline' onClick={() => setAdjustOpen(false)} disabled={busy}>
+                {t('Cancel')}
+              </Button>
+              <Button onClick={() => void handleAdjust()} disabled={busy || !adjustReason.trim()}>
+                {t('Confirm deduction')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
     </section>
   )

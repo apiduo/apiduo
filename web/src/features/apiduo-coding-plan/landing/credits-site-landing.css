@@ -326,3 +326,112 @@ For commercial licensing, please contact support@quantumnous.com
 .wb-cs-yr-orig s { color: var(--cs-muted); }
 .wb-cs-yr-orig b { color: #d9381a; font-weight: 700; }
 .wb-cs-yr-orig span { color: var(--cs-accent-deep); font-weight: 600; }
+
+.wb-cs-logo-img {
+  height: 32px;
+  width: auto;
+  max-width: 160px;
+  object-fit: contain;
+  border-radius: 6px;
+  display: block;
+}
+
+.wb-cs-pool-compare {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 18px 0 10px;
+}
+
+.wb-cs-pool-card {
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  border-radius: 14px;
+  padding: 18px 18px 16px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-cs-pool-card:hover {
+  border-color: var(--wb-cs-accent, #00b578);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+.wb-cs-pool-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wb-cs-pool-card-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.wb-cs-pool-prio {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(0, 181, 120, 0.1);
+  color: var(--wb-cs-accent, #009966);
+  white-space: nowrap;
+}
+
+.wb-cs-pool-prio.prio-3 {
+  background: rgba(15, 23, 42, 0.06);
+  color: #475569;
+}
+
+.wb-cs-pool-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #475569;
+  line-height: 1.55;
+}
+
+.wb-cs-pool-meta b {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.wb-cs-pool-card-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(15, 23, 42, 0.08);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wb-cs-accent, #009966);
+}
+
+@media (max-width: 900px) {
+  .wb-cs-pool-compare {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wb-cs-pool-compare-title-row {
+  margin-bottom: 4px;
+}
+
+.wb-cs-pool-compare-title {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.wb-cs-pool-compare-sub {
+  margin: 0;
+  font-size: 13px;
+  color: #64748b;
+  line-height: 1.6;
+}
