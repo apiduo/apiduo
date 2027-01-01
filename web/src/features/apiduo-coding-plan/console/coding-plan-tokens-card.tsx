@@ -82,6 +82,11 @@ import {
 } from '../api'
 import type { CodingPlanTab } from '../lib/console-tab'
 import { useCodingPlanDisplayName } from '../lib/display-name'
+import {
+  resolveSitePoolKind,
+  sitePoolKindShortTag,
+  sortSitePoolsByDeductionOrder,
+} from '../lib/credit-pools'
 import { tokenStatusLabelKey, groupName } from '../lib/groups'
 import { invalidateCodingPlanGroupQueries } from '../lib/invalidate-readers'
 import { useCodingPublicOrigin, useCodingSurface } from '../lib/surface'
@@ -1099,6 +1104,11 @@ export function CodingPlanTokensCard(props: {
                 <Label htmlFor='coding-plan-token-subscription'>
                   {t('Subscription')}
                 </Label>
+                {subscriptions.some((s) => s.pool_kind) ? (
+                  <p className='text-muted-foreground text-xs'>
+                    {t('Credit-site pools are shared by this key: requests draw from monthly pool first, then annual pool, then top-up pool, regardless of the entry pool selected here.')}
+                  </p>
+                ) : null}
                 <NativeSelect
                   id='coding-plan-token-subscription'
                   disabled={createMutation.isPending}
@@ -1110,12 +1120,14 @@ export function CodingPlanTokensCard(props: {
                     setFormError(null)
                   }}
                 >
-                  {subscriptions.map((item) => (
+                  {sortSitePoolsByDeductionOrder(subscriptions).map((item) => (
                     <NativeSelectOption
                       key={item.user_subscription_id}
                       value={String(item.user_subscription_id)}
                     >
-                      {`${item.plan_title || displayName} · #${item.user_subscription_id}`}
+                      {item.pool_kind
+                        ? `${sitePoolKindShortTag(resolveSitePoolKind(item), t)} · ${item.plan_title || displayName} · #${item.user_subscription_id}`
+                        : `${item.plan_title || displayName} · #${item.user_subscription_id}`}
                     </NativeSelectOption>
                   ))}
                 </NativeSelect>

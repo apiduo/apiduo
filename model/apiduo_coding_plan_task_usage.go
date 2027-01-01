@@ -53,7 +53,7 @@ func (t *Task) prepareCodingPlanSubmission(tx *gorm.DB) error {
 	}
 	result := codingReservationAwaitingIntent(tx, requestID).
 		Where("user_id = ? AND user_subscription_id = ? AND token_id = ?", t.UserId, t.PrivateData.SubscriptionId, t.PrivateData.CodingTokenId).
-		Updates(map[string]any{"settlement_pending": true, "settlement_delta": gorm.Expr("? - reserved_quota", int64(t.Quota))})
+		Updates(map[string]any{"settlement_pending": true, "settlement_delta": gorm.Expr("? - reserved_quota", int64(t.Quota)), "intent_at_ms": codingIntentClockExpr()})
 	if result.Error != nil {
 		return result.Error
 	}

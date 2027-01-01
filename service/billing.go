@@ -56,9 +56,10 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota int, relayInfo *relaycom
 	}
 	relayInfo.Billing = session
 	// APIDUO:ws-settlement:BEGIN
-	if ws := socketBilling(c); ws != nil && relayInfo.FinalPreConsumedQuota > 0 {
+	if ws := socketBilling(c); ws != nil && (relayInfo.FinalPreConsumedQuota > 0 || sHasTokenHold(relayInfo)) {
 		ws.Reserved(c.GetString(common.RequestIdKey), relayInfo.UserId, relayInfo.TokenId, relayInfo.SubscriptionId, relayInfo.FinalPreConsumedQuota, relayInfo.BillingSource)
 	}
+	noteWSTokenHoldPreConsume(c, socketBilling(c), relayInfo)
 	// APIDUO:ws-settlement:END
 	return nil
 }
@@ -115,6 +116,11 @@ func settleBillingWithCommit(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 		session.Observe(id, actualQuota+session.Charged(id), prepaid, -1, -1)
 		session.Attempt(id, "settlement", actualQuota-prepaid)
 		defer func() {
+			if bs, ok := relayInfo.Billing.(*BillingSession); ok && (actualQuota != 0 || prepaid != 0 || bs.tokenConsumed > 0 || session.Charged(id) != 0) {
+				if bs.settleWSReport(session, id, actualQuota, committed, settleErr) {
+					return
+				}
+			}
 			if actualQuota != 0 || prepaid != 0 || session.Charged(id) != 0 {
 				out, err := confirmCharge(relayInfo, committed, settleErr == nil, settleErr)
 				committed, settleErr = out.Funding == "confirmed", err

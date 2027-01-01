@@ -41,6 +41,10 @@ func AdminSiteMatrixGuide(c *gin.Context) {
 		"rules": []string{
 			"Optimistic locking: draft/publish/rollback/enabled accept expected_lock_revision (use the value returned by the previous write or GET). Mismatch returns HTTP 409 with code SITE_REVISION_CONFLICT and data.current_lock_revision.",
 			"Plans are site-owned by site_key. Main/default plans (site_key='') and APIDUO_CODING_HOSTS static hosts (e.g. tokenplan.apiduo.cn) can NEVER be claimed or modified by a site profile.",
+			"pool_kind has THREE independent pool types per user per site_key: 'subscription' (monthly pool, month/1), 'yearly' (annual pool, year/1, 10 months price for 12 months credits), and 'topup' (credit pack pool, day/validity_days default 365, independent type that coexists with both subscription pools).",
+			"Deduction priority on the same sk-coding key: pool-type priority FIRST (subscription -> yearly -> topup), then earliest end_time within the same pool_kind. Top-up packs merge ONLY into the topup pool; monthly subscriptions merge ONLY into the monthly pool; yearly plans merge ONLY into the yearly pool. Renewals carry over unused credits and extend validity from max(now, end_time). Never mixes unit prices across pools: each pool bills with its own frozen model credit rates.",
+			"pool_kind must be one of 'subscription' | 'yearly' | 'topup' (or omitted to infer from duration_unit). Invalid pool_kind values return HTTP 400 code=SITE_POOL_KIND_INVALID; mismatched duration_unit (e.g. pool_kind=subscription with duration_unit=day) is also rejected. Each pool_kind has its own unit-price monotonic ladder (never compares subscription unit price against topup unit price).",
+			"Optimistic locking on upsert_plan: optional expected_lock_revision; mismatch returns HTTP 409 code=SITE_REVISION_CONFLICT with data.current_lock_revision. Response returns {plan, plan_id, pool_kind, duration_unit, duration_value, site_key, lock_revision, draft_plan_ids}.",
 			"unit.quota_per_unit (Q) is locked once the site has subscriptions (preflight code quota_per_credit_locked); default credits unit is 500000 quota per 1 credit.",
 			"Billing freezes per-model credit prices into each subscription at purchase time; later rate changes only affect future purchases. Model requests use a request-scoped BillingSnapshot with GroupRatio=1, never catalog ModelRatio.",
 			"Preflight returns HTTP 200 with data.ok=true/false and structured items[{level,code,text}]; publish returns HTTP 422 code=SITE_PREFLIGHT_FAILED when preflight has fail items.",
@@ -49,6 +53,7 @@ func AdminSiteMatrixGuide(c *gin.Context) {
 		},
 		"error_codes": []gin.H{
 			{"http": 400, "code": "SITE_INVALID_REQUEST", "meaning": "Invalid JSON body, site_key format, host format or plan parameters."},
+			{"http": 400, "code": "SITE_POOL_KIND_INVALID", "meaning": "pool_kind is not subscription|yearly|topup, or duration_unit conflicts with pool_kind (e.g. topup with month/year)."},
 			{"http": 403, "code": "ACCESS_TOKEN_SCOPE_DENIED", "meaning": "PAT lacks site:read or site:write scope (or owner role is not RootUser)."},
 			{"http": 403, "code": "SITE_PLAN_OWNERSHIP_FORBIDDEN", "meaning": "Attempted to bind/modify a main-site or another-site plan."},
 			{"http": 404, "code": "SITE_NOT_FOUND", "meaning": "site_key does not exist."},
@@ -58,7 +63,8 @@ func AdminSiteMatrixGuide(c *gin.Context) {
 		},
 		"examples": []gin.H{
 			{"why": "create a WorkBuddy credits site on apiduo.cn subdomain", "method": "POST", "path": "/api/apiduo/admin/sites", "body": gin.H{"site_key": "workbuddy", "ecosystem": "workbuddy", "host": "workbuddy.apiduo.cn"}},
-			{"why": "create a dedicated plan with 10,000 credits for ¥199", "method": "POST", "path": "/api/apiduo/admin/sites/workbuddy/plans", "body": gin.H{"title": "标准版", "sale_price_cny": 199, "credits": 10000, "enabled": true}},
+			{"why": "create a monthly subscription plan (pool_kind=subscription, duration month/1)", "method": "POST", "path": "/api/apiduo/admin/sites/workbuddy/plans", "body": gin.H{"title": "标准月付", "sale_price_cny": 69, "credits": 52000, "pool_kind": "subscription", "enabled": true}},
+			{"why": "create an independent top-up credit pack pool (pool_kind=topup, 365-day validity, coexists with subscription pool)", "method": "POST", "path": "/api/apiduo/admin/sites/workbuddy/plans", "body": gin.H{"title": "小额加量包", "sale_price_cny": 19.9, "credits": 6000, "pool_kind": "topup", "validity_days": 365, "enabled": true}},
 		},
 	})
 }
@@ -90,6 +96,12 @@ func AdminSiteMatrixSchema(c *gin.Context) {
 				"allow_balance_pay": "bool (credits sites default false: wallet cannot buy site plans and requests never fall back to wallet)",
 			},
 			"plan_ids": gin.H{"type": "array[int]", "rule": "SubscriptionPlan IDs owned exclusively by this site_key and coding_enabled=true"},
+			"pool_kinds": gin.H{
+				"subscription": "Monthly subscription pool: duration_unit=month, duration_value=1, renews merge & carry over, deducted FIRST.",
+				"yearly":       "Annual subscription pool: duration_unit=year, duration_value=1, 12 months credits upfront, renews merge & carry over, deducted AFTER monthly subscription.",
+				"topup":        "Top-up credit pack pool (independent pool type, coexists with subscription pools): duration_unit=day (validity_days, default 365), recharge merges into topup pool, deducted AFTER all subscription pools.",
+				"ordering":     "Charge order on one sk-coding key: subscription -> yearly -> topup; within the same pool_kind earliest end_time (FEFO). Pool charge always uses that pool's own frozen model credit rates.",
+			},
 			"models": gin.H{
 				"public_id": "string, client-facing model name (or alias)", "target_id": "string, upstream channel model name present in group 'coding'",
 				"enabled": "bool", "pin_credits": "float >0 per 1M input tokens", "pout_credits": "float >0 per 1M output tokens",
@@ -102,7 +114,7 @@ func AdminSiteMatrixSchema(c *gin.Context) {
 			"preflight":   gin.H{"doc": "SiteProfileDoc optional (defaults to stored draft)", "for_publish": "bool"},
 			"publish":     gin.H{"expected_lock_revision": "int64", "note": "string release note", "doc": "SiteProfileDoc optional"},
 			"rollback":    gin.H{"version": "int published version to restore as a new revision", "expected_lock_revision": "int64"},
-			"upsert_plan": gin.H{"plan_id": "int optional (must belong to this site_key)", "title": "string", "sale_price_cny": "number >0", "credits": "int64 >0", "window_short_credits": "int64", "window_long_credits": "int64", "concurrency": "int", "token_limit": "int", "duration_unit": "month|day|year", "duration_value": "int", "enabled": "bool"},
+			"upsert_plan": gin.H{"plan_id": "int optional (must belong to this site_key)", "title": "string", "sale_price_cny": "number >0", "credits": "int64 >0", "window_short_credits": "int64", "window_long_credits": "int64", "concurrency": "int", "token_limit": "int", "pool_kind": "subscription|yearly|topup (optional, inferred from duration_unit if omitted; invalid -> 400 SITE_POOL_KIND_INVALID)", "duration_unit": "month|day|year (pinned by pool_kind: subscription->month, yearly->year, topup->day)", "duration_value": "int (subscription/yearly pinned to 1; topup from validity_days)", "validity_days": "int (topup only, default 365)", "expected_lock_revision": "int64 optional optimistic lock", "enabled": "bool"},
 		},
 	})
 }
@@ -173,6 +185,13 @@ func AdminSiteMatrixHealth(c *gin.Context) {
 			}
 			if len(missingTargets) > 0 {
 				addGap("fail", "target_unrouted", "published target_id not currently enabled in coding group: "+joinStrings(missingTargets))
+			}
+			// Pool_kind / duration consistency check (subscription, yearly, topup are independent pool types)
+			poolItems := model.CheckSitePoolConsistency(siteKey, liveDoc.PlanIDs)
+			for _, pi := range poolItems {
+				if pi.Level == "fail" || pi.Level == "warn" {
+					addGap(pi.Level, pi.Code, pi.Text)
+				}
 			}
 			for _, h := range liveDoc.Hosts {
 				if common.ApiduoSurfaceForHost(h) != common.SurfaceCoding {

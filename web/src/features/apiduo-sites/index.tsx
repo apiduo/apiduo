@@ -747,6 +747,7 @@ function SitePlansTab(props: { siteKey: string; q: number; draft: SiteProfileDoc
   const [winLong, setWinLong] = useState('4200')
   const [concurrency, setConcurrency] = useState('6')
   const [enabled, setEnabled] = useState(true)
+  const [poolKind, setPoolKind] = useState<'subscription' | 'yearly' | 'topup'>('subscription')
   const [saving, setSaving] = useState(false)
 
   const handleCreate = async () => {
@@ -761,6 +762,7 @@ function SitePlansTab(props: { siteKey: string; q: number; draft: SiteProfileDoc
         concurrency: Number(concurrency),
         token_limit: 5,
         enabled,
+        pool_kind: poolKind,
         sort_order: (props.draft.plan_ids.length + 1) * 10,
       })
       // Sync draft.plan_ids from server by reloading detail and notifying parent
@@ -790,6 +792,18 @@ function SitePlansTab(props: { siteKey: string; q: number; draft: SiteProfileDoc
           <div className='space-y-1'><Label>5 小时短窗积分</Label><Input type='number' value={winShort} onChange={(e) => setWinShort(e.target.value)} /></div>
           <div className='space-y-1'><Label>7 天长窗积分</Label><Input type='number' value={winLong} onChange={(e) => setWinLong(e.target.value)} /></div>
           <div className='space-y-1'><Label>并发数</Label><Input type='number' value={concurrency} onChange={(e) => setConcurrency(e.target.value)} /></div>
+          <div className='space-y-1 md:col-span-3'>
+            <Label>所属积分池类型（pool_kind）</Label>
+            <select
+              className='border-input bg-background flex h-9 w-full rounded-md border px-3 text-sm'
+              value={poolKind}
+              onChange={(e) => setPoolKind(e.target.value as 'subscription' | 'yearly' | 'topup')}
+            >
+              <option value='subscription'>月付订阅池（subscription · 1 个月，优先扣费）</option>
+              <option value='yearly'>年付订阅池（yearly · 1 年买10送2，月付之后扣）</option>
+              <option value='topup'>积分加量包池（topup · 独立类型，1 年有效，最后兜底扣）</option>
+            </select>
+          </div>
         </div>
         <div className='flex items-center justify-between'>
           <label className='flex items-center gap-2 text-sm'>
@@ -798,7 +812,7 @@ function SitePlansTab(props: { siteKey: string; q: number; draft: SiteProfileDoc
           <Button onClick={() => void handleCreate()} disabled={saving}>创建并绑定套餐</Button>
         </div>
         <p className='text-muted-foreground text-xs'>
-          提示：积分站强制关闭钱包余额支付与外产品 ID（Stripe/Creem），订阅有效期按 1 个月到期清零；已有订阅会锁定换算常数 Q。
+          提示：积分站强制关闭钱包余额支付与外产品 ID（Stripe/Creem）。月付池、年付池、加量包池三类相互独立并存、各自合并续期，扣费顺序：月付池 → 年付池 → 加量包池；已有订阅会锁定换算常数 Q。
         </p>
       </CardContent>
     </Card>

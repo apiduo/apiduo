@@ -55,6 +55,11 @@ import {
 import { useCodingPlanDisplayName } from '../lib/display-name'
 import { invalidateCodingPlanReaderQueries } from '../lib/invalidate-readers'
 import { useInviteCapture } from '../lib/invite-capture'
+import {
+  findActivePoolOfKind,
+  resolveSitePoolKind,
+  sitePoolKindLabel,
+} from '../lib/credit-pools'
 import { resolveCodingPlanPurchaseContext } from '../lib/plan-relation'
 import { useCodingSurface } from '../lib/surface'
 import { useCurrentSiteContext } from '../lib/site-context'
@@ -407,6 +412,27 @@ export function CodingPlanConsole() {
         relation={purchaseContext?.relation}
         currentPlanTitle={purchaseContext?.currentPlanTitle}
         currentEndTime={purchaseContext?.currentEndTime}
+        samePoolEndTime={
+          purchasePlan
+            ? findActivePoolOfKind(
+                resolveSitePoolKind(purchasePlan),
+                subscriptions
+              )?.end_time
+            : undefined
+        }
+        samePoolTitle={
+          purchasePlan
+            ? (() => {
+                const hit = findActivePoolOfKind(
+                  resolveSitePoolKind(purchasePlan),
+                  subscriptions
+                )
+                return hit
+                  ? `${sitePoolKindLabel(resolveSitePoolKind(hit), t)} (${hit.plan_title || hit.user_subscription_id})`
+                  : undefined
+              })()
+            : undefined
+        }
         onPurchased={refreshAfterPurchase}
       />
       {resetTarget && (

@@ -99,33 +99,22 @@ func GetScopedTask(c *gin.Context, userID int, taskID string) (*Task, bool, erro
 
 // resolveSitePoolContextForToken returns a context-only copy of the effective pool to charge first,
 // carrying the union of model allowlist and frozen credit rates from all active pools on the same site.
+// Priority follows pool kinds (monthly subscription -> yearly -> topup credit pack pool, FEFO within kind),
+// NOT the token's initial bound pool, so a token originally created on a top-up pool still spends its
+// subscription pool first while the subscription pool is active and has credits.
 func resolveSitePoolContextForToken(token *CodingPlanToken, now int64, bound UserSubscription) *UserSubscription {
 	var active []UserSubscription
 	if err := DB.Where("user_id = ? AND site_key = ? AND coding_enabled = ? AND status = ? AND end_time > ? AND coding_team_seats = 0",
 		token.UserId, bound.SiteKey, true, "active", now).
 		Order("end_time asc, id asc").Find(&active).Error; err != nil || len(active) == 0 {
-		if bound.Status != "active" || bound.EndTime <= now {
-			// Keep expired marker for standard expired error handling
-			return &bound
-		}
 		return &bound
 	}
-	// Determine preferred pool by FEFO (earliest expiry with remaining balance first)
-	chosen := active[0]
-	for _, p := range active {
+	ordered := orderSitePoolsByPriority(active)
+	chosen := ordered[0]
+	for _, p := range ordered {
 		if p.AmountTotal-p.AmountUsed > 0 {
 			chosen = p
 			break
-		}
-	}
-	// If bound pool is still active and has remaining balance, keep binding stable on auth (fine-grained
-	// per-request cost fitting happens again in ApplySiteCreditBillingForRequest before pre-consume).
-	if bound.Status == "active" && bound.EndTime > now && bound.AmountTotal-bound.AmountUsed > 0 {
-		for _, p := range active {
-			if p.Id == bound.Id {
-				chosen = p
-				break
-			}
 		}
 	}
 	out := chosen

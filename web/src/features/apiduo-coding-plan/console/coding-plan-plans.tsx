@@ -43,6 +43,11 @@ import { cn } from '@/lib/utils'
 
 import { useCodingPlanMoney } from '../lib/currency'
 import {
+  resolveSitePoolKind,
+  sitePlanValidityLabel,
+  sitePoolKindLabel,
+} from '../lib/credit-pools'
+import {
   formatCodingPlanDuration,
   formatCodingWindowDuration,
   formatCodingShortWindowExemption,
@@ -82,9 +87,11 @@ function planQuotaRows(
   t: TFunction
 ): PlanQuotaRow[] {
   if (money.creditMode) {
+    const kind = resolveSitePoolKind(plan)
     return [
       { icon: Wallet, label: t('Credits included'), value: money.formatQuota(plan.total_amount) },
-      { icon: Sparkles, label: t('Validity'), value: t('1 year (extends on recharge)') },
+      { icon: Sparkles, label: t('Pool type'), value: sitePoolKindLabel(kind, t) },
+      { icon: CalendarRange, label: t('Validity'), value: sitePlanValidityLabel(plan, t) },
       { icon: Timer, label: t('Window limits'), value: t('None') },
       { icon: Layers, label: t('Concurrency limit'), value: String(plan.coding_concurrency_limit) },
     ]
@@ -164,7 +171,11 @@ function planCtaLabel(
 ): string {
   const limitReached = isCodingPlanPurchaseLimitReached(offerPlan)
   if (limitReached) return t('Purchase limit reached')
-  if (creditMode) return t('Top up credits')
+  if (creditMode) {
+    const kind = resolveSitePoolKind(plan)
+    if (kind === 'topup') return t('Top up credit pack pool')
+    return relation === 'renew' ? t('Renew subscription pool') : t('Subscribe to pool')
+  }
   if (relation === 'renew') return t('Renew')
   if (relation === 'upgrade') {
     return t('Upgrade to {{title}}', { title: plan.title })
@@ -502,6 +513,13 @@ export function CodingPlanPlansGrid(props: {
   const relationOf = (
     group: (typeof offerGroups)[number]
   ): CodingPlanRelation => {
+    // Credit pool mode: any plan of the same pool_kind merges into the user's single pool of that kind.
+    if (group.base.pool_kind) {
+      const kind = resolveSitePoolKind(group.base)
+      return subscriptions.some((s) => resolveSitePoolKind(s) === kind)
+        ? 'renew'
+        : 'new'
+    }
     // 当前订阅买的是这一档（含合并进来的首月特价 SKU）时，卡片标记「当前套餐」并按续费处理；
     // 否则首月特价订阅会把基础档误判成 upgrade（100 > 59），且整页找不到当前套餐标记。
     const holdsTier = subscriptions.some(
@@ -572,10 +590,10 @@ export function CodingPlanPlansSection(props: {
           <Sparkles size={16} />
         </span>
         <div>
-          <h3 className='text-sm font-semibold'>{creditModeText ? t('Credit packs') : t('Plans')}</h3>
+          <h3 className='text-sm font-semibold'>{creditModeText ? t('Subscription pools & credit pack pool') : t('Plans')}</h3>
           <p className='text-muted-foreground text-xs'>
             {creditModeText
-              ? t('Pure credits recharge: top up any amount, credits merge into one pool with 1-year validity and no window caps.')
+              ? t('Monthly pool, annual pool and top-up pool are independent and coexist. All share one API key: monthly pool is spent first, then annual pool, then top-up pool.')
               : t('Each plan is limited by monthly quota, rolling windows, concurrency slots and token count.')}
           </p>
         </div>

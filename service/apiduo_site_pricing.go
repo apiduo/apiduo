@@ -1,6 +1,10 @@
 package service
 
 import (
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -9,13 +13,16 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// ApplySiteCreditBillingForRequest overrides the request's pricing snapshot with the frozen
-// per-model credit unit prices of the site subscription (entitlement_version >= 1).
-//
-// Only token-metered text/reasoning requests are rewritten; image-per-call and async task billing
-// continue on catalog quota (still displayed in credits via Q in the UI).
-// Returns the (possibly adjusted) pre-consume quota so pre-consume, reserve and settlement all
-// share the exact same frozen BillingSnapshot.
+// ApplySiteCreditBillingForRequest runs BEFORE NewBillingSession / Gate pre-consume for every
+// site-pool request (including image-per-call and async tasks), and:
+//  1. Picks the pool to charge using pool-type priority (monthly subscription -> yearly -> topup
+//     credit pack pool, FEFO within kind), skipping pools that cannot cover `estQuota`.
+//  2. Writes the chosen pool into CodingPlanSubscriptionContextKey so boundSubscriptionId in
+//     NewBillingSession, Gate pre-consume, settlement and refund all land on the SAME pool.
+//  3. For token-metered text/reasoning requests, freezes the chosen pool's OWN model credit rates
+//     into relayInfo.TieredBillingSnapshot (never another pool's unit price). Image / async tasks
+//     keep their catalog quota pricing (displayed in credits via Q) but still draw from the pool
+//     chosen here (e.g. subscription first, then topup pool after subscription runs out).
 func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota int) int {
 	if c == nil || relayInfo == nil {
 		return preConsumedQuota
@@ -25,17 +32,23 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 		return preConsumedQuota
 	}
 	sub, ok := raw.(*model.UserSubscription)
-	if !ok || !sub.IsSiteCreditSubscription() {
+	if !ok || sub == nil || !sub.IsSiteCreditSubscription() {
 		return preConsumedQuota
 	}
-	// Skip async task & per-image fixed billing from token credit expression override
-	if relayInfo.TaskRelayInfo != nil {
+	tokenId := c.GetInt(model.CodingPlanTokenContextKey)
+	if tokenId <= 0 || sub.CodingTeamSeats > 0 || c.GetInt(model.CodingPlanSeatContextKey) > 0 {
 		return preConsumedQuota
+	}
+
+	// Image-per-call / async task detection: only token-metered text requests get credit expression override.
+	isTokenMetered := true
+	if relayInfo.TaskRelayInfo != nil {
+		isTokenMetered = false
 	}
 	if relayInfo.Request != nil {
 		switch relayInfo.Request.(type) {
 		case *dto.ImageRequest:
-			return preConsumedQuota
+			isTokenMetered = false
 		}
 	}
 
@@ -43,30 +56,63 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 	if err != nil || mult <= 0 {
 		mult = 1.0
 	}
-	snap, err := model.BuildSiteCreditBillingSnapshot(sub, relayInfo.GetBillingModelName(), relayInfo.GetEstimatePromptTokens(), mult)
-	if err != nil || snap == nil {
-		return preConsumedQuota
+
+	// Build snapshot on the current context pool first to get estimate for pool fitting.
+	modelName := relayInfo.GetBillingModelName()
+	siteSnap, serr := model.BuildSiteCreditBillingSnapshot(sub, modelName, relayInfo.GetEstimatePromptTokens(), mult)
+	estQuota := preConsumedQuota
+	if isTokenMetered && serr == nil && siteSnap != nil {
+		estQuota = siteSnap.EstimatedQuotaAfterGroup
+	} else if estQuota <= 0 {
+		// For image / task requests where preConsumedQuota may not yet reflect the final estimate,
+		// pass 0 so pool selection picks the highest-priority pool with positive remaining balance.
+		estQuota = 0
 	}
 
-	// FEFO pool routing for personal site pool keys (订阅积分先扣 -> 加量包积分后扣).
-	// Pick pool BEFORE NewBillingSession so boundSubscriptionId, whitelist and pricing all use the chosen pool's Id.
-	if tokenId := c.GetInt(model.CodingPlanTokenContextKey); tokenId > 0 && sub.CodingTeamSeats == 0 {
+	// FEFO-by-pool-type routing across the user's personal site pools (subscription -> yearly -> topup).
+	// When a BillingSession already exists (channel retry), stay on its pool so incremental reserves settle on it.
+	var chosen *model.UserSubscription
+	if relayInfo.Billing != nil {
+		chosen = sub
+	} else {
 		tok := model.CodingPlanToken{Id: tokenId, UserId: relayInfo.UserId, UserSubscriptionId: sub.Id}
-		// Prefer fresh token binding row so CAS rebind is accurate
-		var fresh model.CodingPlanToken
-		if err := model.DB.Select("id", "user_id", "user_subscription_id", "seat_id").Where("id = ? AND user_id = ?", tokenId, relayInfo.UserId).First(&fresh).Error; err == nil {
-			tok = fresh
-		}
-		chosen := model.ResolveSiteCreditPoolForToken(&tok, sub, relayInfo.GetBillingModelName(), snap.EstimatedQuotaAfterGroup)
-		if chosen != nil && chosen.Id != sub.Id {
-			// Switch pricing snapshot to the chosen pool's own frozen credit rates (Q is same site-wide).
-			if chosenSnap, serr := model.BuildSiteCreditBillingSnapshot(chosen, relayInfo.GetBillingModelName(), relayInfo.GetEstimatePromptTokens(), mult); serr == nil && chosenSnap != nil {
-				snap = chosenSnap
+		if err := model.DB.Select("id", "user_id", "user_subscription_id", "seat_id").Where("id = ? AND user_id = ?", tokenId, relayInfo.UserId).First(&tok).Error; err == nil {
+			if tok.SeatId > 0 {
+				return preConsumedQuota
 			}
 		}
-		if chosen != nil {
-			c.Set(model.CodingPlanSubscriptionContextKey, chosen)
+		chosen = model.ResolveSiteCreditPoolForToken(&tok, sub, modelName, estQuota)
+		if chosen == nil {
+			chosen = sub
 		}
+	}
+	c.Set(model.CodingPlanSubscriptionContextKey, chosen)
+	// Keep context mapping aligned with the chosen pool's model whitelist + frozen rates.
+	model.ApplySiteSubscriptionModelMapping(c, chosen)
+	if relayInfo.OriginModelName != "" {
+		if target, ok := mappedTargetForModel(c, relayInfo.OriginModelName, chosen); ok {
+			common.SetContextKey(c, constant.ContextKeyOriginalModel, target)
+			if c.GetString("request_model") == "" {
+				c.Set("request_model", relayInfo.OriginModelName)
+			}
+			relayInfo.OriginModelName = target
+			if relayInfo.BillingModelName != "" && relayInfo.BillingModelName != target {
+				relayInfo.BillingModelName = target
+			}
+		}
+	}
+
+	if !isTokenMetered {
+		return preConsumedQuota
+	}
+	snap := siteSnap
+	if chosen.Id != sub.Id || strings.TrimSpace(chosen.CodingModelRates) != strings.TrimSpace(sub.CodingModelRates) {
+		if chosenSnap, serr := model.BuildSiteCreditBillingSnapshot(chosen, relayInfo.GetBillingModelName(), relayInfo.GetEstimatePromptTokens(), mult); serr == nil && chosenSnap != nil {
+			snap = chosenSnap
+		}
+	}
+	if snap == nil {
+		return preConsumedQuota
 	}
 
 	// Freeze into relayInfo so settlement (TryTieredSettle), retries (refreshTieredBillingGroup)
@@ -74,8 +120,23 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 	relayInfo.TieredBillingSnapshot = snap
 	relayInfo.PriceData.FreeModel = false
 	relayInfo.PriceData.UsePrice = false
-	// Keep GroupRatio == snap.GroupRatio (1.0) so refreshTieredBillingGroup is a no-op on retries
-	// and tool call surcharges are not scaled by credit factors.
 	relayInfo.PriceData.GroupRatioInfo = types.GroupRatioInfo{GroupRatio: 1.0, GroupSpecialRatio: -1}
 	return snap.EstimatedQuotaAfterGroup
+}
+
+func mappedTargetForModel(c *gin.Context, modelName string, sub *model.UserSubscription) (string, bool) {
+	if raw, ok := c.Get("token_model_mapping"); ok {
+		if table, ok := raw.(map[string]string); ok {
+			if target, hit := table[modelName]; hit && target != "" {
+				return target, true
+			}
+		}
+	}
+	// Already a TargetID in chosen pool's rates?
+	for tid := range sub.SubscriptionRates() {
+		if tid == modelName {
+			return tid, true
+		}
+	}
+	return "", false
 }
