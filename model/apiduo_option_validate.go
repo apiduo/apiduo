@@ -145,6 +145,9 @@ func ValidateApiduoOptionValue(key, value string) error {
 	bad := func(format string, a ...any) error { return fmt.Errorf(format, a...) }
 
 	switch key {
+	case "contact_setting.draft", "contact_setting.published":
+		return bad("contact configuration must be updated through /api/apiduo/admin/contact-setting endpoints (revision-guarded)")
+
 	case "apiduo_appearance_setting.enabled", "apiduo_appearance_setting.glow",
 		"apiduo_appearance_setting.login_domain_enabled",
 		"artifact_storage_setting.enabled", "artifact_storage_setting.path_style",

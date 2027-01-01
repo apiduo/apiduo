@@ -52,6 +52,7 @@ var apiduoModules = []apiduoModule{
 	{"coding-plan", registerApiduoCodingPlan},
 	{"auth", registerApiduoAuthRoutes},
 	{"model-catalog-public", registerPublicModelCatalog},
+	{"contact-support", registerApiduoContact},
 	{"site-matrix", registerApiduoSiteMatrix},
 }
 
@@ -320,7 +321,7 @@ func registerApiduoModelContract(g *gin.RouterGroup) {
 	// APIDUO:unified-metadata:BEGIN
 	group.POST("/migrate-preview", controller.PreviewModelMetadataMigration)
 	group.POST("/migrate-apply", controller.ApplyModelMetadataMigration)
-	
+
 }
 
 func registerPublicModelCatalog(g *gin.RouterGroup) {
@@ -402,5 +403,31 @@ func registerApiduoCodingPlan(g *gin.RouterGroup) {
 		group.POST("/subscriptions/:id/uncertain-reservations/:requestId/resolve", controller.AdminResolveCodingPlanUncertain)
 		group.GET("/subscriptions/:id/ledger/reconcile", controller.AdminGetCodingPlanLedgerReconcile)
 		// APIDUO:coding-team:END
+	}
+}
+
+// 联系与客服：公开读接口与需求单提交走匿名限流，管理接口统一 RootAuth（PAT 由自有 init 声明 contact:read / contact:write scope）。
+func registerApiduoContact(g *gin.RouterGroup) {
+	g.GET("/apiduo/contact", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.GetPublicContactConfig)
+	g.POST("/apiduo/contact-inquiries",
+		middleware.CriticalRateLimit(),
+		middleware.AnonymousRequestBodyLimit(),
+		middleware.TurnstileCheck(),
+		controller.CreatePublicContactInquiry,
+	)
+
+	admin := g.Group("/apiduo/admin", middleware.DisableCache(), middleware.RootAuth())
+	{
+		admin.GET("/contact-setting", controller.GetContactSettingAdmin)
+		admin.PUT("/contact-setting/draft", controller.UpdateContactDraft)
+		admin.POST("/contact-setting/preview", controller.PreviewContactDraft)
+		admin.POST("/contact-setting/publish", controller.PublishContactSetting)
+		admin.POST("/contact-setting/rollback", controller.RollbackContactSetting)
+		admin.GET("/contact-setting/releases", controller.ListContactReleasesAdmin)
+		admin.GET("/contact-setting/releases/:revision", controller.GetContactReleaseAdmin)
+		admin.GET("/contact-setting/health", controller.GetContactHealth)
+		admin.GET("/contact-setting/guide", controller.GetContactGuide)
+		admin.GET("/contact-inquiries", controller.ListContactInquiriesAdmin)
+		admin.PATCH("/contact-inquiries/:id", controller.UpdateContactInquiryAdmin)
 	}
 }

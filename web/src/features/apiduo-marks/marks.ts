@@ -26,6 +26,9 @@ import {
   Plug,
   Smartphone,
   Sparkles,
+  // APIDUO:contact-support:BEGIN
+  Headset,
+  // APIDUO:contact-support:END
 } from 'lucide-react'
 
 /**
@@ -135,6 +138,9 @@ const APIDUO_SETTINGS_SECTIONS: ReadonlySet<string> = new Set([
   // Coding Plan subscription plans: coding-only fields and the global switch.
   'coding-plan',
   'phone-auth',
+  // APIDUO:contact-support:BEGIN
+  'contact-support',
+  // APIDUO:contact-support:END
 ])
 
 /**
@@ -158,6 +164,9 @@ const APIDUO_SETTINGS_SECTION_ICONS: Record<string, LucideIcon> = {
   // A plan stacks quota windows / concurrency / model lists: layers fits.
   'coding-plan': Layers,
   'phone-auth': Smartphone,
+  // APIDUO:contact-support:BEGIN
+  'contact-support': Headset,
+  // APIDUO:contact-support:END
 }
 
 export function apiduoSettingsSectionIcon(

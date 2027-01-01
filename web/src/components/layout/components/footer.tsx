@@ -24,6 +24,9 @@ import { HtmlContent } from '@/components/html-content'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { cn } from '@/lib/utils'
+/* APIDUO:contact-support:BEGIN */
+import { ContactFooterIcons } from '@/features/contact-support/footer-icons'
+/* APIDUO:contact-support:END */
 
 interface FooterLink {
   text: string
@@ -273,6 +276,9 @@ export function Footer(props: FooterProps) {
             <p className='text-muted-foreground/60 mt-3 max-w-[200px] text-xs leading-relaxed'>
               {t('Powerful API Management Platform')}
             </p>
+            {/* APIDUO:contact-support:BEGIN */}
+            <ContactFooterIcons />
+            {/* APIDUO:contact-support:END */}
           </div>
 
           {/* Links columns */}

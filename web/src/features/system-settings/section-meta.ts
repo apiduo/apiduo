@@ -140,4 +140,7 @@ export const {
   // APIDUO:phone-auth-settings:BEGIN
   'phone-auth': 'Phone & WeChat login',
   // APIDUO:phone-auth-settings:END
+  // APIDUO:contact-support:BEGIN
+  'contact-support': 'Contact & customer support',
+  // APIDUO:contact-support:END
 })

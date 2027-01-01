@@ -45,6 +45,9 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { defaultTopNavLinks } from '../config/top-nav.config'
 import type { TopNavLink } from '../types'
+/* APIDUO:contact-support:BEGIN */
+import { PublicContactNavLink } from '@/features/contact-support/about-block'
+/* APIDUO:contact-support:END */
 import { HeaderLogo } from './header-logo'
 
 /* APIDUO:frontend-split:BEGIN */
@@ -329,6 +332,9 @@ export function PublicHeader(props: PublicHeaderProps) {
                   </Link>
                 )
               })}
+              {/* APIDUO:contact-support:BEGIN */}
+              <PublicContactNavLink />
+              {/* APIDUO:contact-support:END */}
 
               {/* APIDUO:announcement:BEGIN */}
               {(showLanguageSwitcher || showThemeSwitch || bellVisible) && (

@@ -31,6 +31,9 @@ import type { TopNavLink } from '../types'
 import { Header } from './header'
 import { SystemBrand } from './system-brand'
 import { TopNav } from './top-nav'
+/* APIDUO:contact-support:BEGIN */
+import { ContactHelpButton } from '@/features/contact-support/components/contact-help-button'
+/* APIDUO:contact-support:END */
 
 /**
  * General application Header component
@@ -151,6 +154,9 @@ export function AppHeader({
             />
           )}
           <LanguageSwitcher />
+          {/* APIDUO:contact-support:BEGIN */}
+          <ContactHelpButton />
+          {/* APIDUO:contact-support:END */}
           {showConfigDrawer && <ConfigDrawer />}
           {showProfileDropdown && <ProfileDropdown />}
         </div>

@@ -17,6 +17,9 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { CTA, Features, Hero, HowItWorks, Stats } from './components'
 import { useHomePageContent } from './hooks'
+/* APIDUO:contact-support:BEGIN */
+import { ContactPublicBlock } from '@/features/contact-support'
+/* APIDUO:contact-support:END */
 
 /* APIDUO:frontend-split:BEGIN */
 const RichContent = lazy(() =>
@@ -129,6 +132,9 @@ export function Home() {
       <Features />
       <HowItWorks />
       <CTA isAuthenticated={isAuthenticated} />
+      {/* APIDUO:contact-support:BEGIN */}
+      <ContactPublicBlock placement='home' />
+      {/* APIDUO:contact-support:END */}
       <Footer />
     </PublicLayout>
   )

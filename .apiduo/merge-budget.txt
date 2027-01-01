@@ -1942,3 +1942,11 @@ files	504
 blocks	2470
 added	28727
 deleted	9003
+
+# 2027-01-01 商务联系与社群官媒第一期（rebase 到 origin/main d28f5ae78 / 0.0.484 后合并预算认账）：
+# 基线实测 504/2470/28727/9003，净增 +12 blocks、+45 added（files +0、deleted +0、unmarked=0），全部在 APIDUO:contact-support 标记块内：
+# home/footer/app-header/public-header 各 2 块、site/section-registry.tsx 2 块、section-meta.ts 1 块、apiduo-marks/marks.ts 3 块、model/main.go 1 块、router/access_token_scope_test.go 1 块。
+files	504
+blocks	2482
+added	28772
+deleted	9003

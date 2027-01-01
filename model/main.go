@@ -503,6 +503,11 @@ func migrateDB() error {
 		return fmt.Errorf("migrate growth tables: %w", err)
 	}
 	/* APIDUO:growth:END */
+	/* APIDUO:contact-support:BEGIN */
+	if err := EnsureContactTables(DB); err != nil {
+		return fmt.Errorf("migrate contact support tables: %w", err)
+	}
+	/* APIDUO:contact-support:END */
 	/* APIDUO:ops:BEGIN */
 	// 服务质量台只加一张变更事件表。错误与延迟都是从 logs 实时聚合的，
 	// 不落派生表——日志库是 ClickHouse，聚合本来就快。

@@ -34,6 +34,9 @@ import { PlazaSettingsSection } from './plaza-settings-section'
 // APIDUO:phone-auth-settings:BEGIN
 import { PhoneAuthSettingsSection } from '@/features/apiduo-auth/admin/phone-auth-settings-section'
 // APIDUO:phone-auth-settings:END
+// APIDUO:contact-support:BEGIN
+import { ContactSupportSettingsSection } from '@/features/contact-support/admin-entry'
+// APIDUO:contact-support:END
 
 const SITE_SECTIONS = [
   {
@@ -164,6 +167,13 @@ const SITE_SECTIONS = [
     build: () => <PhoneAuthSettingsSection />,
   },
   // APIDUO:phone-auth-settings:END
+  // APIDUO:contact-support:BEGIN
+  {
+    id: 'contact-support',
+    titleKey: 'Contact & customer support',
+    build: () => <ContactSupportSettingsSection />,
+  },
+  // APIDUO:contact-support:END
 ] as const
 
 export type SiteSectionId = (typeof SITE_SECTIONS)[number]['id']

@@ -48,6 +48,11 @@ var accessTokenExemptRoutes = []string{
 	// and the reply is a colour plus three numbers.
 	"GET /api/appearance",
 	// APIDUO:appearance:END
+	// APIDUO:contact-support:BEGIN
+	// Public read + public inquiry submit: anonymous routes without dashboard auth.
+	"GET /api/apiduo/contact",
+	"POST /api/apiduo/contact-inquiries",
+	// APIDUO:contact-support:END
 	// APIDUO:trace:BEGIN
 	// 图片外置后的唯一公开入口：URL 写在 span 正文里，Langfuse 从另一个源
 	// 加载它，没有 apiduo 会话；id 由内容生成、不可枚举。
@@ -266,4 +271,5 @@ func TestAccessTokenVerificationScopesAreAllListed(t *testing.T) {
 		assert.True(t, listed, "verification scope %s has no access token rule", scope)
 	}
 }
+
 /* APIDUO:legacy-unmarked:END */
