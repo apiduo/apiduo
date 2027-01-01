@@ -110,8 +110,8 @@ type SiteSubscriptionPoolMeta struct {
 	UserSubscriptionId  int    `json:"user_subscription_id" gorm:"primaryKey;autoIncrement:false"`
 	SiteKey             string `json:"site_key" gorm:"type:varchar(64);not null;index:idx_ss_pool_site_kind,priority:1"`
 	PoolKind            string `json:"pool_kind" gorm:"type:varchar(16);not null;index:idx_ss_pool_site_kind,priority:2"`
-	ExpiryRemindStage   int    `json:"expiry_remind_stage" gorm:"not null;default:0"`     // bitmask: 1=7-day sent, 2=1-day sent
-	ExpiryRemindEndTime int64  `json:"expiry_remind_end_time" gorm:"not null;default:0"`  // end_time when reminder was sent
+	ExpiryRemindStage   int    `json:"expiry_remind_stage" gorm:"not null;default:0"`      // bitmask: 1=7-day sent, 2=1-day sent
+	ExpiryRemindEndTime int64  `json:"expiry_remind_end_time" gorm:"not null;default:0"`   // end_time when reminder was sent
 	LowBalanceReminded  bool   `json:"low_balance_reminded" gorm:"not null;default:false"` // latch until balance recovers above threshold
 	UpdatedAt           int64  `json:"updated_at"`
 }
@@ -167,7 +167,11 @@ func PoolKindOfSubscription(userSubscriptionId int) string {
 	if err := DB.Where("user_subscription_id = ?", userSubscriptionId).First(&m).Error; err == nil {
 		return NormalizeCreditPoolKind(m.PoolKind)
 	}
-	kindMap := PoolKindsForUserSubscriptions([]UserSubscription{{Id: userSubscriptionId}})
+	var sub UserSubscription
+	if err := DB.Select("id", "plan_id", "site_key").Where("id = ?", userSubscriptionId).First(&sub).Error; err != nil {
+		return CreditPoolKindTopup
+	}
+	kindMap := PoolKindsForUserSubscriptions([]UserSubscription{sub})
 	return NormalizeCreditPoolKind(kindMap[userSubscriptionId])
 }
 
@@ -614,6 +618,7 @@ func orderSitePoolsByPriority(pools []UserSubscription) []UserSubscription {
 //     cover modelName (when allowModels) and have remaining balance >= estQuota.
 //  2. Same pool-type order with positive remaining balance covering modelName.
 //  3. Same pool-type order ignoring model coverage (positive balance first, else first pool).
+//
 // Returns (chosen pool, whether chosen pool's own model allowlist covers modelName).
 func SelectSitePoolFromCandidates(pools []UserSubscription, modelName string, estQuota int, allowModels bool) (UserSubscription, bool) {
 	if len(pools) == 0 {

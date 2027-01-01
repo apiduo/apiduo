@@ -161,6 +161,9 @@ func AdjustSitePoolQuota(ctx context.Context, in SitePoolAdjustInput) (*SitePool
 		return nil, nil, err
 	}
 	key := strings.TrimSpace(in.IdempotencyKey)
+	if key == "" {
+		return nil, nil, errors.New("idempotency_key is required for pool quota adjustment")
+	}
 	if len(key) > 128 {
 		return nil, nil, errors.New("idempotency_key exceeds 128 chars")
 	}
@@ -231,9 +234,12 @@ func AdjustSitePoolQuota(ctx context.Context, in SitePoolAdjustInput) (*SitePool
 		_ = tx.Model(&SiteSubscriptionPoolMeta{}).Where("user_subscription_id = ?", sub.Id).
 			Updates(map[string]any{"updated_at": now}).Error
 
+		// Audit the ACTUAL change applied to amount_total (may differ from requested delta
+		// when the >=1 floor guard clamps the deduction to avoid the amount_total=0 sentinel).
+		actualDelta := newTotal - sub.AmountTotal
 		rec := SitePoolQuotaAdjustment{
 			UserSubscriptionId: sub.Id, UserId: sub.UserId, SiteKey: sub.SiteKey, PoolKind: pk,
-			OperatorUserId: in.OperatorUserId, DeltaQuota: -delta,
+			OperatorUserId: in.OperatorUserId, DeltaQuota: actualDelta,
 			PrevAmountTotal: sub.AmountTotal, NewAmountTotal: newTotal, AmountUsed: sub.AmountUsed,
 			IdempotencyKey: key, OrderId: strings.TrimSpace(in.OrderId), Reason: reason, CreatedAt: now,
 		}

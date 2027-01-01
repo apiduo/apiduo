@@ -1,8 +1,6 @@
 package service
 
 import (
-	"strings"
-
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
@@ -105,15 +103,22 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 	if !isTokenMetered {
 		return preConsumedQuota
 	}
-	snap := siteSnap
-	if chosen.Id != sub.Id || strings.TrimSpace(chosen.CodingModelRates) != strings.TrimSpace(sub.CodingModelRates) {
-		if chosenSnap, serr := model.BuildSiteCreditBillingSnapshot(chosen, relayInfo.GetBillingModelName(), relayInfo.GetEstimatePromptTokens(), mult); serr == nil && chosenSnap != nil {
-			snap = chosenSnap
-		}
+	// Credit pools have no model-rate snapshot (or malformed snapshot): refuse to silently
+	// fall back to catalog USD pricing, which would drain credit quota (Q=50,000) at USD units.
+	if serr != nil || len(chosen.SubscriptionRates()) == 0 {
+		return -1
 	}
-	if snap == nil {
-		return preConsumedQuota
+	// Always price against the CHOSEN pool's OWN frozen rates (never another pool's rates,
+	// and never catalog USD prices). Model mapping for the chosen pool was applied above.
+	chosenSnap, cErr := model.BuildSiteCreditBillingSnapshot(chosen, relayInfo.GetBillingModelName(), relayInfo.GetEstimatePromptTokens(), mult)
+	if cErr != nil || chosenSnap == nil {
+		// Try original client-facing name in case mapping already rewrote BillingModelName.
+		chosenSnap, cErr = model.BuildSiteCreditBillingSnapshot(chosen, modelName, relayInfo.GetEstimatePromptTokens(), mult)
 	}
+	if cErr != nil || chosenSnap == nil {
+		return -1
+	}
+	snap := chosenSnap
 
 	// Freeze into relayInfo so settlement (TryTieredSettle), retries (refreshTieredBillingGroup)
 	// and logs read the exact same expression.
