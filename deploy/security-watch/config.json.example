@@ -273,6 +273,13 @@
       "container": "clickhouse-newapi-dev"
     }
   ],
+  "ratio_sync_audit_targets": [
+    {
+      "host": "ai-prod",
+      "container": "apiduo-cn-clickhouse",
+      "database": "apiduo_cn_logs"
+    }
+  ],
   "audit_hosts": [
     {
       "host": "core-4",

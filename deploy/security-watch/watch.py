@@ -375,6 +375,52 @@ def check_audit_layer(cfg, state, alerter, rebaseline=False):
                 findings.append((f"ssrf:{host}:{p[1]}:{p[2]}", "HIGH", f"管理端 OAuth discovery 探测内网地址（{host}）",
                                  [f"user_id={p[1]} ip={p[2]} 10分钟内 {p[3]} 次 route={p[5][:80]}"]))
 
+    # A2. ratio_sync credential-exfil / PAT-abuse attempts on apiduo_cn CH audit_logs
+    ratio_targets = cfg.get("ratio_sync_audit_targets", [])
+    if ratio_targets:
+        ratio_script = r'''#!/bin/bash
+docker exec "__CH_CONTAINER__" clickhouse-client --max_execution_time=15 --max_memory_usage=500000000 --format=TSVRaw -q "
+SELECT
+  action AS act,
+  toString(user_id) AS uid,
+  toString(username) AS uname,
+  ip AS src_ip,
+  toString(count()) AS cnt,
+  substring(any(toString(other)), 1, 220) AS extra
+FROM __CH_DB__.audit_logs
+WHERE created_at > toUnixTimestamp(now() - INTERVAL 10 MINUTE)
+  AND action IN ('ratio_sync.credential_target_blocked', 'ratio_sync.fetch_blocked')
+GROUP BY action, user_id, username, ip
+ORDER BY count() DESC
+LIMIT 20
+FORMAT TSVRaw
+"'''
+        for target in ratio_targets:
+            host, cont = target["host"], target["container"]
+            db_name = target.get("database", "apiduo_cn_logs")
+            script = ratio_script.replace("__CH_CONTAINER__", cont).replace("__CH_DB__", db_name)
+            rc, out, err = ssh(host, script, timeout=30)
+            if rc != 0:
+                findings.append((f"ratiosync-check-fail:{host}", "WARN", f"ratio_sync 安全审计查询失败（{host}）", [err[:180]]))
+                continue
+            for line in out.splitlines():
+                p = line.split("\t")
+                if len(p) < 6 or not p[4].isdigit() or int(p[4]) <= 0:
+                    continue
+                act, uid, uname, src_ip, cnt, extra = p[0], p[1], p[2], p[3], int(p[4]), p[5]
+                level = "CRITICAL" if act == "ratio_sync.credential_target_blocked" else "HIGH"
+                title = "检测到 ratio_sync 凭据外带/非授权同步尝试" if level == "CRITICAL" else "检测到 PAT 或非会话凭据调用 ratio_sync 同步接口"
+                findings.append((
+                    f"ratiosync:{host}:{act}:{uid}:{src_ip}",
+                    level,
+                    f"{title}（{host}）",
+                    [
+                        f"触发动作: {act}  近 10 分钟次数: {cnt}",
+                        f"操作者: {uname} (uid={uid})  来源 IP: {src_ip}",
+                        f"详情: {extra[:200]}",
+                    ],
+                ))
+
     # B. MySQL privileged users baseline (role >= 10 in users tables)
     mysql_check_script = r'''#!/bin/bash
 python3 - <<'PY'
