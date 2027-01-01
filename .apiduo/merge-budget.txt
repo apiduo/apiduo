@@ -1888,3 +1888,12 @@ files	498
 blocks	2456
 added	28615
 deleted	8964
+# 2027-01-01 P1-3 扣费日志可见性窗口（files/blocks/deleted 不变，added 28615 -> 28617 [+2]）：
+# 在 controller/log.go 的 GetAllLogs 与 GetUserLogs 既有 APIDUO:log-safety 块内各加 1 行调用
+# model.FlushConsumeLogsForRead（有界 200ms 等已入队消费/退款日志落盘 CH，超时不报错照常查询）。
+# 微批唤醒状态机、序号追踪水位与配置读取全部位于自有新文件 model/apiduo_log_visibility.go，
+# model/log_writer.go 与 model/clickhouse_log_strict.go 为 OWN 文件，不计入上游合并面。
+files	498
+blocks	2456
+added	28617
+deleted	8964
