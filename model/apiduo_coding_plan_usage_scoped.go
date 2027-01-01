@@ -54,6 +54,8 @@ type CodingPlanUsageBudget struct {
 	DailyAvg                 int64   `json:"daily_avg"`
 	EstimatedDaysLeft        int64   `json:"estimated_days_left"`
 	PaceDiff                 float64 `json:"pace_diff"`
+	PoolKind                 string  `json:"pool_kind,omitempty"`
+	RecentWindowDays         int     `json:"recent_window_days,omitempty"`
 }
 
 type CodingPlanUsageSeat struct {
@@ -148,10 +150,26 @@ func codingUsageBudget(sub *UserSubscription, now int64) CodingPlanUsageBudget {
 	}
 	b.DaysTotal = max(1, (sub.EndTime-sub.StartTime+secondsPerDay-1)/secondsPerDay)
 	b.DaysElapsed = min(b.DaysTotal, max(0, (now-sub.StartTime+secondsPerDay-1)/secondsPerDay))
-	b.DaysRemaining = b.DaysTotal - b.DaysElapsed
+	b.DaysRemaining = max(0, (sub.EndTime-now+secondsPerDay-1)/secondsPerDay)
 	b.PeriodElapsedPercent = math.Round(float64(b.DaysElapsed) * 100 / float64(b.DaysTotal))
 	b.PaceDiff = b.PercentUsed - b.PeriodElapsedPercent
-	if b.DaysElapsed > 0 {
+
+	// Site credit pools (monthly / yearly / topup packs) merge renewals into the same row: AmountUsed is
+	// cumulative across recharges and StartTime is the first purchase date. Dividing AmountUsed by total
+	// elapsed days dilutes burn rate severely after a recharge. Use actual net consumption of THIS pool
+	// over the last SitePoolStatsWindowDays days from logs (which also capture cross-pool draws by other keys).
+	if sub.IsSiteCreditSubscription() {
+		b.PoolKind = PoolKindOfSubscription(sub.Id)
+		recent := queryPoolRecentConsumed(context.Background(), []UserSubscription{*sub}, now, SitePoolStatsWindowDays)[sub.Id]
+		windowDays := int64(SitePoolStatsWindowDays)
+		if b.DaysElapsed < windowDays {
+			windowDays = max(b.DaysElapsed, 1)
+		}
+		b.RecentWindowDays = int(windowDays)
+		if windowDays > 0 && recent > 0 {
+			b.DailyAvg = (recent + windowDays - 1) / windowDays
+		}
+	} else if b.DaysElapsed > 0 {
 		b.DailyAvg = sub.AmountUsed / b.DaysElapsed
 		if sub.AmountUsed%b.DaysElapsed*2 >= b.DaysElapsed {
 			b.DailyAvg++
@@ -409,6 +427,39 @@ func GetCodingPlanScopedUsage(ctx context.Context, sub *UserSubscription, params
 		return usage, err
 	}
 	byID := codingUsageTokens(rows, tokens, seats, params.Filters.TokenId, now.Unix())
+	// Site pools are shared by all of the user's keys: a key bound to the monthly pool can draw from the
+	// top-up pool. On unfiltered view, include keys that consumed THIS pool even if token.user_subscription_id
+	// points elsewhere. Reuses the `rows` already fetched above (zero extra SQL queries).
+	if sub.IsSiteCreditSubscription() && params.Filters.TokenId == 0 && params.Filters.SeatId == 0 && params.Filters.Model == "" {
+		knownTok := map[int]bool{}
+		for _, t := range tokens {
+			knownTok[t.Id] = true
+		}
+		var extraIds []int
+		for id := range byID {
+			if id > 0 && !knownTok[id] {
+				extraIds = append(extraIds, id)
+			}
+		}
+		if len(extraIds) > 0 {
+			var extra []CodingPlanToken
+			if err := DB.WithContext(ctx).Where("user_id = ? AND id IN ?", sub.UserId, compactUniqueInts(extraIds)).
+				Select("id", "name", "token_prefix", "status", "expires_at", "last_used_at", "seat_id").Find(&extra).Error; err == nil {
+				for _, t := range extra {
+					item := byID[t.Id]
+					item.TokenPrefix = t.TokenPrefix
+					if t.Name != "" {
+						item.TokenName = t.Name
+					}
+					if item.TokenName == "" {
+						item.TokenName = t.TokenPrefix
+					}
+					item.Status, item.LastUsedAt = EffectiveCodingPlanTokenStatus(&t, now.Unix()), t.LastUsedAt
+					byID[t.Id] = item
+				}
+			}
+		}
+	}
 	usage.Tokens = make([]CodingPlanUsageToken, 0, len(byID))
 	for _, token := range byID {
 		usage.Tokens = append(usage.Tokens, token)

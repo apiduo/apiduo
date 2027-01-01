@@ -534,11 +534,29 @@ func UserGetCodingPlanStatus(c *gin.Context) {
 	if len(views) > 0 {
 		current = views[0]
 	}
+	poolBalances := gin.H{}
+	if doc := model.FindPublishedSiteByHost(c.Request.Host); doc != nil && doc.SiteKey != "" {
+		if rep, err := model.GetSitePoolBalanceReport(c.Request.Context(), userId, doc.SiteKey); err == nil {
+			poolBalances = gin.H{
+				"site_key":             rep.SiteKey,
+				"quota_per_credit":     rep.QuotaPerCredit,
+				"total_remaining":      rep.TotalRemaining,
+				"subscription_remaining": rep.SubscriptionRemaining,
+				"yearly_remaining":     rep.YearlyRemaining,
+				"topup_remaining":      rep.TopupRemaining,
+				"expiring_soon_quota":  rep.ExpiringSoonQuota,
+				"expiring_soon_days":   rep.ExpiringSoonDays,
+				"next_expiry_at":       rep.NextExpiryAt,
+				"recent_daily_avg":     rep.RecentDailyAvg,
+			}
+		}
+	}
 	common.ApiSuccess(c, gin.H{
 		"enabled":       model.IsCodingPlanEnabled(),
 		"display_name":  model.GetCodingPlanDisplayName(),
 		"current":       current,
 		"subscriptions": views,
+		"pool_balances": poolBalances,
 	})
 }
 

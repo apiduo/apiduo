@@ -704,7 +704,7 @@
     "Expected revision": "Ожидаемая ревизия",
     "Expensive (≥$10/M)": "Дорогие (≥$10/M)",
     "Expired plans only (churn risk)": "Только истёкшие тарифы (риск оттока)",
-    "Expires on {{date}}": "Действует до {{date}}",
+    "Expires on {{date}}": "Истекает {{date}}",
     "Expires {{date}}": "Истекает {{date}}",
     "Expiry must be later than the publish date": "Срок действия должен истекать после публикации",
     "Export exceeds 5000 rows, narrow the range": "Более 5000 строк для экспорта. Сократите диапазон.",
@@ -2461,6 +2461,22 @@
     "— submit a video job and get a task_id immediately": "— отправить задачу на видео и сразу получить task_id",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— вызывающая сторона не отправила заголовок Accept. curl по умолчанию шлёт */* и проходит; остальным инструментам нужно указать Accept: application/json, text/event-stream.",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— текст ошибки возвращается как есть. Чаще всего: в реестре нет включённых моделей (models.list возвращает 0), не хватает квоты или на токене ограничение по моделям, либо параметр вне объявленного диапазона (такой запрос отклоняется локально и не тарифицируется).",
-    "— the token is missing or dead. Check the space after Bearer.": "— токен не передан или недействителен. Проверьте пробел после Bearer."
+    "— the token is missing or dead. Check the space after Bearer.": "— токен не передан или недействителен. Проверьте пробел после Bearer.",
+    "Credit pool balances": "Балансы пулов кредитов",
+    "Balances of each pool are independent; deduction order is monthly pool → annual pool → top-up pool.": "Балансы пулов независимы. Порядок списания: месячный → годовой → пополнение.",
+    "Total available credits": "Всего доступно кредитов",
+    "{{count}} credits expire soon": "{{count}} кредитов скоро истекают",
+    "Renew or top up now": "Продлить или пополнить",
+    "Total {{total}}": "Всего {{total}}",
+    "Expiry date": "Дата истечения",
+    "Daily avg (last {{days}}d)": "В среднем в день ({{days}} дн.)",
+    "Estimated runway": "Расчётный запас",
+    "About {{days}} days at this pace": "Около {{days}} дней при текущем темпе",
+    "Credit pool": "Пул кредитов",
+    "Net credits consumed in range": "Чистый расход за период (кредиты)",
+    "Average daily net usage over the last {{days}} days": "Средний чистый расход в день за {{days}} дней",
+    "Pool validity balance": "Баланс в сроке действия",
+    "{{days}} days left": "Осталось {{days}} дн.",
+    "Window limits: none. Validity and credit balance are the only limits.": "Без окончательных лимитов: ограничены только сроком и балансом."
   }
 }

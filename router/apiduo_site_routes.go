@@ -34,6 +34,13 @@ func registerApiduoSiteMatrix(g *gin.RouterGroup) {
 		admin.POST("/:site_key/plans", middleware.CriticalRateLimit(), controller.AdminUpsertSitePlan)
 	}
 
+	// Agent-first pool reminder operations (root session or PAT site:read / site:write)
+	poolAdmin := g.Group("/apiduo/admin/site-pools", middleware.DisableCache(), middleware.RootAuth())
+	{
+		poolAdmin.POST("/remind", middleware.CriticalRateLimit(), controller.AdminRunSitePoolReminders)
+		poolAdmin.GET("/remind/preview", controller.AdminPreviewSitePoolReminders)
+	}
+
 	// WorkBuddy client model manifest with credits labels (sk-coding API key; non-subscription keys get 403)
 	wb := g.Group("/apiduo/client-config", middleware.DisableCache(), middleware.TokenAuth())
 	{

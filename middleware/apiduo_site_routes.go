@@ -20,6 +20,10 @@ func init() {
 	accessTokenRouteRules["POST /api/apiduo/admin/sites/:site_key/enabled"] = accessTokenScopeRule("site:write")
 	accessTokenRouteRules["POST /api/apiduo/admin/sites/:site_key/plans"] = accessTokenScopeRule("site:write")
 
+	accessTokenRouteRules["GET /api/apiduo/coding-plan/pool-balances"] = accessTokenScopeRule("wallet:read")
+	accessTokenRouteRules["POST /api/apiduo/admin/site-pools/remind"] = accessTokenScopeRule("site:write")
+	accessTokenRouteRules["GET /api/apiduo/admin/site-pools/remind/preview"] = accessTokenScopeRule("site:read")
+
 	// WorkBuddy client manifest uses TokenAuth (sk-coding API keys); rule registered for dashboard coverage audit.
 	accessTokenRouteRules["GET /api/apiduo/client-config/workbuddy"] = accessTokenAnyRule
 }

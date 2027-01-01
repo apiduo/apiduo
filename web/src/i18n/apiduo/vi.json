@@ -704,7 +704,7 @@
     "Expected revision": "Phiên bản dự kiến",
     "Expensive (≥$10/M)": "Giá cao (≥$10/M)",
     "Expired plans only (churn risk)": "Chỉ gói đã hết hạn (nguy cơ rời bỏ)",
-    "Expires on {{date}}": "Hết hạn vào {{date}}",
+    "Expires on {{date}}": "Hết hạn ngày {{date}}",
     "Expires {{date}}": "Hết hạn {{date}}",
     "Expiry must be later than the publish date": "Thời điểm hết hạn phải sau thời điểm đăng",
     "Export exceeds 5000 rows, narrow the range": "Dữ liệu xuất vượt quá 5000 dòng, hãy thu hẹp phạm vi",
@@ -2461,6 +2461,22 @@
     "— submit a video job and get a task_id immediately": "— gửi tác vụ video và nhận task_id ngay",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— bên gọi không gửi header Accept. curl mặc định gửi */* nên vẫn qua; công cụ khác phải tự đặt Accept: application/json, text/event-stream.",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— nội dung lỗi được trả về nguyên văn. Thường gặp ba trường hợp: chưa bật model nào trong sổ đăng ký năng lực (models.list trả 0), token hết hạn mức hoặc bị giới hạn model, hoặc tham số vượt khai báo của model (bị chặn ngay tại chỗ, không tính phí).",
-    "— the token is missing or dead. Check the space after Bearer.": "— thiếu token hoặc token đã hết hiệu lực. Kiểm tra dấu cách sau Bearer."
+    "— the token is missing or dead. Check the space after Bearer.": "— thiếu token hoặc token đã hết hiệu lực. Kiểm tra dấu cách sau Bearer.",
+    "Credit pool balances": "Thống kê số dư các pool điểm",
+    "Balances of each pool are independent; deduction order is monthly pool → annual pool → top-up pool.": "Số dư từng pool độc lập; thứ tự trừ: pool tháng → pool năm → pool nạp.",
+    "Total available credits": "Tổng điểm khả dụng",
+    "{{count}} credits expire soon": "{{count}} điểm sắp hết hạn",
+    "Renew or top up now": "Gia hạn hoặc nạp ngay",
+    "Total {{total}}": "Tổng {{total}}",
+    "Expiry date": "Ngày hết hạn",
+    "Daily avg (last {{days}}d)": "Trung bình/ngày ({{days}} ngày gần đây)",
+    "Estimated runway": "Số ngày ước tính",
+    "About {{days}} days at this pace": "Khoảng {{days}} ngày theo tốc độ hiện tại",
+    "Credit pool": "Pool điểm",
+    "Net credits consumed in range": "Điểm tiêu hao ròng trong khoảng",
+    "Average daily net usage over the last {{days}} days": "Trung bình ròng mỗi ngày trong {{days}} ngày qua",
+    "Pool validity balance": "Số dư còn trong hạn",
+    "{{days}} days left": "Còn {{days}} ngày",
+    "Window limits: none. Validity and credit balance are the only limits.": "Không giới hạn cửa sổ. Chỉ giới hạn bởi thời hạn và số dư điểm."
   }
 }

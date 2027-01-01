@@ -57,6 +57,7 @@ import {
 } from '../lib/format'
 import type { CodingPlanCurrentSubscription } from '../types'
 import { CodingPlanModelTags } from './coding-plan-tags'
+import { SitePoolBalanceOverview } from './site-pool-balance-overview'
 import { CodingPlanUsagePanel } from './coding-plan-usage-panel'
 
 function percentOf(used: number, total: number): number {
@@ -647,6 +648,7 @@ function SubscriptionOverview(props: {
 /** 概览：每份生效订阅一张套餐状态条 + 四张额度卡 + 重置条 + 用量看板 + 权益标签。 */
 export function CodingPlanOverview(props: {
   displayName: string
+  siteKey?: string
   subscriptions: CodingPlanCurrentSubscription[]
   onReset: (subscription: CodingPlanCurrentSubscription) => void
   onOpenTab?: (tab: CodingPlanTab) => void
@@ -654,7 +656,7 @@ export function CodingPlanOverview(props: {
   const { t } = useTranslation()
   const now = useNowSec()
   const { creditMode } = useCodingPlanMoney()
-  if (props.subscriptions.length === 0) return null
+  if (props.subscriptions.length === 0 && !creditMode) return null
   const orderedSubs = creditMode
     ? sortSitePoolsByDeductionOrder(props.subscriptions)
     : props.subscriptions
@@ -662,7 +664,11 @@ export function CodingPlanOverview(props: {
 
   return (
     <div className='flex flex-col gap-5'>
-      {total > 1 ? (
+      <SitePoolBalanceOverview
+        siteKey={props.siteKey || orderedSubs[0]?.site_key}
+        onOpenTab={props.onOpenTab}
+      />
+      {total > 0 && total > 1 ? (
         <div className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'>
           <h3 className='text-sm font-semibold'>
             {creditMode ? t('Active credit pools') : t('Active subscriptions')} ({total})

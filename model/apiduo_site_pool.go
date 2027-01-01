@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Pool kinds for credit-site ("积分 + 订阅制") entitlements.
@@ -106,10 +107,13 @@ func (SitePlanPoolMeta) TableName() string { return "apiduo_site_plan_pool_meta"
 
 // SiteSubscriptionPoolMeta records which pool_kind a UserSubscription row belongs to.
 type SiteSubscriptionPoolMeta struct {
-	UserSubscriptionId int    `json:"user_subscription_id" gorm:"primaryKey;autoIncrement:false"`
-	SiteKey            string `json:"site_key" gorm:"type:varchar(64);not null;index:idx_ss_pool_site_kind,priority:1"`
-	PoolKind           string `json:"pool_kind" gorm:"type:varchar(16);not null;index:idx_ss_pool_site_kind,priority:2"`
-	UpdatedAt          int64  `json:"updated_at"`
+	UserSubscriptionId  int    `json:"user_subscription_id" gorm:"primaryKey;autoIncrement:false"`
+	SiteKey             string `json:"site_key" gorm:"type:varchar(64);not null;index:idx_ss_pool_site_kind,priority:1"`
+	PoolKind            string `json:"pool_kind" gorm:"type:varchar(16);not null;index:idx_ss_pool_site_kind,priority:2"`
+	ExpiryRemindStage   int    `json:"expiry_remind_stage" gorm:"not null;default:0"`     // bitmask: 1=7-day sent, 2=1-day sent
+	ExpiryRemindEndTime int64  `json:"expiry_remind_end_time" gorm:"not null;default:0"`  // end_time when reminder was sent
+	LowBalanceReminded  bool   `json:"low_balance_reminded" gorm:"not null;default:false"` // latch until balance recovers above threshold
+	UpdatedAt           int64  `json:"updated_at"`
 }
 
 func (SiteSubscriptionPoolMeta) TableName() string { return "apiduo_site_subscription_pool_meta" }
@@ -129,6 +133,7 @@ func ensureSitePoolTables() error {
 	if err := DB.AutoMigrate(&SitePlanPoolMeta{}, &SiteSubscriptionPoolMeta{}); err != nil {
 		return err
 	}
+	_ = ensurePoolMetaRemindColumns()
 	sitePoolTablesReadyFor = any(DB)
 	return nil
 }
@@ -307,7 +312,10 @@ func setSubscriptionPoolKindTx(tx *gorm.DB, userSubscriptionId int, siteKey, poo
 		return nil
 	}
 	poolKind = NormalizeCreditPoolKind(poolKind)
-	return tx.Save(&SiteSubscriptionPoolMeta{
+	return tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "user_subscription_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"site_key", "pool_kind", "updated_at"}),
+	}).Create(&SiteSubscriptionPoolMeta{
 		UserSubscriptionId: userSubscriptionId, SiteKey: siteKey, PoolKind: poolKind, UpdatedAt: common.GetTimestamp(),
 	}).Error
 }
@@ -403,7 +411,7 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 		}
 	}
 
-	now := GetDBTimestamp()
+	now := time.Now().Unix()
 	if len(matching) == 0 {
 		// First pool of this kind: stamp pool kind metadata and normalize windows.
 		if err := setSubscriptionPoolKindTx(tx, sub.Id, sub.SiteKey, poolKind); err != nil {
@@ -428,6 +436,11 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 			if sub.CodingModelRates != "" {
 				updates["coding_model_rates"] = sub.CodingModelRates
 			}
+		}
+		// Fresh pool purchase resets expiry reminder state.
+		if tx.Migrator().HasColumn("apiduo_site_subscription_pool_meta", "expiry_remind_stage") {
+			_ = tx.Model(&SiteSubscriptionPoolMeta{}).Where("user_subscription_id = ?", sub.Id).
+				Updates(map[string]any{"expiry_remind_stage": 0, "expiry_remind_end_time": 0, "low_balance_reminded": false}).Error
 		}
 		// Never-reset semantics for pool rows (monthly expiry is enforced by end_time, not reset period).
 		updates["next_reset_time"] = int64(0)
@@ -489,6 +502,8 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 	updates["coding_window_week_quota"] = CreditPackWindowQuotaSentinel
 	updates["coding_window_short_seconds"] = int64(5 * 3600)
 	updates["coding_window_long_seconds"] = int64(7 * 86400)
+	// Recharge / renewal extends end_time and adds balance -> reset expiry reminder stage so new expiry is reminded.
+	ResetPoolExpiryReminderOnTopupTx(tx, target.Id)
 	// Track the latest purchased plan in this pool for display, and UNION model prefixes/rates so renewing or
 	// upgrading within the same pool_kind never drops models the user already bought.
 	mergedPrefixes := unionPoolModelPrefixes(&target, sub)

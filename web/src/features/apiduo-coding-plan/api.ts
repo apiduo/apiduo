@@ -61,6 +61,7 @@ import type {
   CodingPlanSettingsPayload,
   CodingPlanSettingsUpdatePayload,
   CodingPlanStatusPayload,
+  SitePoolBalanceReport,
   CodingPlanToken,
   CodingPlanTokenCreatePayload,
   CodingPlanTokenListPayload,
@@ -230,6 +231,35 @@ export async function getCodingPlanStatus(): Promise<CodingPlanStatusPayload> {
     display_name: data?.display_name ?? 'Token Plan',
     current,
     subscriptions: data?.subscriptions ?? (current ? [current] : []),
+    pool_balances: data?.pool_balances,
+  }
+}
+
+/** 分池余额、到期与近期消耗统计（订阅池/年付池/加量包池）。 */
+export async function getSitePoolBalances(
+  siteKey?: string
+): Promise<SitePoolBalanceReport> {
+  const suffix = siteKey
+    ? `?site_key=${encodeURIComponent(siteKey)}`
+    : ''
+  const res = await api.get<ApiResponse<SitePoolBalanceReport>>(
+    `/api/apiduo/coding-plan/pool-balances${suffix}`
+  )
+  const data = requireServerSuccess(res.data).data
+  return {
+    site_key: data?.site_key ?? siteKey ?? '',
+    quota_per_credit: data?.quota_per_credit ?? 50000,
+    total_amount: data?.total_amount ?? 0,
+    total_used: data?.total_used ?? 0,
+    total_remaining: data?.total_remaining ?? 0,
+    subscription_remaining: data?.subscription_remaining ?? 0,
+    yearly_remaining: data?.yearly_remaining ?? 0,
+    topup_remaining: data?.topup_remaining ?? 0,
+    expiring_soon_quota: data?.expiring_soon_quota ?? 0,
+    expiring_soon_days: data?.expiring_soon_days ?? 0,
+    next_expiry_at: data?.next_expiry_at ?? 0,
+    recent_daily_avg: data?.recent_daily_avg ?? 0,
+    pools: data?.pools ?? [],
   }
 }
 

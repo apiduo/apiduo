@@ -2461,6 +2461,22 @@
     "— submit a video job and get a task_id immediately": "— soumettre une tâche vidéo et obtenir un task_id immédiatement",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— l'appelant n'a pas envoyé d'en-tête Accept. curl envoie */* par défaut, donc il passe ; les autres outils doivent mettre Accept: application/json, text/event-stream.",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— le texte d'erreur est renvoyé tel quel. Le plus souvent : aucun modèle activé dans le registre (models.list renvoie 0), quota épuisé ou liste de modèles sur le jeton, ou un paramètre hors du périmètre déclaré (refusé localement, jamais facturé).",
-    "— the token is missing or dead. Check the space after Bearer.": "— le jeton manque ou est mort. Vérifiez l'espace après Bearer."
+    "— the token is missing or dead. Check the space after Bearer.": "— le jeton manque ou est mort. Vérifiez l'espace après Bearer.",
+    "Credit pool balances": "Soldes des réserves de crédits",
+    "Balances of each pool are independent; deduction order is monthly pool → annual pool → top-up pool.": "Les soldes de chaque réserve sont indépendants ; ordre de débit : mensuelle → annuelle → recharge.",
+    "Total available credits": "Crédits disponibles au total",
+    "{{count}} credits expire soon": "{{count}} crédits expirent bientôt",
+    "Renew or top up now": "Renouveler ou recharger",
+    "Total {{total}}": "Total {{total}}",
+    "Expiry date": "Date d’expiration",
+    "Daily avg (last {{days}}d)": "Moyenne/jour ({{days}} derniers jours)",
+    "Estimated runway": "Autonomie estimée",
+    "About {{days}} days at this pace": "Environ {{days}} jours à ce rythme",
+    "Credit pool": "Réserve de crédits",
+    "Net credits consumed in range": "Crédits nets consommés sur la période",
+    "Average daily net usage over the last {{days}} days": "Consommation nette moyenne sur les {{days}} derniers jours",
+    "Pool validity balance": "Solde de validité du pool",
+    "{{days}} days left": "{{days}} jours restants",
+    "Window limits: none. Validity and credit balance are the only limits.": "Sans limite de fenêtre : seuls la validité et le solde comptent."
   }
 }

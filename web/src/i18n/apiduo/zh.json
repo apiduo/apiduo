@@ -704,7 +704,7 @@
     "Expected revision": "预期版本",
     "Expensive (≥$10/M)": "高价（≥$10/M）",
     "Expired plans only (churn risk)": "套餐已过期未续费",
-    "Expires on {{date}}": "到期时间 {{date}}",
+    "Expires on {{date}}": "到期日期：{{date}}",
     "Expires {{date}}": "{{date}} 到期",
     "Expiry must be later than the publish date": "失效时间必须晚于发布时间",
     "Export exceeds 5000 rows, narrow the range": "导出超过 5000 行，请缩小范围",
@@ -2461,6 +2461,22 @@
     "— submit a video job and get a task_id immediately": "提交视频任务，立即返回 task_id",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— 调用方没发 Accept 头。curl 默认发 */*，照上面那条能过；别的工具得自己加 Accept: application/json, text/event-stream。",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— 错误原文会带回来。最常见三种：能力注册里没有启用的模型（models.list 返回 0）、令牌额度不足或限了模型、参数超出该模型的声明（这种本地就拒了，不计费）。",
-    "— the token is missing or dead. Check the space after Bearer.": "— 令牌没带上或已失效，看看 Bearer 后面有没有空格。"
+    "— the token is missing or dead. Check the space after Bearer.": "— 令牌没带上或已失效，看看 Bearer 后面有没有空格。",
+    "Credit pool balances": "积分池余额统计",
+    "Balances of each pool are independent; deduction order is monthly pool → annual pool → top-up pool.": "各池余额独立核算，扣费顺序：月付池 → 年付池 → 加量包池。",
+    "Total available credits": "合计可用积分",
+    "{{count}} credits expire soon": "有 {{count}} 积分即将到期",
+    "Renew or top up now": "立即续期或充值",
+    "Total {{total}}": "总额 {{total}}",
+    "Expiry date": "到期时间",
+    "Daily avg (last {{days}}d)": "日均消耗（近 {{days}} 天）",
+    "Estimated runway": "预计可用天数",
+    "About {{days}} days at this pace": "按当前消耗速度约可用 {{days}} 天",
+    "Credit pool": "积分池",
+    "Net credits consumed in range": "区间净消耗积分",
+    "Average daily net usage over the last {{days}} days": "近 {{days}} 天日均净消耗",
+    "Pool validity balance": "有效期剩余额度",
+    "{{days}} days left": "剩余 {{days}} 天",
+    "Window limits: none. Validity and credit balance are the only limits.": "无窗口上限，仅受有效期与积分余额限制。"
   }
 }

@@ -704,7 +704,7 @@
     "Expected revision": "預期版本",
     "Expensive (≥$10/M)": "高價（≥$10/M）",
     "Expired plans only (churn risk)": "套餐已過期未續費",
-    "Expires on {{date}}": "到期時間 {{date}}",
+    "Expires on {{date}}": "到期日期：{{date}}",
     "Expires {{date}}": "{{date}} 到期",
     "Expiry must be later than the publish date": "失效時間必須晚於發佈時間",
     "Export exceeds 5000 rows, narrow the range": "匯出超過 5000 行，請縮小範圍",
@@ -2461,6 +2461,22 @@
     "— submit a video job and get a task_id immediately": "提交影片任務，立即回傳 task_id",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— 呼叫方沒發 Accept 標頭。curl 預設送 */*，照上面那條能過；其他工具得自己加 Accept: application/json, text/event-stream。",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— 錯誤原文會帶回來。最常見三種：能力註冊裡沒有啟用的模型（models.list 回傳 0）、權杖額度不足或限了模型、參數超出該模型的宣告（這種本地就拒了，不計費）。",
-    "— the token is missing or dead. Check the space after Bearer.": "— 權杖沒帶上或已失效，看看 Bearer 後面有沒有空格。"
+    "— the token is missing or dead. Check the space after Bearer.": "— 權杖沒帶上或已失效，看看 Bearer 後面有沒有空格。",
+    "Credit pool balances": "積分池餘額統計",
+    "Balances of each pool are independent; deduction order is monthly pool → annual pool → top-up pool.": "各池餘額獨立核算，扣費順序：月付池 → 年付池 → 加量包池。",
+    "Total available credits": "合計可用積分",
+    "{{count}} credits expire soon": "有 {{count}} 積分即將到期",
+    "Renew or top up now": "立即續期或儲值",
+    "Total {{total}}": "總額 {{total}}",
+    "Expiry date": "到期時間",
+    "Daily avg (last {{days}}d)": "日均消耗（近 {{days}} 天）",
+    "Estimated runway": "預計可用天數",
+    "About {{days}} days at this pace": "按目前消耗速度約可用 {{days}} 天",
+    "Credit pool": "積分池",
+    "Net credits consumed in range": "區間淨消耗積分",
+    "Average daily net usage over the last {{days}} days": "近 {{days}} 天日均淨消耗",
+    "Pool validity balance": "有效期剩餘額度",
+    "{{days}} days left": "剩餘 {{days}} 天",
+    "Window limits: none. Validity and credit balance are the only limits.": "無窗口上限，僅受有效期與積分餘額限制。"
   }
 }

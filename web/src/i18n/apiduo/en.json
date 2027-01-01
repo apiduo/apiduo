@@ -2461,6 +2461,22 @@
     "— submit a video job and get a task_id immediately": "— submit a video job and get a task_id immediately",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.",
-    "— the token is missing or dead. Check the space after Bearer.": "— the token is missing or dead. Check the space after Bearer."
+    "— the token is missing or dead. Check the space after Bearer.": "— the token is missing or dead. Check the space after Bearer.",
+    "Credit pool balances": "Credit pool balances",
+    "Balances of each pool are independent; deduction order is monthly pool → annual pool → top-up pool.": "Balances of each pool are independent; deduction order is monthly pool → annual pool → top-up pool.",
+    "Total available credits": "Total available credits",
+    "{{count}} credits expire soon": "{{count}} credits expire soon",
+    "Renew or top up now": "Renew or top up now",
+    "Total {{total}}": "Total {{total}}",
+    "Expiry date": "Expiry date",
+    "Daily avg (last {{days}}d)": "Daily avg (last {{days}}d)",
+    "Estimated runway": "Estimated runway",
+    "About {{days}} days at this pace": "About {{days}} days at this pace",
+    "Credit pool": "Credit pool",
+    "Net credits consumed in range": "Net credits consumed in range",
+    "Average daily net usage over the last {{days}} days": "Average daily net usage over the last {{days}} days",
+    "Pool validity balance": "Pool validity balance",
+    "{{days}} days left": "{{days}} days left",
+    "Window limits: none. Validity and credit balance are the only limits.": "Window limits: none. Validity and credit balance are the only limits."
   }
 }

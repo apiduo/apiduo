@@ -250,12 +250,65 @@ export type CodingPlanCurrentSubscription = {
   entitlement_version?: number
 }
 
+/** Per-pool balance, expiry and burn-pace statistics (GET /api/apiduo/coding-plan/pool-balances). */
+export type SitePoolBalanceItem = {
+  subscription_id: number
+  plan_id: number
+  plan_title: string
+  pool_kind: string
+  quota_per_credit: number
+  amount_total: number
+  amount_used: number
+  remaining: number
+  percent_used: number
+  start_time: number
+  end_time: number
+  days_remaining: number
+  expiring_soon: boolean
+  expiring_soon_quota: number
+  recent_consumed: number
+  recent_window_days: number
+  daily_avg: number
+  estimated_days_left: number
+  priority_rank: number
+}
+
+export type SitePoolBalanceReport = {
+  site_key: string
+  quota_per_credit: number
+  total_amount: number
+  total_used: number
+  total_remaining: number
+  subscription_remaining: number
+  yearly_remaining: number
+  topup_remaining: number
+  expiring_soon_quota: number
+  expiring_soon_days: number
+  next_expiry_at: number
+  recent_daily_avg: number
+  pools: SitePoolBalanceItem[]
+}
+
+export type CodingPlanPoolBalancesSummary = {
+  site_key?: string
+  quota_per_credit?: number
+  total_remaining?: number
+  subscription_remaining?: number
+  yearly_remaining?: number
+  topup_remaining?: number
+  expiring_soon_quota?: number
+  expiring_soon_days?: number
+  next_expiry_at?: number
+  recent_daily_avg?: number
+}
+
 export type CodingPlanStatusPayload = {
   enabled: boolean
   display_name: string
   current: CodingPlanCurrentSubscription | null
   /** 全部生效中的 Coding 订阅（按 end_time asc）；current 保留为第一条。 */
   subscriptions?: CodingPlanCurrentSubscription[]
+  pool_balances?: CodingPlanPoolBalancesSummary
 }
 
 export type CodingPlanConcurrencyUpdate = {
@@ -704,6 +757,8 @@ export type CodingPlanScopedUsagePayload = Omit<
     daily_avg: number
     estimated_days_left: number
     pace_diff: number
+    pool_kind?: string
+    recent_window_days?: number
   }
   seats: (CodingPlanUsageSummary & {
     occupied_quota: number

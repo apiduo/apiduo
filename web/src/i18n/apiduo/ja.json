@@ -704,7 +704,7 @@
     "Expected revision": "期待するリビジョン",
     "Expensive (≥$10/M)": "高価格（≥$10/M）",
     "Expired plans only (churn risk)": "期限切れプランのみ（解約リスク）",
-    "Expires on {{date}}": "有効期限 {{date}}",
+    "Expires on {{date}}": "期限：{{date}}",
     "Expires {{date}}": "{{date}} に失効",
     "Expiry must be later than the publish date": "終了日時は公開日時より後に設定してください",
     "Export exceeds 5000 rows, narrow the range": "エクスポートが 5000 行を超えます。範囲を絞ってください。",
@@ -2461,6 +2461,22 @@
     "— submit a video job and get a task_id immediately": "動画ジョブを投入し、すぐに task_id を返す",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— 呼び出し側が Accept ヘッダーを送っていません。curl は既定で */* を送るので通りますが、他のツールでは Accept: application/json, text/event-stream を明示してください。",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— エラー本文がそのまま返ります。多いのは 3 つ：能力登録に有効なモデルが無い（models.list が 0 件）、トークンの残高不足かモデル制限、モデルの宣言範囲外のパラメータ（これはローカルで拒否され、課金されません）。",
-    "— the token is missing or dead. Check the space after Bearer.": "— トークンが無いか失効しています。Bearer の後の空白を確認してください。"
+    "— the token is missing or dead. Check the space after Bearer.": "— トークンが無いか失効しています。Bearer の後の空白を確認してください。",
+    "Credit pool balances": "クレジットプール残高",
+    "Balances of each pool are independent; deduction order is monthly pool → annual pool → top-up pool.": "各プールの残高は独立しており、月額 → 年額 → チャージの順に消費されます。",
+    "Total available credits": "合計利用可能クレジット",
+    "{{count}} credits expire soon": "{{count}} クレジットがまもなく期限切れ",
+    "Renew or top up now": "今すぐ更新・チャージ",
+    "Total {{total}}": "合計 {{total}}",
+    "Expiry date": "有効期限",
+    "Daily avg (last {{days}}d)": "1日平均（過去{{days}}日）",
+    "Estimated runway": "推定残日数",
+    "About {{days}} days at this pace": "このペースで約あと {{days}} 日",
+    "Credit pool": "クレジットプール",
+    "Net credits consumed in range": "期間の純消費クレジット",
+    "Average daily net usage over the last {{days}} days": "過去 {{days}} 日の1日平均純消費",
+    "Pool validity balance": "有効期間内の残高",
+    "{{days}} days left": "残り {{days}} 日",
+    "Window limits: none. Validity and credit balance are the only limits.": "ウィンドウ制限なし。有効期限と残高のみが制約です。"
   }
 }
