@@ -35,6 +35,16 @@ func SetWebRouter(router *gin.Engine, assets WebAssets, pluginDispatcher gin.Han
 		middleware.GlobalWebRateLimit(frontendFS),
 		middleware.Cache(),
 		middleware.ServeFrontendFiles(frontendFS),
+		/* APIDUO:static-not-found:BEGIN */
+		// 已打包进二进制的 /static/* 若不存在，绝不回退 index.html（否则浏览器把 HTML 当 JS 执行报 SyntaxError）。
+		func(c *gin.Context) {
+			if strings.HasPrefix(c.Request.URL.Path, "/static/") {
+				c.Header("Cache-Control", "no-store")
+				c.Status(http.StatusNotFound)
+				c.Abort()
+			}
+		},
+		/* APIDUO:static-not-found:END */
 		func(c *gin.Context) {
 			if strings.HasPrefix(c.Request.RequestURI, "/v1") || strings.HasPrefix(c.Request.RequestURI, "/api") || strings.HasPrefix(c.Request.RequestURI, "/assets") {
 				controller.RelayNotFound(c)

@@ -194,6 +194,7 @@ func GetStatus(c *gin.Context) {
 	// 实例级只读门面（full / coding）与 coding 门面对外 origin；前端据此决定壳、路由白名单与落地页。
 	data["surface"] = common.ApiduoSurfaceForHost(c.Request.Host)
 	data["coding_public_origin"] = CodingPublicOriginForRequest(c)
+	data["server_address"] = PublicStatusServerAddress(c)
 	c.Header("Cache-Control", "no-store, private")
 	c.Header("Vary", "Host, Accept-Encoding")
 	/* APIDUO:coding-surface:END */

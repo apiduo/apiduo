@@ -35,7 +35,22 @@ export function resolveCodingSurface(value: unknown): CodingSurface {
 
 /** 非 Hook 读取：路由 beforeLoad 守卫与登录后默认落点用。 */
 export function currentCodingSurface(): CodingSurface {
-  return resolveCodingSurface(useSystemConfigStore.getState().config.surface)
+  const fromStore = useSystemConfigStore.getState().config.surface
+  if (fromStore === 'coding') return 'coding'
+  // 启动早期 store 尚未同步接口结果时，回退本域名 localStorage 上次成功的 status 快照；
+  // localStorage 按 origin 隔离，不会跨站污染。
+  try {
+    if (typeof window !== 'undefined') {
+      const raw = window.localStorage.getItem('status')
+      if (raw) {
+        const parsed = JSON.parse(raw) as { surface?: unknown } | null
+        if (parsed && parsed.surface === 'coding') return 'coding'
+      }
+    }
+  } catch {
+    // ignore storage/JSON errors
+  }
+  return 'full'
 }
 
 export function useCodingSurface(): CodingSurface {
