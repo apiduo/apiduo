@@ -68,6 +68,10 @@ func TestRatioConfigExportsEffectiveExpressions(t *testing.T) {
 }
 
 func TestPricingSyncCompleteSourcesAndArrayFormats(t *testing.T) {
+	// APIDUO:ratio-sync-guard:BEGIN
+	// P0-a SSRF guard blocks loopback/non-standard ports by default; opt in for httptest.
+	t.Setenv("APIDUO_RATIO_SYNC_ALLOW_PRIVATE_UPSTREAM", "true")
+	// APIDUO:ratio-sync-guard:END
 	before := config.GlobalConfig.ExportAllConfigs()
 	oldRatios, oldCompletion := ratio_setting.ModelRatio2JSONString(), ratio_setting.CompletionRatio2JSONString()
 	t.Cleanup(func() {
