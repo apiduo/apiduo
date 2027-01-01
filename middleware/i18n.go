@@ -14,6 +14,9 @@ func I18n() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		lang := detectLanguage(c)
 		c.Set(string(constant.ContextKeyLanguage), lang)
+		// APIDUO:security-ingress:BEGIN
+		SecurityIngressGuard()(c)
+		// APIDUO:security-ingress:END
 		c.Next()
 	}
 }
