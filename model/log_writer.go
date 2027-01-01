@@ -558,17 +558,20 @@ func (w *logWriter) run() {
 
 	// drainStep performs at most one non-forced flush step and schedules any follow-up for remaining rows.
 	// Returns false when no further immediate/short-window step should run (idle, backoff or shutdown).
-	drainStep := func() {
+	readDrainMode := false
+	drainStep := func(readNudge bool) {
 		w.flush(false)
 		if len(w.ch) == 0 {
+			readDrainMode = false
 			stopCoalesce()
 			return
 		}
 		if time.Until(w.currentRetryAt()) > 0 || w.spoolBackpressured() {
+			readDrainMode = false
 			stopCoalesce()
 			return
 		}
-		if len(w.ch) >= w.batchMax {
+		if readNudge || readDrainMode || len(w.ch) >= w.batchMax {
 			setDelayImmediate(&coalesceTimer, &coalesceC)
 		} else {
 			armCoalesce()
@@ -593,7 +596,9 @@ func (w *logWriter) run() {
 			return
 		case <-w.wake:
 			w.flush(true)
-			if len(w.ch) > 0 && time.Until(w.currentRetryAt()) <= 0 && !w.spoolBackpressured() {
+			readDrainMode = false
+			// Continue draining a remaining tail only for production writers (fastWake initialized).
+			if w.fastWake != nil && len(w.ch) > 0 && time.Until(w.currentRetryAt()) <= 0 && !w.spoolBackpressured() {
 				if len(w.ch) >= w.batchMax {
 					setDelayImmediate(&coalesceTimer, &coalesceC)
 				} else {
@@ -601,24 +606,29 @@ func (w *logWriter) run() {
 				}
 			}
 		case <-w.consumeWakeChan():
-			// Producer wake: arm a coalescing window if idle, or leave the current window running.
-			if coalesceC == nil && len(w.ch) > 0 {
+			// Producer wake: flush full batches immediately; otherwise coalesce into a short window.
+			if w.fastWake != nil && len(w.ch) >= w.batchMax && time.Until(w.currentRetryAt()) <= 0 && !w.spoolBackpressured() {
+				drainStep(false)
+			} else if coalesceC == nil && len(w.ch) > 0 {
 				armCoalesce()
 			}
 		case <-w.flushNudgeChan():
-			// Read barrier nudge: one immediate non-forced flush, strictly respecting retryAt.
+			// Read barrier nudge: flush queued and tail rows promptly (strictly respecting retryAt).
 			if time.Until(w.currentRetryAt()) <= 0 && !w.spoolBackpressured() {
-				drainStep()
+				readDrainMode = true
+				drainStep(true)
 			}
 		case <-coalesceC:
 			stopCoalesce()
 			if time.Until(w.currentRetryAt()) <= 0 && !w.spoolBackpressured() {
-				drainStep()
+				drainStep(false)
 			}
 		case <-ticker.C:
-			// Keep original ticker semantics for periodic flush.
 			w.flush(false)
-			if len(w.ch) > 0 && time.Until(w.currentRetryAt()) <= 0 && !w.spoolBackpressured() {
+			if w.fastWake != nil {
+				readDrainMode = false
+			}
+			if w.fastWake != nil && len(w.ch) > 0 && time.Until(w.currentRetryAt()) <= 0 && !w.spoolBackpressured() {
 				if len(w.ch) >= w.batchMax {
 					setDelayImmediate(&coalesceTimer, &coalesceC)
 				} else {

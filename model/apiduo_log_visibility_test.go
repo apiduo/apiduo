@@ -273,3 +273,74 @@ func TestP1RealClickHouseEndToEndVisibility(t *testing.T) {
 	assert.Less(t, maxFirstQueryLatency, 500*time.Millisecond)
 	_ = db
 }
+
+func TestP1ReadBarrierTimesOutWhileSlowInsertHoldsFlushLock(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+
+	ins := &blockingProbeInserter{started: started, release: release}
+	_ = ins
+	// Use p13ProbeInserter-style inline custom struct via local type alias:
+	bins := &slowLockInserter{entered: started, release: release}
+	w := newP13LiveWriterWithInserter(t, 5*time.Second, 500, bins)
+	once.Do(func() {})
+
+	require.NoError(t, writeLogWithAdmission(&Log{UserId: 1, Type: LogTypeConsume, RequestId: common.GetUUID(), CreatedAt: common.GetTimestamp()}, nil))
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("expected slow INSERT to begin")
+	}
+
+	// flushMu is currently held by slow INSERT; pendingWork() must use TryLock and the barrier must honor budget.
+	start := time.Now()
+	FlushConsumeLogsForRead(context.Background(), 100*time.Millisecond)
+	elapsed := time.Since(start)
+	close(release)
+	assert.Less(t, elapsed, 260*time.Millisecond, "read barrier must return within budget even when flushMu is held by slow INSERT (got %s)", elapsed)
+	_ = w
+}
+
+type slowLockInserter struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (s *slowLockInserter) Insert(ctx context.Context, batch []*Log) error {
+	s.once.Do(func() { close(s.entered) })
+	select {
+	case <-s.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *slowLockInserter) Close() error { return nil }
+
+func newP13LiveWriterWithInserter(t *testing.T, interval time.Duration, batchMax int, ins logInserter) *logWriter {
+	t.Helper()
+	isolateLogWriter(t)
+	prevKind := common.LogDatabaseType()
+	common.SetLogDatabaseType(common.DatabaseTypeClickHouse)
+	t.Cleanup(func() { common.SetLogDatabaseType(prevKind) })
+	spool, err := newLogSpool(t.TempDir(), 64<<20)
+	require.NoError(t, err)
+	w := &logWriter{
+		ch: make(chan *Log, 4096), interval: interval, batchMax: batchMax, spool: spool, inserter: ins,
+		wake: make(chan struct{}, 1), fastWake: make(chan struct{}, 1), flushNudge: make(chan struct{}, 1),
+		stop: make(chan struct{}), done: make(chan struct{}),
+	}
+	apiduoLogWriterMu.Lock()
+	apiduoLogWriter = w
+	apiduoLogWriterMu.Unlock()
+	go w.run()
+	t.Cleanup(func() {
+		ShutdownLogWriter()
+		logReplayBlocked.Store(false)
+	})
+	return w
+}
