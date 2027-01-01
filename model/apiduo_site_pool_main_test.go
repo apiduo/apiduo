@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -55,6 +56,9 @@ func setupMainPoolTestDB(t *testing.T) *gorm.DB {
 	db.Exec("DELETE FROM apiduo_site_subscription_pool_meta")
 	db.Exec("DELETE FROM apiduo_site_plan_pool_meta")
 	db.Exec("DELETE FROM apiduo_site_pool_grants")
+	db.Exec("DELETE FROM apiduo_site_pool_quota_adjustments")
+	db.Where("1 = 1").Delete(&SiteProfile{})
+	db.Where("1 = 1").Delete(&SiteProfileRevision{})
 	return db
 }
 
@@ -248,14 +252,14 @@ func TestPoolGrantEventsOnPurchaseMergeAndOrderProvenance(t *testing.T) {
 
 	// 3) Admin quota adjustment records admin_adjust event with requested vs actual delta
 	_, _, err = AdjustSitePoolQuota(context.Background(), SitePoolAdjustInput{
-		UserSubscriptionId: poolAfter.Id, DeductQuota: 999_999_999, IdempotencyKey: "adj-grant-ev-1",
+		UserSubscriptionId: poolAfter.Id, DeductQuota: 999_999_999, IdempotencyKey: "adj-grant-ev-1-" + fmt.Sprintf("%d", time.Now().UnixNano()),
 	})
 	// Likely insufficient if max deductible < 999M, so do bounded deduction instead:
 	if err == nil {
 		t.Fatal("deducting more than pool balance must fail")
 	}
 	_, _, err = AdjustSitePoolQuota(context.Background(), SitePoolAdjustInput{
-		UserSubscriptionId: poolAfter.Id, DeductQuota: 1000, IdempotencyKey: "adj-grant-ev-ok",
+		UserSubscriptionId: poolAfter.Id, DeductQuota: 1000, IdempotencyKey: "adj-grant-ev-ok-" + fmt.Sprintf("%d", time.Now().UnixNano()),
 	})
 	require.NoError(t, err)
 	require.NoError(t, db.Where("user_id = ? AND event_kind = ?", u.Id, "admin_adjust").Find(&grants).Error)
