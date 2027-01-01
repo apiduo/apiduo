@@ -486,11 +486,11 @@ export function CredentialsConfigCards({
               />
             </div>
             <div className='space-y-1.5'>
-              <Label>{t('Volc OTP Template ID (ST_...)')}</Label>
+              <Label>{t('Volc Template ID (ST_... or S1T_...)')}</Label>
               <Input
                 value={volcTpl}
                 onChange={(e) => setVolcTpl(e.target.value)}
-                placeholder='ST_xxxxxxxx'
+                placeholder='ST_xxxxxxxx 或 S1T_xxxxxxxx'
               />
             </div>
             <div className='space-y-1.5'>
@@ -509,7 +509,7 @@ export function CredentialsConfigCards({
           </div>
           <p className='text-muted-foreground text-xs'>
             {t(
-              'Volc template must be type CN_OTP with placeholder code only; Volc generates the 6-digit code and verifies it for free. Secrets are stored AES-256-GCM encrypted.'
+              'ST_ (CN_OTP): Volc generates and verifies the code for free. S1T_ (level-1 template ID for ordinary SendSms, variable ${code}): apiduo sends and verifies locally; do not use S3T_ sub-copy IDs. Secrets are stored AES-256-GCM encrypted.'
             )}
           </p>
           <div className='flex justify-end'>

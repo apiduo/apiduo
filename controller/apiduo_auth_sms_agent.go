@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"strings"
 	"mime"
 	"net/http"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -37,20 +37,20 @@ func smsConfigAgentStatusSnapshot() map[string]any {
 	c := common.GetPhoneAuthSettings()
 	switches := common.GetPhoneAuthAdminSettings()
 	return map[string]any{
-		"sms_provider":          snap["sms_provider"],
-		"sms_ready":             snap["sms_ready"],
-		"sms_provider_source":   snap["sms_provider_source"],
+		"sms_provider":        snap["sms_provider"],
+		"sms_ready":           snap["sms_ready"],
+		"sms_provider_source": snap["sms_provider_source"],
 		"aliyun_pnvs": map[string]any{
-			"ready":    snap["pnvs_ready"],
-			"source":   snap["pnvs_source"],
+			"ready":     snap["pnvs_ready"],
+			"source":    snap["pnvs_source"],
 			"ak_masked": snap["pnvs_effective_ak_id_masked"],
 		},
 		"volc": map[string]any{
-			"ready":    snap["volc_ready"],
-			"source":   snap["volc_source"],
+			"ready":     snap["volc_ready"],
+			"source":    snap["volc_source"],
 			"ak_masked": snap["volc_effective_ak_id_masked"],
-			"sign":     snap["volc_effective_sign_name"],
-			"template": snap["volc_effective_template_id"],
+			"sign":      snap["volc_effective_sign_name"],
+			"template":  snap["volc_effective_template_id"],
 		},
 		"runtime": map[string]any{
 			"sms_channel_available":     c.SMSEnabled,
@@ -66,11 +66,11 @@ func ApiduoAgentGetSMSConfigGuide(c *gin.Context) {
 	writeAuthFlowSuccess(c, gin.H{
 		"resource": "sms_channel_config",
 		"endpoints": gin.H{
-			"guide":  "GET /api/apiduo/admin/auth/sms-config/guide",
-			"schema": "GET /api/apiduo/admin/auth/sms-config/schema",
-			"get":    "GET /api/apiduo/admin/auth/sms-config",
+			"guide":   "GET /api/apiduo/admin/auth/sms-config/guide",
+			"schema":  "GET /api/apiduo/admin/auth/sms-config/schema",
+			"get":     "GET /api/apiduo/admin/auth/sms-config",
 			"preview": "POST /api/apiduo/admin/auth/sms-config/preview",
-			"update": "PUT /api/apiduo/admin/auth/sms-config (supports dry_run:true and expected_revision)",
+			"update":  "PUT /api/apiduo/admin/auth/sms-config (supports dry_run:true and expected_revision)",
 		},
 		"permissions": gin.H{
 			"required_user_role": "AdminAuth (role >= common.RoleAdminUser, Root for production secrets changes recommended)",
@@ -90,7 +90,7 @@ func ApiduoAgentGetSMSConfigGuide(c *gin.Context) {
 		"rules": []string{
 			"sms_provider must be 'aliyun_pnvs' or 'volc' (empty string resets to default 'aliyun_pnvs').",
 			"aliyun_pnvs ready requires access_key_id, access_key_secret, sign_name, template_code.",
-			"volc ready requires access_key_id, access_key_secret, sms_account, sign_name, template_id; scene defaults to 'APIDUO' when empty (max 64 chars). Template must be CN_OTP with variable code.",
+			"volc ready requires access_key_id, access_key_secret, sms_account, sign_name, template_id; scene defaults to 'APIDUO' when empty (max 64 chars). template_id may be a legacy CN_OTP ST_ template (Volc cloud verify) or a domestic verification S1T_ level-1 template ID (ordinary SendSms with local hashed code check; do NOT use S3T_ sub-copy ID).",
 			"Runtime SMS availability additionally requires the PhoneAuthSettings sms_enabled switch to be on (emergency master switch).",
 			"Rate limits, per-phone daily limits and global daily SMS budget are shared across providers (cooldown keys do NOT split per provider).",
 		},
@@ -143,7 +143,7 @@ func ApiduoAgentGetSMSConfigSchema(c *gin.Context) {
 					"access_key_secret": strProp("Volc Secret AccessKey (omit to keep, empty to clear)"),
 					"sms_account":       strProp("Volc SMS message group ID (SmsAccount)"),
 					"sign_name":         strProp("Approved Volc SMS sign name"),
-					"template_id":       strProp("Volc CN_OTP template ID starting with ST_"),
+					"template_id":       strProp("Volc template ID: ST_... (CN_OTP cloud verify) or S1T_... (level-1 template ID for ordinary SendSms, not S3T_)"),
 					"scene":             gin.H{"type": "string", "maxLength": 64, "description": "Verification Scene shared by send & check; defaults to APIDUO"},
 				},
 			},
@@ -163,9 +163,9 @@ type smsAgentProviderFields struct {
 }
 
 type smsAgentUpdateBody struct {
-	ExpectedRevision *int64               `json:"expected_revision"`
-	DryRun           bool                 `json:"dry_run"`
-	SMSProvider      *string              `json:"sms_provider"`
+	ExpectedRevision *int64                  `json:"expected_revision"`
+	DryRun           bool                    `json:"dry_run"`
+	SMSProvider      *string                 `json:"sms_provider"`
 	AliyunPNVS       *smsAgentProviderFields `json:"aliyun_pnvs"`
 	Volc             *smsAgentProviderFields `json:"volc"`
 }
