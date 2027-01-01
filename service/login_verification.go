@@ -43,6 +43,13 @@ type LoginVerification struct {
 }
 
 func StartLoginVerification(user *model.User, loginMethod string, migration *LegacyGitHubMigration) (*LoginChallenge, error) {
+	// APIDUO:password-migration:BEGIN
+	if user != nil && loginMethod == "password" {
+		if err := model.CheckPasswordLoginAllowed(user.Id); err != nil {
+			return nil, err
+		}
+	}
+	// APIDUO:password-migration:END
 	if user == nil || user.Id <= 0 || user.AuthVersion <= 0 || loginMethod == "" {
 		return nil, model.ErrAuthFlowInvalid
 	}
@@ -148,6 +155,13 @@ func VerifyLoginCode(token, code, ip, userAgent string) (*AuthBundle, *LegacyGit
 // returned migration is non-nil when the flow's pending GitHub binding rewrite
 // was written together with the session.
 func CompleteLoginVerification(token string, verification *LoginVerification, method, ip, userAgent string) (*AuthBundle, *LegacyGitHubMigration, error) {
+	// APIDUO:password-migration:BEGIN
+	if verification != nil && verification.payload.LoginMethod == "password" {
+		if err := model.CheckPasswordLoginAllowed(verification.State.UserID); err != nil {
+			return nil, nil, err
+		}
+	}
+	// APIDUO:password-migration:END
 	if verification == nil || verification.Flow == nil || verification.State == nil {
 		return nil, nil, model.ErrAuthFlowInvalid
 	}

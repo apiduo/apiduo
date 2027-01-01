@@ -219,6 +219,7 @@ func FormatAdminLogsForViewer(logs []*Log, allowTrace bool) {
 	if !allowTrace {
 		StripLogTraceIDs(logs)
 	}
+	AttachMobileDisplayToLogs(logs)
 }
 
 // APIDUO:log-visibility:END
@@ -229,6 +230,7 @@ func FormatRootLogs(logs []*Log) {
 	for i := range logs {
 		logs[i].formatForViewer(logOtherVisibilityRoot)
 	}
+	AttachMobileDisplayToLogs(logs)
 }
 
 func (log *Log) formatForViewer(visibility logOtherVisibility) {
@@ -703,6 +705,16 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	}
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", f.ModelName); err != nil {
 		return nil, err
+	}
+	if f.Username != "" {
+		if kwIDs, ok := resolvePhoneKeywordToUserIDs(f.Username); ok {
+			if len(kwIDs) == 0 {
+				tx = tx.Where("1 = 0")
+			} else {
+				tx = tx.Where("logs.user_id IN ?", kwIDs)
+			}
+			f.Username = ""
+		}
 	}
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", f.Username); err != nil {
 		return nil, err

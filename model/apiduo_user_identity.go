@@ -147,7 +147,60 @@ func EnsureUserIdentityHardDeleteHook(db *gorm.DB) {
 			initCol()
 		}
 		registerUserIdentityHardDeleteCleanup(db)
+		registerUserUsernamePhoneGuard(db)
 	}
+}
+
+var ErrUsernameCannotBePhone = errors.New("username cannot be set to a phone number")
+
+// registerUserUsernamePhoneGuard prevents setting users.username to a mainland phone number
+// (plaintext phone numbers must live only in user_identities encrypted/blind-indexed columns).
+func registerUserUsernamePhoneGuard(db *gorm.DB) {
+	const name = "apiduo_guard_username_phone"
+	_ = db.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
+		if tx.Statement == nil || tx.Statement.Table != "users" {
+			return
+		}
+		if v, ok := tx.Statement.Dest.(*User); ok && v != nil && looksLikeMainlandPhone(v.Username) {
+			_ = tx.AddError(ErrUsernameCannotBePhone)
+		}
+	})
+	_ = db.Callback().Update().Before("gorm:update").Register(name, func(tx *gorm.DB) {
+		if tx.Statement == nil {
+			return
+		}
+		var candidate string
+		switch dest := tx.Statement.Dest.(type) {
+		case *User:
+			if dest != nil {
+				candidate = dest.Username
+			}
+		case map[string]any:
+			if u, ok := dest["username"].(string); ok {
+				candidate = u
+			}
+		}
+		if candidate != "" && looksLikeMainlandPhone(candidate) {
+			_ = tx.AddError(ErrUsernameCannotBePhone)
+		}
+	})
+}
+
+func looksLikeMainlandPhone(s string) bool {
+	s = strings.TrimSpace(s)
+	s = strings.TrimPrefix(s, "+86")
+	if len(s) != 11 || s[0] != '1' {
+		return false
+	}
+	if s[1] < '3' || s[1] > '9' {
+		return false
+	}
+	for i := 2; i < 11; i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func registerUserIdentityHardDeleteCleanup(db *gorm.DB) {
@@ -852,7 +905,7 @@ func CreatePhoneUserWithTx(tx *gorm.DB, phoneE164 string) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
-	displayName := "User " + strings.ToUpper(common.GetRandomString(4))
+	displayName := strings.TrimPrefix(MaskPhoneE164(phoneE164), "+86")
 	if len(displayName) > 20 {
 		displayName = displayName[:20]
 	}
@@ -1057,4 +1110,98 @@ func FindUserIDByMobileKeyword(keyword string) (int, bool, error) {
 		return 0, true, nil
 	}
 	return idn.UserId, true, nil
+}
+
+// HasMobileOrWechatIdentity reports whether the user already bound a mobile phone or WeChat
+// identity. DB errors are returned so callers can fail closed when enforcing password retirement.
+func HasMobileOrWechatIdentity(userID int) (bool, error) {
+	return hasMobileOrWechatIdentityWithDB(DB, userID)
+}
+
+func hasMobileOrWechatIdentityWithDB(db *gorm.DB, userID int) (bool, error) {
+	if userID <= 0 {
+		return false, nil
+	}
+	var cnt int64
+	err := db.Model(&UserIdentity{}).
+		Where("user_id = ? AND provider IN ?", userID, []string{AuthIdentityProviderMobile, AuthIdentityProviderWechatOpen}).
+		Limit(1).Count(&cnt).Error
+	return cnt > 0, err
+}
+
+// BatchMobileMaskedByUserIDs resolves user_id -> masked phone (+86XXX****XXXX) in one index query.
+// Used to enrich log list pages without storing plaintext phones in logs.
+func BatchMobileMaskedByUserIDs(userIDs []int) (map[int]string, error) {
+	out := make(map[int]string, len(userIDs))
+	if len(userIDs) == 0 || DB == nil {
+		return out, nil
+	}
+	uniq := make(map[int]struct{}, len(userIDs))
+	clean := make([]int, 0, len(userIDs))
+	for _, id := range userIDs {
+		if id > 0 {
+			if _, ok := uniq[id]; !ok {
+				uniq[id] = struct{}{}
+				clean = append(clean, id)
+			}
+		}
+	}
+	if len(clean) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		UserID        int    `gorm:"column:user_id"`
+		SubjectMasked string `gorm:"column:subject_masked"`
+	}
+	if err := DB.Model(&UserIdentity{}).
+		Select("user_id, subject_masked").
+		Where("provider = ? AND user_id IN ?", AuthIdentityProviderMobile, clean).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if r.SubjectMasked != "" {
+			out[r.UserID] = r.SubjectMasked
+		}
+	}
+	return out, nil
+}
+
+// TouchDefaultDisplayNameIfGeneric updates display_name to the masked phone ONLY when the
+// user still has an auto-generated generic name (empty or "User XXXX"), never clobbering a
+// user-chosen nickname. Called when an account first binds a phone number.
+func TouchDefaultDisplayNameIfGeneric(userID int, phoneE164 string) {
+	if userID <= 0 || phoneE164 == "" {
+		return
+	}
+	maskedShort := strings.TrimPrefix(MaskPhoneE164(phoneE164), "+86")
+	if len(maskedShort) > 20 {
+		maskedShort = maskedShort[:20]
+	}
+	DB.Model(&User{}).
+		Where("id = ? AND (display_name = '' OR display_name LIKE 'User %')", userID).
+		Update("display_name", maskedShort)
+	// Invalidate user cache entry so UI sees updated display_name quickly.
+	_ = invalidateUserCache(userID)
+}
+
+var ErrPasswordLoginMigrated = errors.New("Password sign-in is retired for this account; sign in with your phone number or WeChat")
+
+// CheckPasswordLoginAllowed enforces legacy password retirement ONLY after password
+// verification has already succeeded (never called pre-auth, so account enumeration is impossible).
+// Allowed when legacy unbound-only switch is off, or the account has neither a mobile nor a WeChat identity yet.
+func CheckPasswordLoginAllowed(userID int) error {
+	_, unboundOnly := common.GetPhoneAuthMigrationFlags()
+	if !unboundOnly {
+		return nil
+	}
+	bound, err := HasMobileOrWechatIdentity(userID)
+	if err != nil {
+		// Fail closed on DB error (do not allow password bypass during DB trouble).
+		return err
+	}
+	if bound {
+		return ErrPasswordLoginMigrated
+	}
+	return nil
 }
