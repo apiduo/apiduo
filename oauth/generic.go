@@ -132,7 +132,9 @@ func (p *GenericOAuthProvider) ExchangeToken(ctx context.Context, code string, c
 	client := http.Client{
 		Timeout: 20 * time.Second,
 	}
-	res, err := client.Do(req)
+	// APIDUO:oauth-outbound-guard:BEGIN
+	res, err := doProtectedOAuthHTTPRequest(&client, req)
+	// APIDUO:oauth-outbound-guard:END
 	if err != nil {
 		logger.LogError(ctx, common.LogText("[OAuth-Generic-%s] ExchangeToken error: %s", p.config.Slug, err.Error()))
 		return nil, NewOAuthErrorWithRaw(common.NewMessage(msgConnectFailed, map[string]any{"provider": p.config.Name}), err.Error())
@@ -212,7 +214,9 @@ func (p *GenericOAuthProvider) GetUserInfo(ctx context.Context, token *OAuthToke
 	client := http.Client{
 		Timeout: 20 * time.Second,
 	}
-	res, err := client.Do(req)
+	// APIDUO:oauth-outbound-guard:BEGIN
+	res, err := doProtectedOAuthHTTPRequest(&client, req)
+	// APIDUO:oauth-outbound-guard:END
 	if err != nil {
 		logger.LogError(ctx, common.LogText("[OAuth-Generic-%s] GetUserInfo error: %s", p.config.Slug, err.Error()))
 		return nil, NewOAuthErrorWithRaw(common.NewMessage(msgConnectFailed, map[string]any{"provider": p.config.Name}), err.Error())

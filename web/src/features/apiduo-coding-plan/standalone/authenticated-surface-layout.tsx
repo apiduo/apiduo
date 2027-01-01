@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { AuthenticatedLayout } from '@/components/layout'
+import { TrustStepUpBridge } from '@/components/trust-stepup-dialog'
 import { AuthHandoffBridge } from '@/features/apiduo-auth/handoff-bridge'
 import { PassportMigrationDialog } from '@/features/apiduo-auth/migration-dialog'
 
@@ -32,6 +33,7 @@ export function AuthenticatedSurfaceLayout() {
     <>
       <AuthHandoffBridge />
       <PassportMigrationDialog />
+      <TrustStepUpBridge />
       {surface === 'coding' ? (
         <CodingStandaloneLayout />
       ) : (

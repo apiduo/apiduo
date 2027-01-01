@@ -75,7 +75,9 @@ func (p *OIDCProvider) ExchangeToken(ctx context.Context, code string, c *gin.Co
 	client := http.Client{
 		Timeout: 5 * time.Second,
 	}
-	res, err := client.Do(req)
+	// APIDUO:oauth-outbound-guard:BEGIN
+	res, err := doProtectedOAuthHTTPRequest(&client, req)
+	// APIDUO:oauth-outbound-guard:END
 	if err != nil {
 		logger.LogError(ctx, common.LogText("[OAuth-OIDC] ExchangeToken error: %s", err.Error()))
 		return nil, NewOAuthErrorWithRaw(common.NewMessage(msgConnectFailed, map[string]any{"provider": "OIDC"}), err.Error())
@@ -122,7 +124,9 @@ func (p *OIDCProvider) GetUserInfo(ctx context.Context, token *OAuthToken) (*OAu
 	client := http.Client{
 		Timeout: 5 * time.Second,
 	}
-	res, err := client.Do(req)
+	// APIDUO:oauth-outbound-guard:BEGIN
+	res, err := doProtectedOAuthHTTPRequest(&client, req)
+	// APIDUO:oauth-outbound-guard:END
 	if err != nil {
 		logger.LogError(ctx, common.LogText("[OAuth-OIDC] GetUserInfo error: %s", err.Error()))
 		return nil, NewOAuthErrorWithRaw(common.NewMessage(msgConnectFailed, map[string]any{"provider": "OIDC"}), err.Error())

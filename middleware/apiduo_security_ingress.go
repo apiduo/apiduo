@@ -41,7 +41,13 @@ func tokenBanSec() int64 {
 	return int64(common.GetEnvOrDefault("APIDUO_TOKEN_BAN_SEC", 900))
 }
 func tokenIPRateMaxPerMin() int64 {
-	return int64(common.GetEnvOrDefault("APIDUO_TOKEN_IP_RATE_MAX_PER_MIN", 1200))
+	// Unknown keys only: 30 unknown-key attempts per IP per minute stops rotating-key
+	// spray while never touching warm/cached legitimate keys.
+	return int64(common.GetEnvOrDefault("APIDUO_TOKEN_IP_RATE_MAX_PER_MIN", 30))
+}
+
+func globalUnknownTokensPerSec() int64 {
+	return int64(common.GetEnvOrDefault("APIDUO_UNKNOWN_TOKEN_GLOBAL_PER_SEC", 80))
 }
 
 func tokenPreAuthShieldEnabled() bool {
@@ -246,6 +252,7 @@ func SecurityIngressGuard() gin.HandlerFunc {
 
 		path := c.Request.URL.Path
 
+		// P0-c: uptime status SSRF/caching guard takes over anonymously.
 		if c.Request.Method == http.MethodGet && (path == "/api/uptime/status" || path == "/api/uptime/status/") {
 			if h, ok := guardedUptimeStatusHandler.Load().(func(*gin.Context)); ok && h != nil {
 				h(c)
@@ -253,6 +260,13 @@ func SecurityIngressGuard() gin.HandlerFunc {
 				return
 			}
 		}
+
+		// P0-f: trust-anchor changes require a verified step-up token (PAT forbidden).
+		if tryInterceptTrustStepUp(c) {
+			return // c.Abort() already called
+		}
+		defer finalizeTrustStepUpAfterDownstream(c)
+
 		if !tokenPreAuthShieldEnabled() || !isTokenProtectedPath(path) {
 			c.Next()
 			return
@@ -270,12 +284,9 @@ func SecurityIngressGuard() gin.HandlerFunc {
 			ip = "unknown"
 		}
 
-		if !checkIPTokenBurst(ip) {
-			// Check if it's a known-valid key before rejecting (NAT neighbors).
-			if !isTokenKnownValid(candidateKey) {
-				abortTokenAuthMessage(c, http.StatusTooManyRequests, "Too many requests, please retry later")
-				return
-			}
+		if !isTokenKnownValid(candidateKey) && !checkIPTokenBurst(ip) {
+			abortTokenRateLimited(c)
+			return
 		}
 
 		// Known-negative key (already confirmed non-existent within TTL): reject immediately
@@ -293,9 +304,15 @@ func SecurityIngressGuard() gin.HandlerFunc {
 				abortTokenAuthMessage(c, http.StatusUnauthorized, common.TranslateMessage(c, i18n.MsgTokenInvalid))
 				return
 			}
-			// Legitimate valid key from a shared IP under attack: let TokenAuth run
-			// normally, and do NOT count its 401s toward the ban extension.
 			c.Next()
+			return
+		}
+
+		// P0-g: global unknown-key bucket (anti distributed proxy pool brute force).
+		// Known-valid (warm cache) keys never touch this bucket, so legitimate
+		// high-RPS production traffic is never rate-limited by unknown-key floods.
+		if !isTokenKnownValid(candidateKey) && !checkGlobalUnknownTokenBudget(c) {
+			abortTokenRateLimited(c)
 			return
 		}
 
@@ -304,4 +321,38 @@ func SecurityIngressGuard() gin.HandlerFunc {
 			recordIPTokenFailure(ip)
 		}
 	}
+}
+
+func abortTokenRateLimited(c *gin.Context) {
+	c.Header("Retry-After", "5")
+	abortTokenAuthMessage(c, http.StatusTooManyRequests, common.TranslateMessage(c, i18n.MsgTokenInvalid))
+}
+
+// checkGlobalUnknownTokenBudget enforces a global per-second budget on requests
+// whose candidate token is NOT warm-cached valid. Stops a distributed proxy pool
+// (thousands of IPs x random keys) from hammering MySQL through TokenAuth.
+func checkGlobalUnknownTokenBudget(c *gin.Context) bool {
+	limit := globalUnknownTokensPerSec()
+	if limit <= 0 {
+		return true
+	}
+	nowSec := time.Now().Unix()
+	if common.RedisEnabled && common.RDB != nil {
+		ctx, cancel := tokenGuardRedisTimeout()
+		allowed, _, _, err := redisFixedWindowTake(ctx, tokenGuardRedisKey("unknown_global", "all"), int(limit), 1)
+		cancel()
+		if err == nil {
+			return allowed
+		}
+	}
+	// Local bounded window fallback (1-second window)
+	memTokenGuardMu.Lock()
+	defer memTokenGuardMu.Unlock()
+	e := memTokenGuard["unknown_global"]
+	if e == nil || nowSec != e.windowStart {
+		e = &memTokenGuardEntry{windowStart: nowSec}
+		memTokenGuard["unknown_global"] = e
+	}
+	e.count++
+	return e.count <= limit
 }
