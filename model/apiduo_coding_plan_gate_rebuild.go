@@ -20,6 +20,11 @@ const (
 	rebuildFailed       = "failed"
 	rebuildVerification = "pending_verification"
 	rebuildLeaseSeconds = 60
+
+	// CodingGateRebuildOpRetentionSeconds retains terminal rebuild operations (succeeded/failed) for
+	// operator idempotent replay before pruning. Non-terminal states (pending / pending_verification)
+	// are never pruned here; pending rows are transitioned to pending_verification by the reconciler.
+	CodingGateRebuildOpRetentionSeconds = int64(7 * 24 * 3600)
 )
 
 var gateRebuildIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
@@ -282,4 +287,29 @@ func ReconcileCodingPlanGateRebuildOpsContext(ctx context.Context, limit int) (i
 		}
 	}
 	return n, first
+}
+
+// PruneCodingPlanGateRebuildOpsContext deletes only terminal rebuild operations whose finished_at is
+// older than retentionSeconds. pending and pending_verification rows are never deleted (they drive
+// reconciliation and operator visibility), and fresh terminal rows stay replayable.
+func PruneCodingPlanGateRebuildOpsContext(ctx context.Context, retentionSeconds int64, limit int) (int64, error) {
+	if retentionSeconds <= 0 {
+		retentionSeconds = CodingGateRebuildOpRetentionSeconds
+	}
+	if limit <= 0 {
+		limit = 500
+	}
+	cutoff := common.GetTimestamp() - retentionSeconds
+	db := DB.WithContext(ctx)
+	var ids []int64
+	if err := db.Model(&CodingPlanGateRebuildOp{}).
+		Where("state IN ? AND finished_at > 0 AND finished_at < ?", []string{rebuildSucceeded, rebuildFailed}, cutoff).
+		Order("finished_at, id").Limit(min(limit, 2000)).Pluck("id", &ids).Error; err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	res := db.Where("id IN ? AND state IN ? AND finished_at > 0 AND finished_at < ?", ids, []string{rebuildSucceeded, rebuildFailed}, cutoff).Delete(&CodingPlanGateRebuildOp{})
+	return res.RowsAffected, res.Error
 }

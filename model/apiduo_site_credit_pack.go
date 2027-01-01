@@ -56,10 +56,14 @@ func ApplyPureCreditPackWindowDefaults(out *SubscriptionPlan) {
 // applySiteCreditPackMergeAndInviteTx merges a newly purchased site product into the matching pool
 // (subscription pool for monthly subscriptions, topup pool for 1-year credit packs) before applying
 // held invite quota rewards, so both land on the canonical pool of the same kind.
-func applySiteCreditPackMergeAndInviteTx(tx *gorm.DB, userId int, sub *UserSubscription) (InviteClaimResult, error) {
-	var p SubscriptionPlan
-	if err := tx.Where("id = ?", sub.PlanId).First(&p).Error; err != nil {
-		return InviteClaimResult{}, err
+func applySiteCreditPackMergeAndInviteTx(tx *gorm.DB, userId int, sub *UserSubscription, plan *SubscriptionPlan) (InviteClaimResult, error) {
+	// Use the caller's frozen plan snapshot instead of re-reading the plan row: order callbacks must
+	// still deliver when the plan row was deleted after checkout (0.0.453 regression).
+	p := SubscriptionPlan{}
+	if plan != nil {
+		p = *plan
+	} else if sub != nil {
+		p = SubscriptionPlan{Id: sub.PlanId, SiteKey: sub.SiteKey, CodingEnabled: sub.CodingEnabled, EntitlementVersion: sub.EntitlementVersion}
 	}
 	if err := MergeSiteEntitlementPoolTx(tx, userId, &p, sub); err != nil {
 		return InviteClaimResult{}, err

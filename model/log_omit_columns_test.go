@@ -45,6 +45,9 @@ func TestLogQueriesOmitReadOnlyChannelName(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:log-omit-columns?mode=memory&cache=shared"),
 		&gorm.Config{Logger: loggerCapture})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, db.AutoMigrate(&Log{}))
 	// 建表语句本身就含列定义，清掉后再看真实查询。
 	loggerCapture.queries = nil

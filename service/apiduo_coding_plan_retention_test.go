@@ -208,3 +208,40 @@ func TestCodingPlanRetentionTickMatrix(t *testing.T) {
 		})
 	}
 }
+
+func TestPruneCodingPlanGateCompensationsIgnoresOrphanAndProtectedRowsInBacklog(t *testing.T) {
+	setupCodingPlanFundingTest(t)
+	now := common.GetTimestamp()
+	old := now - codingPlanGateCompensationRetentionSeconds - 60
+
+	// 1) Orphan resolved rows whose subscription is gone (the exact production noise source).
+	for i := range 5 {
+		require.NoError(t, model.DB.Create(&model.CodingPlanGateCompensation{
+			EventKey: fmt.Sprintf("orphan-old-%d", i), UserSubscriptionId: 998800 + i,
+			Kind: "sync_window", WindowRev: 99, ResolvedAt: old + int64(i), CreatedAt: old,
+		}).Error)
+	}
+	// 2) A future-revision protected row (subscription exists, but its coding_window_rev is behind window_rev).
+	plan := model.SubscriptionPlan{Title: "cleanup-prot", PriceAmount: 1, Currency: "USD", DurationUnit: "month", DurationValue: 1, TotalAmount: 100}
+	require.NoError(t, model.DB.Create(&plan).Error)
+	sub := model.UserSubscription{UserId: 889901, PlanId: plan.Id, AmountTotal: 100, Status: "active", StartTime: now - 60, EndTime: now + 3600, CodingEnabled: true, CodingWindowRev: 3}
+	require.NoError(t, model.DB.Create(&sub).Error)
+	require.NoError(t, model.DB.Create(&model.CodingPlanGateCompensation{
+		EventKey: "protected-future", UserSubscriptionId: sub.Id, Kind: "sync_window", WindowRev: 10, ResolvedAt: old - 10, CreatedAt: old - 10,
+	}).Error)
+
+	// Watermark must NOT report the earlier protected row (old-10); it must report the oldest prunable orphan (old).
+	oldest, err := model.CodingPlanGateCompensationCleanupWatermark(codingPlanGateCompensationRetentionSeconds)
+	require.NoError(t, err)
+	assert.Equal(t, old, oldest)
+
+	pruneCodingPlanGateCompensations()
+
+	// After prune: orphan rows deleted, protected row remains, watermark returns 0 (no further backlog alarm).
+	oldest, err = model.CodingPlanGateCompensationCleanupWatermark(codingPlanGateCompensationRetentionSeconds)
+	require.NoError(t, err)
+	assert.Zero(t, oldest)
+	var left []string
+	require.NoError(t, model.DB.Model(&model.CodingPlanGateCompensation{}).Pluck("event_key", &left).Error)
+	assert.Equal(t, []string{"protected-future"}, left)
+}

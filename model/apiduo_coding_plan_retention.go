@@ -89,9 +89,10 @@ func (s *cleanupScan) prune(db *gorm.DB, table any, stamp string, retention int6
 			query = query.Table(name + " FORCE INDEX (" + db.NamingStrategy.IndexName(name, "resolved_at") + ")")
 		}
 		// Revisions are immutable and the subscription revision only advances.
-		// Do this read outside DELETE to avoid locking subscriptions in InnoDB.
-		sub := db.Model(&UserSubscription{}).Select("coding_window_rev").Where("id = " + name + ".user_subscription_id")
-		query = query.Select("id, resolved_at AS stamp, CASE WHEN COALESCE(window_rev,0) = 0 OR window_rev <= (?) THEN 0 ELSE 1 END AS blocked", sub)
+		// Orphan rows whose subscription was hard-deleted have no future window to protect and must not be kept forever.
+		subA := codingGateSubscriptionRevSubquery(db, name)
+		subB := codingGateSubscriptionRevSubquery(db, name)
+		query = query.Select("id, resolved_at AS stamp, CASE WHEN COALESCE(window_rev,0) = 0 OR (?) IS NULL OR window_rev <= (?) THEN 0 ELSE 1 END AS blocked", subA, subB)
 	} else {
 		query = query.Select("id, updated_at AS stamp")
 	}
@@ -146,13 +147,58 @@ func CodingPlanGateCompensationCleanupWatermarkContext(ctx context.Context, olde
 	if olderThanSeconds <= 0 {
 		olderThanSeconds = CodingGateRetentionSeconds
 	}
+	db := DB.WithContext(ctx)
+	name := db.NamingStrategy.TableName("CodingPlanGateCompensation")
+	subA := codingGateSubscriptionRevSubquery(db, name)
+	subB := codingGateSubscriptionRevSubquery(db, name)
 	cutoff := common.GetTimestamp() - olderThanSeconds
-	var oldest sql.NullInt64
-	err := DB.WithContext(ctx).Model(&CodingPlanGateCompensation{}).
+	q := db.Model(&CodingPlanGateCompensation{}).
 		Where("resolved_at > 0 AND resolved_at < ?", cutoff).
-		Select("MIN(resolved_at)").
-		Row().Scan(&oldest)
+		Where("COALESCE(window_rev,0) = 0 OR (?) IS NULL OR window_rev <= (?)", subA, subB)
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		q = q.Table(name + " FORCE INDEX (" + db.NamingStrategy.IndexName(name, "resolved_at") + ")")
+	}
+	var oldest sql.NullInt64
+	err := q.Select("MIN(resolved_at)").Row().Scan(&oldest)
 	return oldest.Int64, err
+}
+
+func codingGateSubscriptionRevSubquery(db *gorm.DB, tableName string) *gorm.DB {
+	return db.Session(&gorm.Session{NewDB: true}).Model(&UserSubscription{}).
+		Select("coding_window_rev").
+		Where("id = " + tableName + ".user_subscription_id")
+}
+
+// PruneOrphanCodingPlanGateCompensations removes unresolved compensation rows whose subscription no
+// longer exists once they exceed graceSeconds. Only orphan rows are eligible: rows belonging to a live
+// subscription are never deleted by this sweeper, preserving admission safety invariants.
+func PruneOrphanCodingPlanGateCompensations(graceSeconds int64, limit int) (int64, error) {
+	return PruneOrphanCodingPlanGateCompensationsContext(context.Background(), graceSeconds, limit)
+}
+
+func PruneOrphanCodingPlanGateCompensationsContext(ctx context.Context, graceSeconds int64, limit int) (int64, error) {
+	if graceSeconds <= 0 {
+		graceSeconds = 300
+	}
+	if limit <= 0 {
+		limit = 500
+	}
+	db := DB.WithContext(ctx)
+	table := db.NamingStrategy.TableName("CodingPlanGateCompensation")
+	cutoff := common.GetTimestamp() - graceSeconds
+	q := db.Model(&CodingPlanGateCompensation{}).
+		Where("resolved_at = 0 AND created_at < ?", cutoff).
+		Where("NOT EXISTS (?)", db.Session(&gorm.Session{NewDB: true}).Table(db.NamingStrategy.TableName("UserSubscription")+" AS s").Select("1").Where("s.id = "+table+".user_subscription_id"))
+	var ids []int64
+	if err := q.Order("id").Limit(min(limit, 2000)).Pluck("id", &ids).Error; err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	// Recheck unresolved state in DELETE so concurrent recovery settling a row is never clobbered.
+	res := db.Where("id IN ? AND resolved_at = 0", ids).Delete(&CodingPlanGateCompensation{})
+	return res.RowsAffected, res.Error
 }
 
 func PruneAuditOutbox(olderThanSeconds int64, limit int) (int64, error) {

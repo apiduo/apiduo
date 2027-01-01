@@ -37,7 +37,11 @@ func TestChannelKeyGuardEndToEndRouteProtection(t *testing.T) {
 	// Disable Redis quota path so we test deterministic in-process window
 	prevRedis := common.RedisEnabled
 	common.RedisEnabled = false
-	t.Cleanup(func() { common.RedisEnabled = prevRedis })
+	service.ResetLocalChannelKeyQuota()
+	t.Cleanup(func() {
+		common.RedisEnabled = prevRedis
+		service.ResetLocalChannelKeyQuota()
+	})
 	t.Setenv("APIDUO_CHANNEL_KEY_QUOTA_WINDOW_SEC", "300")
 	t.Setenv("APIDUO_CHANNEL_KEY_DISTINCT_LIMIT", "5")
 	t.Setenv("APIDUO_CHANNEL_KEY_CALL_LIMIT", "8")

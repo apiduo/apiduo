@@ -42,7 +42,9 @@ func setupAnnouncementAPI(t *testing.T) *gin.Engine {
 	console_setting.GetConsoleSetting().Announcements = ""
 	// UpdateOption 会写 common.OptionMap，测试环境里它是 nil
 	previousOptionMap := common.OptionMap
+	common.OptionMapRWMutex.Lock()
 	common.OptionMap = map[string]string{}
+	common.OptionMapRWMutex.Unlock()
 	// 审计日志会查用户缓存；没有 Redis 的单测里关掉，避免 nil 客户端解引用。
 	previousRedis := common.RedisEnabled
 	common.RedisEnabled = false
@@ -385,7 +387,9 @@ func TestAnnouncementLegacyWithoutVersionAndInvalidWrites(t *testing.T) {
 
 func TestLegacyNoticeImportPreservesSingleLineAndIsIdempotent(t *testing.T) {
 	engine := setupAnnouncementAPI(t)
+	common.OptionMapRWMutex.Lock()
 	common.OptionMap["Notice"] = " single line "
+	common.OptionMapRWMutex.Unlock()
 	const base = "/api/announcements"
 	for range 2 {
 		item := announcementResult(t, announcementRequest(engine, http.MethodPost, base+"/import-notice", ""), true)

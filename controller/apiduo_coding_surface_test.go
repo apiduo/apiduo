@@ -131,7 +131,9 @@ func TestUserListPublicCodingPlans(t *testing.T) {
 
 func TestGetStatusExposesSurfaceAndCodingPublicOrigin(t *testing.T) {
 	previousMap := common.OptionMap
+	common.OptionMapRWMutex.Lock()
 	common.OptionMap = map[string]string{}
+	common.OptionMapRWMutex.Unlock()
 	t.Cleanup(func() { common.OptionMap = previousMap })
 	previousAddress := system_setting.ServerAddress
 	t.Cleanup(func() { system_setting.ServerAddress = previousAddress })
@@ -198,7 +200,9 @@ func TestCodingPublicOriginForRequestPrefersEnvThenServerAddressThenHost(t *test
 func TestGetStatusExposesCodingPlanEnabled(t *testing.T) {
 	setupCodingPlanAdminAPI(t)
 	previousMap := common.OptionMap
+	common.OptionMapRWMutex.Lock()
 	common.OptionMap = map[string]string{}
+	common.OptionMapRWMutex.Unlock()
 	t.Cleanup(func() { common.OptionMap = previousMap })
 
 	readStatus := func() map[string]any {
@@ -250,7 +254,9 @@ func TestGetStatusExposesCodingPlanEnabled(t *testing.T) {
 func TestGetStatusBrandingOverrideByHost(t *testing.T) {
 	setupCodingPlanAdminAPI(t)
 	previousMap := common.OptionMap
+	common.OptionMapRWMutex.Lock()
 	common.OptionMap = map[string]string{}
+	common.OptionMapRWMutex.Unlock()
 	t.Cleanup(func() { common.OptionMap = previousMap })
 	previousName, previousLogo := common.SystemName, common.Logo
 	common.SystemName, common.Logo = "Main Site", "https://main.example.com/logo.png"

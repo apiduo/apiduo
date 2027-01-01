@@ -59,6 +59,9 @@ func setupApiduoAuthTestEnv(t *testing.T) (*gorm.DB, *miniredis.Miniredis, *mock
 
 	db, err := gorm.Open(sqlite.Open("file:auth_test_"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, db.AutoMigrate(
 		&model.User{}, &model.UserSession{}, &model.AuthFlow{},
 		&model.ExternalIdentityClaim{}, &model.UserIdentity{},
@@ -773,9 +776,11 @@ func TestApiduoAuthAdminConfigRoundTripDoesNotPolluteStoredToggles(t *testing.T)
 	t.Setenv("APIDUO_AUTH_SANDBOX", "1")
 	t.Setenv("PNVS_ACCESS_KEY_ID", "") // No PNVS creds -> credential-masked GetPhoneAuthSettings has SMSEnabled=false
 	require.NoError(t, db.AutoMigrate(&model.Option{}))
+	common.OptionMapRWMutex.Lock()
 	if common.OptionMap == nil {
-		common.OptionMap = make(map[string]string)
+		common.OptionMap = map[string]string{}
 	}
+	common.OptionMapRWMutex.Unlock()
 	defer common.SetPhoneAuthSettings(common.DefaultPhoneAuthSettings())
 
 	rawCfg := `{"sms_enabled":true,"wechat_enabled":true,"wechat_bind_phone_enabled":true,"anonymous_phone_login_enabled":false,"mobile_register_enabled":true,"resend_cooldown_seconds":60,"daily_per_phone_limit":10,"daily_global_budget_count":2000,"dormant_days_threshold":90,"new_device_sms_required":true}`

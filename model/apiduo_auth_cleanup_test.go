@@ -14,9 +14,15 @@ func TestAuthFlowAndOrphanIdentityBatchedCleanup(t *testing.T) {
 	prevDB := DB
 	db, err := gorm.Open(sqlite.Open("file:cleanup_batch_test?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+
 	require.NoError(t, db.AutoMigrate(&AuthFlow{}, &User{}, &UserIdentity{}, &ExternalIdentityClaim{}))
 	DB = db
-	defer func() { DB = prevDB }()
+	defer func() {
+		DB = prevDB
+		_ = sqlDB.Close()
+	}()
 
 	now := time.Now()
 	oldCutoff := now.Add(-48 * time.Hour)
