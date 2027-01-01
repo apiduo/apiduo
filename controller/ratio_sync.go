@@ -289,6 +289,19 @@ func FetchUpstreamRatios(c *gin.Context) {
 	}
 	client := &http.Client{Transport: transport}
 
+	// APIDUO:ratio-sync-guard:BEGIN
+	// P0-a: pin openrouter credentials to the stored origin, block PAT callers,
+	// cap per-upstream timeout, and attach SSRF-protected dialer + same-origin redirects.
+	if req.Timeout > 60 {
+		req.Timeout = 60
+	}
+	if guardedUpstreams, ok := guardRatioSyncBeforeFetch(c, client, transport, upstreams); ok {
+		upstreams = guardedUpstreams
+	} else {
+		return
+	}
+	// APIDUO:ratio-sync-guard:END
+
 	for _, chn := range upstreams {
 		wg.Add(1)
 		go func(chItem dto.UpstreamDTO) {
