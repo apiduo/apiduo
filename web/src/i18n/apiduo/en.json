@@ -2391,6 +2391,22 @@
     "Product": "Product",
     "Price": "Price",
     "1 month (extends on renewal)": "1 month (extends on renewal)",
-    "Our lowest monthly subscription credit price": "Our lowest monthly subscription credit price"
+    "Our lowest monthly subscription credit price": "Our lowest monthly subscription credit price",
+    "Buy 10 get 12 months": "Buy 10 get 12 months",
+    "One-time yearly": "One-time yearly",
+    "Avg": "Avg",
+    "Valid 12 months upfront, renew extends by 1 year": "Valid 12 months upfront, renew extends by 1 year",
+    "Annual subscription": "Annual subscription",
+    "Annual subscription · pay 10 months get 12 months": "Annual subscription · pay 10 months get 12 months",
+    "12 months of credits arrive at once with 1-year validity. Only charged 10 months, no auto-billing.": "12 months of credits arrive at once with 1-year validity. Only charged 10 months, no auto-billing.",
+    "Billing cycle": "Billing cycle",
+    "Monthly billing": "Monthly billing",
+    "Yearly billing": "Yearly billing",
+    "Pay 10 get 12": "Pay 10 get 12",
+    "1 year upfront (renews extend & carry over)": "1 year upfront (renews extend & carry over)",
+    "Annual plan credits arrive all at once and are valid for 12 months. Renewing extends your existing subscription pool and carries over unused credits. Spent before top-up packs.": "Annual plan credits arrive all at once and are valid for 12 months. Renewing extends your existing subscription pool and carries over unused credits. Spent before top-up packs.",
+    "year": "year",
+    "1 year upfront (extends on renewal)": "1 year upfront (extends on renewal)",
+    "One API key for all pools. Each request deducts from your subscription credits first (monthly before yearly by expiry date); once all subscription credits run out (or expire), it automatically deducts from your 1-year top-up credit pack balance. No switching keys, never charges your wallet.": "One API key for all pools. Each request deducts from your subscription credits first (monthly before yearly by expiry date); once all subscription credits run out (or expire), it automatically deducts from your 1-year top-up credit pack balance. No switching keys, never charges your wallet."
   }
 }

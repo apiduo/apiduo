@@ -65,6 +65,7 @@ export function CreditsSiteLanding() {
   const user = useAuthStore((s) => s.auth.user)
   const navigate = useNavigate()
   const [purchasePlan, setPurchasePlan] = useState<CodingPlanLandingPlan | null>(null)
+  const [subBillingTab, setSubBillingTab] = useState<'monthly' | 'yearly'>('monthly')
   const [modelFilter, setModelFilter] = useState<string>('all')
   const [onbTab, setOnbTab] = useState<string>('')
 
@@ -207,12 +208,19 @@ export function CreditsSiteLanding() {
     onboardingCards.find((o) => o.kind === onbTab) || onboardingCards[0]
   const baseV1 = `${(site?.public_origin || publicOrigin).replace(/\/+$/, '')}/v1`
 
-  const subPlans = useMemo(
+  const monthlyPlans = useMemo(
     () => plans.filter((p) => (p.pool_kind || 'subscription') === 'subscription'),
     [plans]
   )
+  const yearlyPlans = useMemo(
+    () => plans.filter((p) => p.pool_kind === 'yearly'),
+    [plans]
+  )
+  const hasYearly = yearlyPlans.length > 0
+  const subPlans = subBillingTab === 'yearly' && hasYearly ? yearlyPlans : monthlyPlans
+  const isYearlyTab = subBillingTab === 'yearly' && hasYearly
   const packPlans = useMemo(
-    () => plans.filter((p) => (p.pool_kind || 'subscription') !== 'subscription'),
+    () => plans.filter((p) => (p.pool_kind || 'subscription') !== 'subscription' && p.pool_kind !== 'yearly'),
     [plans]
   )
 
@@ -225,20 +233,37 @@ export function CreditsSiteLanding() {
       <div className='wb-cs-plans'>
         {list.map((p, idx) => {
           const reco = list.length > 1 && idx === Math.min(1, list.length - 1)
-          const per1k = Math.round((p.price_amount / Math.max(p.total_amount / q, 1)) * 1000000) / 1000
+          const isYearlyCard = kind === 'subscription' && p.pool_kind === 'yearly'
           const per1kShown = Math.round((p.price_amount / (p.total_amount / q / 1000)) * 1000) / 1000
-          void per1k
+          // Original monthly cost for yearly card: price / 10 * 12 (since 10 months paid for 12 months)
+          const origYearPrice = isYearlyCard ? Math.round(p.price_amount * 1.2) : 0
+          const avgMonthPrice = isYearlyCard ? Math.round((p.price_amount / 12) * 100) / 100 : p.price_amount
+          let priceSuffix = ` · ${t('One-time purchase')}`
+          if (kind === 'subscription') priceSuffix = ` / ${t('month')}`
+          if (isYearlyCard) priceSuffix = ` · ${t('One-time yearly')}`
           return (
             <div key={p.id} className={`wb-cs-plan ${reco ? 'reco' : ''}`}>
               <div className='wb-cs-plan-top'>
                 <span className='wb-cs-plan-name'>{p.title}</span>
-                {reco ? <span className='wb-cs-reco'>{kind === 'subscription' ? t('Most popular') : t('Best value top-up')}</span> : null}
+                {isYearlyCard && (
+                  <span className='wb-cs-yr-badge'>{t('Buy 10 get 12 months')}</span>
+                )}
+                {!isYearlyCard && reco && (
+                  <span className='wb-cs-reco'>{kind === 'subscription' ? t('Most popular') : t('Best value top-up')}</span>
+                )}
               </div>
               <p className='wb-cs-plan-desc'>{p.subtitle || (kind === 'subscription' ? t('Monthly subscription credits') : t('Pure credit pack · 1-year validity'))}</p>
               <div className='wb-cs-price'>
                 ¥{p.price_amount}
-                <small> {kind === 'subscription' ? `/ ${t('month')}` : ` · ${t('One-time purchase')}`}</small>
+                <small>{priceSuffix}</small>
               </div>
+              {isYearlyCard && (
+                <div className='wb-cs-yr-orig'>
+                  <s>¥{origYearPrice}</s>
+                  <b>{t('Save')} ¥{origYearPrice - p.price_amount}</b>
+                  <span>{t('Avg')} ¥{avgMonthPrice}/{t('month')}</span>
+                </div>
+              )}
               <div className='wb-cs-cred'>
                 {t('Credits received')} <b>{planCreditsText(p, q, unitLabel)}</b>
               </div>
@@ -255,7 +280,7 @@ export function CreditsSiteLanding() {
               <ul className='wb-cs-feats'>
                 {kind === 'subscription' ? (
                   <>
-                    <li><Check size={13} /> <span>{t('Credits valid for 1 month; renew to extend & carry over')}</span></li>
+                    <li><Check size={13} /> <span>{isYearlyCard ? t('Valid 12 months upfront, renew extends by 1 year') : t('Credits valid for 1 month; renew to extend & carry over')}</span></li>
                     <li><Check size={13} /> <span>{t('Spent first automatically (lowest cost)')}</span></li>
                     <li><Check size={13} /> <span>{t('No 5-hour or weekly window caps')}</span></li>
                     <li><Check size={13} /> <span>{effectiveModels.length} {t('selected models included')}</span></li>
@@ -279,16 +304,39 @@ export function CreditsSiteLanding() {
     <div className='wb-cs-dual-pricing'>
       <div className='wb-cs-billing-rule'>
         <b>{t('How billing works:')}</b>{' '}
-        {t('One API key for both. Each request automatically deducts from your monthly subscription credits first; once subscription credits run out (or expire), it seamlessly deducts from your top-up credit pack balance. No switching keys, never charges your wallet.')}
+        {t('One API key for all pools. Each request deducts from your subscription credits first (monthly before yearly by expiry date); once all subscription credits run out (or expire), it automatically deducts from your 1-year top-up credit pack balance. No switching keys, never charges your wallet.')}
       </div>
 
       <div className='wb-cs-subgroup' id='subscribe-plans'>
-        <div className='wb-cs-subgroup-head'>
+        <div className='wb-cs-subgroup-head wb-cs-subgroup-head-row'>
           <div>
-            <span className='wb-cs-eyebrow'>{t('Monthly subscription')}</span>
-            <h3>{t('Monthly subscription plans · lower unit price')}</h3>
-            <p>{t('Renew monthly to extend validity and keep unused credits in the same pool. No auto-renewal lock-in.')}</p>
+            <span className='wb-cs-eyebrow'>{isYearlyTab ? t('Annual subscription') : t('Monthly subscription')}</span>
+            <h3>{isYearlyTab ? t('Annual subscription · pay 10 months get 12 months') : t('Monthly subscription plans · lower unit price')}</h3>
+            <p>{isYearlyTab ? t('12 months of credits arrive at once with 1-year validity. Only charged 10 months, no auto-billing.') : t('Renew monthly to extend validity and keep unused credits in the same pool. No auto-renewal lock-in.')}</p>
           </div>
+          {hasYearly && (
+            <div className='wb-cs-bill-tabs' role='tablist' aria-label={t('Billing cycle')}>
+              <button
+                type='button'
+                role='tab'
+                aria-selected={!isYearlyTab}
+                className={`wb-cs-bill-tab ${!isYearlyTab ? 'active' : ''}`}
+                onClick={() => setSubBillingTab('monthly')}
+              >
+                {t('Monthly billing')}
+              </button>
+              <button
+                type='button'
+                role='tab'
+                aria-selected={isYearlyTab}
+                className={`wb-cs-bill-tab ${isYearlyTab ? 'active' : ''}`}
+                onClick={() => setSubBillingTab('yearly')}
+              >
+                {t('Yearly billing')}
+                <span className='wb-cs-bill-tag'>{t('Pay 10 get 12')}</span>
+              </button>
+            </div>
+          )}
         </div>
         {catalogQuery.isLoading ? <p style={{ color: '#64736c' }}>{t('Loading...')}</p> : renderProductCards(subPlans, 'subscription')}
       </div>

@@ -363,15 +363,19 @@ func AdminUpsertSitePlan(c *gin.Context) {
 	}
 	// PoolKind: "subscription" (monthly plan credits, 1-month cycle) or "topup" (1-year credit packs).
 	poolKind := strings.TrimSpace(req.PoolKind)
-	if poolKind != model.CreditPoolKindSubscription && poolKind != model.CreditPoolKindTopup {
+	if poolKind != model.CreditPoolKindSubscription && poolKind != model.CreditPoolKindYearly && poolKind != model.CreditPoolKindTopup {
 		if req.DurationUnit == model.SubscriptionDurationMonth {
 			poolKind = model.CreditPoolKindSubscription
+		} else if req.DurationUnit == model.SubscriptionDurationYear {
+			poolKind = model.CreditPoolKindYearly
 		} else {
 			poolKind = model.CreditPoolKindTopup
 		}
 	}
-	if poolKind == model.CreditPoolKindSubscription {
-		if req.DurationUnit == "" || req.DurationUnit == model.SubscriptionDurationDay && req.ValidityDays == 0 {
+	if poolKind == model.CreditPoolKindSubscription || poolKind == model.CreditPoolKindYearly {
+		if poolKind == model.CreditPoolKindYearly {
+			req.DurationUnit = model.SubscriptionDurationYear
+		} else if req.DurationUnit == "" {
 			req.DurationUnit = model.SubscriptionDurationMonth
 		}
 		if req.DurationValue <= 0 {

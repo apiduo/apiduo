@@ -20,9 +20,22 @@ import (
 //   - Top-up credit pool ("topup"): pure credit packs, 1-year rolling validity (extends from max(now, end_time)),
 //     unlimited windows. Same pool_kind top-ups merge into one row so credit balances accumulate cleanly.
 const (
-	CreditPoolKindSubscription = "subscription"
-	CreditPoolKindTopup        = "topup"
+	CreditPoolKindSubscription = "subscription" // monthly subscription pool (1-month cycle, renews carry over)
+	CreditPoolKindYearly       = "yearly"       // annual subscription pool (1-year cycle, 10 months price for 12 months credits)
+	CreditPoolKindTopup        = "topup"        // 1-year top-up credit pack pool
 )
+
+// NormalizeCreditPoolKind maps valid pool kinds and falls back to topup.
+func NormalizeCreditPoolKind(kind string) string {
+	switch strings.TrimSpace(kind) {
+	case CreditPoolKindSubscription:
+		return CreditPoolKindSubscription
+	case CreditPoolKindYearly:
+		return CreditPoolKindYearly
+	default:
+		return CreditPoolKindTopup
+	}
+}
 
 // SitePlanPoolMeta records whether a site product sells monthly subscription credits or 1-year top-up credit packs.
 type SitePlanPoolMeta struct {
@@ -71,12 +84,7 @@ func PoolKindOfPlan(planId int) string {
 	_ = ensureSitePoolTables()
 	var m SitePlanPoolMeta
 	if err := DB.Where("plan_id = ?", planId).First(&m).Error; err == nil {
-		switch m.PoolKind {
-		case CreditPoolKindSubscription:
-			return CreditPoolKindSubscription
-		case CreditPoolKindTopup:
-			return CreditPoolKindTopup
-		}
+		return NormalizeCreditPoolKind(m.PoolKind)
 	}
 	return CreditPoolKindTopup
 }
@@ -89,9 +97,7 @@ func PoolKindOfSubscription(userSubscriptionId int) string {
 	_ = ensureSitePoolTables()
 	var m SiteSubscriptionPoolMeta
 	if err := DB.Where("user_subscription_id = ?", userSubscriptionId).First(&m).Error; err == nil {
-		if m.PoolKind == CreditPoolKindSubscription {
-			return CreditPoolKindSubscription
-		}
+		return NormalizeCreditPoolKind(m.PoolKind)
 	}
 	return CreditPoolKindTopup
 }
@@ -111,9 +117,7 @@ func PoolKindsForUserSubscriptions(subs []UserSubscription) map[int]string {
 	var rows []SiteSubscriptionPoolMeta
 	if err := DB.Where("user_subscription_id IN ?", ids).Find(&rows).Error; err == nil {
 		for _, r := range rows {
-			if r.PoolKind == CreditPoolKindSubscription {
-				out[r.UserSubscriptionId] = CreditPoolKindSubscription
-			}
+			out[r.UserSubscriptionId] = NormalizeCreditPoolKind(r.PoolKind)
 		}
 	}
 	return out
@@ -134,9 +138,7 @@ func PoolKindsForPlans(plans []SubscriptionPlan) map[int]string {
 	var rows []SitePlanPoolMeta
 	if err := DB.Where("plan_id IN ?", ids).Find(&rows).Error; err == nil {
 		for _, r := range rows {
-			if r.PoolKind == CreditPoolKindSubscription {
-				out[r.PlanId] = CreditPoolKindSubscription
-			}
+			out[r.PlanId] = NormalizeCreditPoolKind(r.PoolKind)
 		}
 	}
 	return out
@@ -147,9 +149,7 @@ func SetSitePlanPoolKindTx(tx *gorm.DB, planId int, siteKey, poolKind string) er
 	if tx == nil || planId <= 0 {
 		return nil
 	}
-	if poolKind != CreditPoolKindSubscription {
-		poolKind = CreditPoolKindTopup
-	}
+	poolKind = NormalizeCreditPoolKind(poolKind)
 	m := SitePlanPoolMeta{PlanId: planId, SiteKey: siteKey, PoolKind: poolKind, UpdatedAt: common.GetTimestamp()}
 	return tx.Save(&m).Error
 }
@@ -159,9 +159,7 @@ func setSubscriptionPoolKindTx(tx *gorm.DB, userSubscriptionId int, siteKey, poo
 	if tx == nil || userSubscriptionId <= 0 {
 		return nil
 	}
-	if poolKind != CreditPoolKindSubscription {
-		poolKind = CreditPoolKindTopup
-	}
+	poolKind = NormalizeCreditPoolKind(poolKind)
 	return tx.Save(&SiteSubscriptionPoolMeta{
 		UserSubscriptionId: userSubscriptionId, SiteKey: siteKey, PoolKind: poolKind, UpdatedAt: common.GetTimestamp(),
 	}).Error
@@ -173,8 +171,8 @@ func poolKindOfPlanTx(tx *gorm.DB, plan *SubscriptionPlan) string {
 		return ""
 	}
 	var m SitePlanPoolMeta
-	if err := tx.Where("plan_id = ?", plan.Id).First(&m).Error; err == nil && m.PoolKind == CreditPoolKindSubscription {
-		return CreditPoolKindSubscription
+	if err := tx.Where("plan_id = ?", plan.Id).First(&m).Error; err == nil {
+		return NormalizeCreditPoolKind(m.PoolKind)
 	}
 	return CreditPoolKindTopup
 }
@@ -248,16 +246,15 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 			return err
 		}
 		updates := map[string]any{}
-		if poolKind == CreditPoolKindTopup {
-			updates["coding_window_5h_quota"] = CreditPackWindowQuotaSentinel
-			updates["coding_window_week_quota"] = CreditPackWindowQuotaSentinel
-			updates["coding_window_short_seconds"] = int64(5 * 3600)
-			updates["coding_window_long_seconds"] = int64(7 * 86400)
-			sub.CodingWindow5hQuota = CreditPackWindowQuotaSentinel
-			sub.CodingWindowWeekQuota = CreditPackWindowQuotaSentinel
-			sub.CodingWindowShortSeconds = 5 * 3600
-			sub.CodingWindowLongSeconds = 7 * 86400
-		}
+		// All site pool types (monthly subscription, yearly subscription, top-up packs) have no rolling-window caps.
+		updates["coding_window_5h_quota"] = CreditPackWindowQuotaSentinel
+		updates["coding_window_week_quota"] = CreditPackWindowQuotaSentinel
+		updates["coding_window_short_seconds"] = int64(5 * 3600)
+		updates["coding_window_long_seconds"] = int64(7 * 86400)
+		sub.CodingWindow5hQuota = CreditPackWindowQuotaSentinel
+		sub.CodingWindowWeekQuota = CreditPackWindowQuotaSentinel
+		sub.CodingWindowShortSeconds = 5 * 3600
+		sub.CodingWindowLongSeconds = 7 * 86400
 		if sub.QuotaPerCredit <= 0 {
 			sub.QuotaPerCredit = siteQuotaPerCreditForPlan(sub.SiteKey)
 			updates["quota_per_credit"] = sub.QuotaPerCredit
@@ -289,16 +286,19 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 
 	baseTime := time.Unix(max(now, target.EndTime), 0)
 	planForDuration := &SubscriptionPlan{DurationUnit: SubscriptionDurationDay, DurationValue: 365}
-	if poolKind == CreditPoolKindSubscription && plan != nil {
+	if poolKind == CreditPoolKindSubscription {
+		planForDuration = &SubscriptionPlan{DurationUnit: SubscriptionDurationMonth, DurationValue: 1}
+	}
+	if plan != nil && plan.DurationUnit != "" && (plan.DurationValue > 0 || plan.DurationUnit == SubscriptionDurationCustom) {
 		planForDuration = plan
-	} else if poolKind == CreditPoolKindTopup && plan != nil {
-		if CreditPackValiditySeconds(plan) > 0 {
-			planForDuration = plan
-		}
 	}
 	newEnd, err := calcPlanEndTime(baseTime, planForDuration)
 	if err != nil || newEnd <= max(now, target.EndTime) {
-		newEnd = baseTime.AddDate(0, 0, 365).Unix()
+		fallbackDays := 365
+		if poolKind == CreditPoolKindSubscription {
+			fallbackDays = 30
+		}
+		newEnd = baseTime.AddDate(0, 0, fallbackDays).Unix()
 	}
 
 	q := target.QuotaPerCredit
@@ -317,10 +317,11 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 		"last_reset_time":          int64(0),
 		"updated_at":               common.GetTimestamp(),
 	}
-	if poolKind == CreditPoolKindTopup {
-		updates["coding_window_5h_quota"] = CreditPackWindowQuotaSentinel
-		updates["coding_window_week_quota"] = CreditPackWindowQuotaSentinel
-	}
+	// Exempt rolling windows on merged pool too
+	updates["coding_window_5h_quota"] = CreditPackWindowQuotaSentinel
+	updates["coding_window_week_quota"] = CreditPackWindowQuotaSentinel
+	updates["coding_window_short_seconds"] = int64(5 * 3600)
+	updates["coding_window_long_seconds"] = int64(7 * 86400)
 	// Refresh model catalog/rates snapshot from latest purchased product so pool reflects newest published site models.
 	if strings.TrimSpace(sub.CodingModelPrefixes) != "" {
 		updates["coding_model_prefixes"] = sub.CodingModelPrefixes
@@ -522,9 +523,7 @@ func poolKindsOfPlansTx(tx *gorm.DB, planIds []int) map[int]string {
 	var rows []SitePlanPoolMeta
 	if err := tx.Where("plan_id IN ?", planIds).Find(&rows).Error; err == nil {
 		for _, r := range rows {
-			if r.PoolKind == CreditPoolKindSubscription {
-				out[r.PlanId] = CreditPoolKindSubscription
-			}
+			out[r.PlanId] = NormalizeCreditPoolKind(r.PoolKind)
 		}
 	}
 	return out

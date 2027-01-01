@@ -1609,9 +1609,11 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 		// Both subscription pools and 1-year credit pack pools do not throttle by 5h/weekly windows:
 		// apply sentinel window limits and never-reset so each pool's own credit balance governs usage.
 		poolKind := strings.TrimSpace(in.PoolKind)
-		if poolKind != CreditPoolKindSubscription && poolKind != CreditPoolKindTopup {
+		if poolKind != CreditPoolKindSubscription && poolKind != CreditPoolKindYearly && poolKind != CreditPoolKindTopup {
 			if in.DurationUnit == SubscriptionDurationMonth {
 				poolKind = CreditPoolKindSubscription
+			} else if in.DurationUnit == SubscriptionDurationYear {
+				poolKind = CreditPoolKindYearly
 			} else {
 				poolKind = CreditPoolKindTopup
 			}
@@ -1621,9 +1623,13 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 		// never retains the previous row's duration_unit.
 		out.DurationUnit = in.DurationUnit
 		out.DurationValue = in.DurationValue
-		if poolKind == CreditPoolKindSubscription {
+		if poolKind == CreditPoolKindSubscription || poolKind == CreditPoolKindYearly {
 			if out.DurationUnit == "" {
-				out.DurationUnit = SubscriptionDurationMonth
+				if poolKind == CreditPoolKindYearly {
+					out.DurationUnit = SubscriptionDurationYear
+				} else {
+					out.DurationUnit = SubscriptionDurationMonth
+				}
 			}
 			if out.DurationValue <= 0 {
 				out.DurationValue = 1

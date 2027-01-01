@@ -2391,6 +2391,22 @@
     "Product": "产品",
     "Price": "价格",
     "1 month (extends on renewal)": "1 个月（续费顺延）",
-    "Our lowest monthly subscription credit price": "本站最低月度订阅积分单价"
+    "Our lowest monthly subscription credit price": "本站最低月度订阅积分单价",
+    "Buy 10 get 12 months": "买 10 送 2 个月",
+    "One-time yearly": "年付买断",
+    "Avg": "折合月均",
+    "Valid 12 months upfront, renew extends by 1 year": "12 个月积分一次到账，有效期 1 年（续费顺延）",
+    "Annual subscription": "年付订阅",
+    "Annual subscription · pay 10 months get 12 months": "年付订阅 · 买 10 个月送 2 个月",
+    "12 months of credits arrive at once with 1-year validity. Only charged 10 months, no auto-billing.": "12 个月积分一次性全部到账，有效期 1 年；只收 10 个月的钱（送 2 个月），不自动扣费。",
+    "Billing cycle": "付费周期",
+    "Monthly billing": "按月付",
+    "Yearly billing": "按年付",
+    "Pay 10 get 12": "买 10 送 2",
+    "1 year upfront (renews extend & carry over)": "1 年（续费顺延并结转）",
+    "Annual plan credits arrive all at once and are valid for 12 months. Renewing extends your existing subscription pool and carries over unused credits. Spent before top-up packs.": "年付积分一次性到账，12 个月有效。续费会自动延长原订阅池有效期并结转未用完积分，消耗顺序优先于加量包积分。",
+    "year": "年",
+    "1 year upfront (extends on renewal)": "12 个月（一次买断）",
+    "One API key for all pools. Each request deducts from your subscription credits first (monthly before yearly by expiry date); once all subscription credits run out (or expire), it automatically deducts from your 1-year top-up credit pack balance. No switching keys, never charges your wallet.": "同一把 API Key 通用：每次请求优先扣你的「订阅积分」（月付先扣、年付次之）；订阅积分全部用完或到期后，自动无缝接着扣你的「积分加量包余额」。不用换 Key，绝不扣钱包余额。"
   }
 }

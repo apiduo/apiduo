@@ -313,3 +313,16 @@ For commercial licensing, please contact support@quantumnous.com
 .wb-cs-subgroup-head p { font-size: 13px; color: var(--cs-sub); margin: 0; line-height: 1.55; }
 .wb-cs-unit-price { font-size: 12px; color: var(--cs-accent-deep); font-weight: 600; margin: -6px 0 14px; }
 .wb-cs-plan .wb-cs-cred { margin-bottom: 10px; }
+
+
+/* Yearly billing switcher & badges */
+.wb-cs-subgroup-head-row { align-items: center !important; flex-wrap: wrap; }
+.wb-cs-bill-tabs { display: inline-flex; align-items: center; background: var(--cs-surface-2); border: 1.5px solid var(--cs-line); border-radius: 999px; padding: 4px; gap: 4px; }
+.wb-cs-bill-tab { display: inline-flex; align-items: center; gap: 8px; border: none; background: transparent; cursor: pointer; padding: 8px 18px; border-radius: 999px; font-size: 13.5px; font-weight: 700; color: var(--cs-sub); transition: all 0.2s ease; }
+.wb-cs-bill-tab.active { background: var(--cs-ink); color: #fff; box-shadow: 0 4px 12px rgba(20, 27, 24, 0.15); }
+.wb-cs-bill-tag { font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 999px; background: #fff176; color: #2f2900; }
+.wb-cs-yr-badge { font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 8px; background: #fff176; color: #2f2900; white-space: nowrap; }
+.wb-cs-yr-orig { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; color: var(--cs-muted); margin: -4px 0 12px; }
+.wb-cs-yr-orig s { color: var(--cs-muted); }
+.wb-cs-yr-orig b { color: #d9381a; font-weight: 700; }
+.wb-cs-yr-orig span { color: var(--cs-accent-deep); font-weight: 600; }

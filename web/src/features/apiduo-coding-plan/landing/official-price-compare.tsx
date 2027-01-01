@@ -61,10 +61,10 @@ export function OfficialPriceCompare({
     return { plan: p, credits, price, per1k, savingPct, benchmark }
   }
   const subRows = plans
-    .filter((p) => (p.pool_kind || 'subscription') === 'subscription')
+    .filter((p) => p.pool_kind === 'subscription' || p.pool_kind === 'yearly')
     .map((p) => calcRow(p, OFFICIAL_FLOOR_PER_1K))
   const packRows = plans
-    .filter((p) => (p.pool_kind || 'subscription') !== 'subscription')
+    .filter((p) => (p.pool_kind || 'topup') === 'topup')
     .map((p) => calcRow(p, OFFICIAL_PACK_PER_1K))
 
   const bestPer1k = subRows.length > 0 ? Math.min(...subRows.map((r) => r.per1k)) : 0
@@ -137,18 +137,25 @@ export function OfficialPriceCompare({
                   </thead>
                   <tbody>
                     {grp.rows.map(({ plan, credits, price, per1k, savingPct }) => {
-                      const isSub = (plan.pool_kind || 'subscription') === 'subscription'
+                      const isSub = plan.pool_kind === 'subscription' || plan.pool_kind === 'yearly'
+                      const isYearly = plan.pool_kind === 'yearly'
+                      let validityText = t('1 year (extends on recharge)')
+                      if (isSub) validityText = t('1 month (extends on renewal)')
+                      if (isYearly) validityText = t('1 year upfront (extends on renewal)')
+                      let priceUnitText = ''
+                      if (isSub) priceUnitText = ` / ${t('month')}`
+                      if (isYearly) priceUnitText = ` / ${t('year')}`
                       return (
                         <tr key={plan.id} className='wb-ocmp-ours-row'>
                           <td>
                             <span className='wb-ocmp-badge wb-ocmp-badge-ours'>{t('Ours')}</span>
                             <b>{plan.title}</b>
                           </td>
-                          <td className='wb-ocmp-cny'>¥{price}{isSub ? <small style={{ fontWeight: 500, color: 'var(--cs-sub)' }}> / {t('month')}</small> : null}</td>
+                          <td className='wb-ocmp-cny'>¥{price}{priceUnitText ? <small style={{ fontWeight: 500, color: 'var(--cs-sub)' }}>{priceUnitText}</small> : null}</td>
                           <td><b>{credits.toLocaleString()}</b></td>
                           <td className='wb-ocmp-per-ours'>¥{Number(per1k.toFixed(3))}</td>
                           <td><span className='wb-ocmp-save-pill'>↓ {savingPct}%</span></td>
-                          <td className='wb-ocmp-note-cell'>{isSub ? t('1 month (extends on renewal)') : t('1 year (extends on recharge)')}</td>
+                          <td className='wb-ocmp-note-cell'>{validityText}</td>
                         </tr>
                       )
                     })}
