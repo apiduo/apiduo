@@ -20,7 +20,7 @@ func CompleteOfficialSubscriptionOrder(tradeNo string, providerPayload string, e
 	if expectedProvider != PaymentProviderAlipay && expectedProvider != PaymentProviderWechatPay {
 		return ErrPaymentMethodMismatch
 	}
-	if paidMoney.LessThanOrEqual(decimal.Zero) {
+	if paidMoney.LessThanOrEqual(decimal.Zero) || !paidMoney.Equal(paidMoney.Round(2)) {
 		return ErrTopUpAmountMismatch
 	}
 	order := GetSubscriptionOrderByTradeNo(tradeNo)
@@ -34,8 +34,8 @@ func CompleteOfficialSubscriptionOrder(tradeNo string, providerPayload string, e
 		if order.Status != common.TopUpStatusPending {
 			return ErrSubscriptionOrderStatusInvalid
 		}
-		if !paidMoney.Round(2).Equal(decimal.NewFromFloat(order.Money).Round(2)) {
-			return ErrTopUpAmountMismatch
+		if err := verifyOrderPaidMoney(order.Money, []decimal.Decimal{paidMoney}); err != nil {
+			return err
 		}
 	}
 	if actualPaymentMethod == "" {
