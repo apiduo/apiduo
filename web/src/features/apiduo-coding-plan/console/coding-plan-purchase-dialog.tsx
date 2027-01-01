@@ -51,6 +51,13 @@ import {
   quoteInviteCoupon,
 } from '../api'
 import { useCodingPlanMoney } from '../lib/currency'
+import {
+  resolveSitePoolKind,
+  sitePlanValidityLabel,
+  sitePoolDeductionPriorityLabel,
+  sitePoolHintText,
+  sitePoolKindLabel,
+} from '../lib/credit-pools'
 import { useCodingPlanDisplayName } from '../lib/display-name'
 import {
   formatCodingPlanDuration,
@@ -84,6 +91,9 @@ interface CodingPlanPurchaseDialogProps {
   relation?: CodingPlanRelation
   currentPlanTitle?: string
   currentEndTime?: number
+  /** Credit-site mode: expiry (seconds) of the existing pool of the SAME pool_kind, if any. */
+  samePoolEndTime?: number
+  samePoolTitle?: string
   onPurchased?: () => void | Promise<void>
 }
 
@@ -406,20 +416,15 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     t
   )
   const shortWindowExemption = formatCodingShortWindowExemption(plan, t)
-  const isSubPlan = plan.pool_kind === 'subscription' || plan.pool_kind === 'yearly'
-  const isYearlyPlan = plan.pool_kind === 'yearly'
-  let poolHintText = t('Top-up credits go into your 1-year credit pool and merge with existing top-up credits. They are only deducted after monthly subscription credits run out or expire.')
-  if (isSubPlan) poolHintText = t('Subscription credits go into your monthly pool: unused balance carries over and validity extends on each renewal. Automatically spent first on requests.')
-  if (isYearlyPlan) poolHintText = t('Annual plan credits arrive all at once and are valid for 12 months. Renewing extends your existing subscription pool and carries over unused credits. Spent before top-up packs.')
-  let validityLabel = t('1 year (extends on recharge)')
-  if (isSubPlan) validityLabel = t('1 month (renews extend & carry over)')
-  if (isYearlyPlan) validityLabel = t('1 year upfront (renews extend & carry over)')
+  const poolKind = resolveSitePoolKind(plan)
+  const poolHintText = sitePoolHintText(poolKind, t)
   const siteFacts: { label: string; value: string }[] = [
+    { label: t('Pool type'), value: sitePoolKindLabel(poolKind, t) },
     { label: t('Credits added'), value: money.formatQuota(plan.total_amount) },
-    { label: t('Credit validity'), value: validityLabel },
+    { label: t('Credit validity'), value: sitePlanValidityLabel(plan, t) },
     {
       label: t('Deduction priority'),
-      value: isSubPlan ? t('Deducted first before credit packs') : t('Deducted after subscription credits run out'),
+      value: sitePoolDeductionPriorityLabel(poolKind, t),
     },
     { label: t('Concurrency limit'), value: String(plan.coding_concurrency_limit) },
   ]
@@ -447,7 +452,7 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
     })
   }
   const showCarryNotice =
-    !money.creditMode &&
+    (money.creditMode || props.relation !== undefined) &&
     props.relation !== undefined &&
     props.relation !== 'new' &&
     !!props.currentPlanTitle &&
@@ -507,10 +512,27 @@ export function CodingPlanPurchaseDialog(props: CodingPlanPurchaseDialogProps) {
         </div>
 
         {money.creditMode && (
-          <Alert>
+          <Alert data-testid='pool-hint-alert'>
             <AlertDescription>{poolHintText}</AlertDescription>
           </Alert>
         )}
+        {money.creditMode &&
+        (props.samePoolEndTime ?? 0) > 0 &&
+        props.samePoolTitle ? (
+          <Alert data-testid='pool-merge-notice'>
+            <AlertDescription>
+              {t(
+                'This merges into your existing {{pool}} (expiring {{date}}): credits add up, validity extends from current expiry and unused balance carries over. Your other pools stay unchanged.',
+                {
+                  pool: props.samePoolTitle,
+                  date: formatTimestampToDate(
+                    props.samePoolEndTime ?? 0
+                  ).slice(0, 10),
+                }
+              )}
+            </AlertDescription>
+          </Alert>
+        ) : null}
         {!money.creditMode && showCarryNotice ? (
           <Alert>
             <AlertDescription>

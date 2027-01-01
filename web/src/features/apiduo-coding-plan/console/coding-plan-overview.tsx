@@ -44,12 +44,20 @@ import { formatTimestampToDate } from '@/lib/format'
 import type { CodingPlanTab } from '../lib/console-tab'
 import { useCodingPlanMoney } from '../lib/currency'
 import {
+  resolveSitePoolKind,
+  sitePoolFootnote,
+  sitePoolKindLabel,
+  sitePoolPriorityBadgeLabel,
+  sortSitePoolsByDeductionOrder,
+} from '../lib/credit-pools'
+import {
   formatCodingWindowDuration,
   formatShortDuration,
   formatCodingShortWindowExemption,
 } from '../lib/format'
 import type { CodingPlanCurrentSubscription } from '../types'
 import { CodingPlanModelTags } from './coding-plan-tags'
+import { SitePoolBalanceOverview } from './site-pool-balance-overview'
 import { CodingPlanUsagePanel } from './coding-plan-usage-panel'
 
 function percentOf(used: number, total: number): number {
@@ -405,6 +413,12 @@ function SubscriptionHero(props: {
             <h3 className='cs-hero-title'>
               {current.plan_title || props.displayName}
             </h3>
+            <span
+              className='cs-pill'
+              data-testid={`pool-kind-badge-${current.user_subscription_id}`}
+            >
+              {sitePoolKindLabel(resolveSitePoolKind(current), t)}
+            </span>
             <span className='cs-pill cs-pill--live'>
               <span className='cs-pill-dot' aria-hidden />
               {t('Active')}
@@ -501,7 +515,7 @@ function SubscriptionOverview(props: {
           testId={`quota-monthly-${current.user_subscription_id}`}
           tone='violet'
           icon={CalendarRange}
-          label={money.creditMode ? t('Credits balance (used / total)') : t('Monthly quota')}
+          label={money.creditMode ? `${sitePoolKindLabel(resolveSitePoolKind(current), t)} · ${t('Remaining / Total')}` : t('Monthly quota')}
           used={current.amount_used}
           total={current.amount_total}
           footLeft={<span>{t('Valid until {{date}}', { date: endDate })}</span>}
@@ -589,22 +603,24 @@ function SubscriptionOverview(props: {
         />
         )}
         {money.creditMode && (
-          <div className='cs-metric cs-metric--emerald' data-testid={`credit-pool-info-${current.user_subscription_id}`}>
+          <div
+            className='cs-metric cs-metric--emerald'
+            data-testid={`credit-pool-info-${current.user_subscription_id}`}
+            data-pool-kind={resolveSitePoolKind(current)}
+          >
             <div className='cs-metric-head'>
-              <span className='cs-metric-icon'><Sparkles className='size-4' aria-hidden /></span>
+              <span className='cs-metric-icon'>
+                <Sparkles className='size-4' aria-hidden />
+              </span>
               <span className='cs-metric-label'>
-                {current.pool_kind === 'subscription' ? t('Monthly subscription credits') : t('Credit top-up pool')}
+                {sitePoolKindLabel(resolveSitePoolKind(current), t)}
               </span>
             </div>
             <div className='cs-metric-unlimited'>
-              {current.pool_kind === 'subscription' ? t('Spent first') : t('Backup credits')}
+              {sitePoolPriorityBadgeLabel(resolveSitePoolKind(current), t)}
             </div>
             <div className='cs-metric-foot'>
-              <span>
-                {current.pool_kind === 'subscription'
-                  ? t('Renews monthly; unused credits carry over. Consumed before top-up credits.')
-                  : t('Valid 1 year. Automatically used after monthly subscription credits are exhausted.')}
-              </span>
+              <span>{sitePoolFootnote(resolveSitePoolKind(current), t)}</span>
             </div>
           </div>
         )}
@@ -632,33 +648,39 @@ function SubscriptionOverview(props: {
 /** 概览：每份生效订阅一张套餐状态条 + 四张额度卡 + 重置条 + 用量看板 + 权益标签。 */
 export function CodingPlanOverview(props: {
   displayName: string
+  siteKey?: string
   subscriptions: CodingPlanCurrentSubscription[]
   onReset: (subscription: CodingPlanCurrentSubscription) => void
   onOpenTab?: (tab: CodingPlanTab) => void
 }) {
   const { t } = useTranslation()
   const now = useNowSec()
-  if (props.subscriptions.length === 0) return null
-  const total = props.subscriptions.length
+  const { creditMode } = useCodingPlanMoney()
+  if (props.subscriptions.length === 0 && !creditMode) return null
+  const orderedSubs = creditMode
+    ? sortSitePoolsByDeductionOrder(props.subscriptions)
+    : props.subscriptions
+  const total = orderedSubs.length
 
   return (
     <div className='flex flex-col gap-5'>
-      {total > 1 ? (
+      <SitePoolBalanceOverview
+        siteKey={props.siteKey || orderedSubs[0]?.site_key}
+        onOpenTab={props.onOpenTab}
+      />
+      {total > 0 && total > 1 ? (
         <div className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'>
           <h3 className='text-sm font-semibold'>
-            {t('Active subscriptions')} ({total})
+            {creditMode ? t('Active credit pools') : t('Active subscriptions')} ({total})
           </h3>
-          <p className='text-muted-foreground text-xs'>
-            {t(
-              'Each subscription has its own quotas, windows and concurrency.'
-            )}{' '}
-            {t(
-              'Bind each token to one subscription; usage counts only against that subscription.'
-            )}
+          <p className='text-muted-foreground text-xs' data-testid='multi-pool-note'>
+            {creditMode
+              ? t('One API key draws from all your pools on this site: monthly pool first, then annual pool, then top-up pool. Balances stay separate.')
+              : `${t('Each subscription has its own quotas, windows and concurrency.')} ${t('Bind each token to one subscription; usage counts only against that subscription.')}`}
           </p>
         </div>
       ) : null}
-      {props.subscriptions.map((subscription, index) => (
+      {orderedSubs.map((subscription, index) => (
         <SubscriptionOverview
           key={subscription.user_subscription_id}
           current={subscription}

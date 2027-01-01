@@ -26,7 +26,7 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 	refreshPhoneAuthSettings()
 	cfg = common.GetPhoneAuthSettings()
 
-	authMethods := []string{"mobile", "wechat", "password"}
+	authMethods := []string{"wechat", "mobile", "password"}
 	siteName := ""
 	logo := ""
 	icp := ""
@@ -63,20 +63,21 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 	sandboxMode := service.IsAuthSandboxContext(c.Request.Context())
 	captchaEnabled := captchaSceneID != "" && !sandboxMode
 	writeAuthFlowSuccess(c, gin.H{
-		"site_name":                 siteName,
-		"logo":                      logo,
-		"icp_number":                icp,
-		"auth_methods":              authMethods,
-		"mobile_register_enabled":   mobileReg && anonymousSMSAvailable,
-		"password_login_enabled":    passwordLogin,
-		"wechat_bind_phone_enabled": wechatBindPhoneEnabled,
-		"captcha_scene_id":          captchaSceneID,
-		"captcha_prefix":            captchaPrefix,
-		"captcha_region":            captchaRegion,
-		"captcha_enabled":           captchaEnabled,
-		"sandbox_mode":              sandboxMode,
-		"resend_cooldown":           smsResendCooldownSeconds(),
-		"passkey_enabled":           system_setting.PasskeySettingsSnapshot().Enabled,
+		"site_name":                         siteName,
+		"logo":                              logo,
+		"icp_number":                        icp,
+		"auth_methods":                      authMethods,
+		"mobile_register_enabled":           mobileReg && anonymousSMSAvailable,
+		"password_login_enabled":            passwordLogin,
+		"wechat_bind_phone_enabled":         wechatBindPhoneEnabled,
+		"captcha_scene_id":                  captchaSceneID,
+		"captcha_prefix":                    captchaPrefix,
+		"captcha_region":                    captchaRegion,
+		"captcha_enabled":                   captchaEnabled,
+		"sandbox_mode":                      sandboxMode,
+		"resend_cooldown":                   smsResendCooldownSeconds(),
+		"passkey_enabled":                   system_setting.PasskeySettingsSnapshot().Enabled,
+		"legacy_password_migration_enabled": cfg.LegacyPasswordMigrationEnabled,
 	})
 }
 
@@ -562,11 +563,32 @@ func handlePhoneBindOrRebind(c *gin.Context, allowReplace bool) {
 		respondRetrySendCode(c)
 		return
 	}
-	_ = model.PublishUserAuthCache(identity.UserID)
-	_, _ = model.RevokeAllUserSessions(identity.UserID, "phone_changed")
 	setApiduoAuthCookie(c, "__Host-sms_flow_"+req.FlowID, "", -1, true)
-	service.ClearRefreshCookie(c)
-	writeAuthFlowSuccess(c, gin.H{"next_step": "relogin_required"})
+	// First-time binding keeps the current session alive (so legacy users migrating to phone/WeChat
+	// are not kicked out mid-flow); other sessions are revoked for security. Rebinding an existing
+	// phone still revokes ALL sessions and forces re-login everywhere.
+	if allowReplace {
+		_ = model.PublishUserAuthCache(identity.UserID)
+		_, _ = model.RevokeAllUserSessions(identity.UserID, "phone_changed")
+		service.ClearRefreshCookie(c)
+		writeAuthFlowSuccess(c, gin.H{"next_step": "relogin_required", "has_phone": true})
+		return
+	}
+	model.TouchDefaultDisplayNameIfGeneric(identity.UserID, p.PhoneE164)
+	_ = model.PublishUserAuthCache(identity.UserID)
+	bundle, advErr := service.AdvanceCurrentSessionToUserVersion(identity, "phone_bound")
+	if advErr != nil {
+		model.RecoverUserAuthFence(identity.UserID)
+		_, _ = model.RevokeAllUserSessions(identity.UserID, "phone_bound_recover")
+		service.ClearRefreshCookie(c)
+		writeAuthFlowSuccess(c, gin.H{"next_step": "relogin_required", "has_phone": true, "session_advanced": false})
+		return
+	}
+	resp := authRotationData(bundle)
+	resp["next_step"] = "bound_continue"
+	resp["has_phone"] = true
+	resp["session_advanced"] = true
+	writeAuthFlowSuccess(c, resp)
 }
 
 // ApiduoAuthPhoneUnbind: self-service phone unbinding is disabled by policy
@@ -747,24 +769,38 @@ func ApiduoAuthMe(c *gin.Context) {
 		hasPasskey = st.HasPasskey
 		stepUpMethods = PhoneAuthStepUpMethods(st, phoneMasked != "")
 	}
+	refreshPhoneAuthSettings()
+	legacyMig, _ := common.GetPhoneAuthMigrationFlags()
+	pwRetired := false
+	if st != nil {
+		pwRetired = legacyMig && (phoneMasked != "" || wechatBound)
+	}
+	meUser, _ := model.GetUserById(identity.UserID, false)
+	displayName := ""
+	if meUser != nil {
+		displayName = meUser.DisplayName
+	}
 	writeAuthFlowSuccess(c, gin.H{
-		"user_id":                identity.UserID,
-		"phone_masked":           phoneMasked,
-		"has_phone":              phoneMasked != "",
-		"phone_verified_at":      phoneVerifiedAt,
-		"phone_last_verified_at": phoneLastVerifiedAt,
-		"phone_newly_bound":      phoneVerifiedAt > 0 && time.Now().Unix()-phoneVerifiedAt < 24*3600,
-		"wechat_bound":           wechatBound,
-		"identities":             identities,
-		"phone_can_unbind":       false,
-		"wechat_enabled":         wechatAvailableForRequest(c),
-		"sms_enabled":            smsAvailableForRequest(c),
-		"passkey_enabled":        system_setting.PasskeySettingsSnapshot().Enabled,
-		"has_password":           hasPassword,
-		"has_2fa":                hasTwoFA,
-		"has_passkey":            hasPasskey,
-		"step_up_methods":        stepUpMethods,
-		"password_encryption":    common.PasswordLoginEncryptionEnabled,
+		"display_name":                  displayName,
+		"needs_phone_binding_migration": legacyMig && phoneMasked == "",
+		"password_login_retired":        pwRetired,
+		"user_id":                       identity.UserID,
+		"phone_masked":                  phoneMasked,
+		"has_phone":                     phoneMasked != "",
+		"phone_verified_at":             phoneVerifiedAt,
+		"phone_last_verified_at":        phoneLastVerifiedAt,
+		"phone_newly_bound":             phoneVerifiedAt > 0 && time.Now().Unix()-phoneVerifiedAt < 24*3600,
+		"wechat_bound":                  wechatBound,
+		"identities":                    identities,
+		"phone_can_unbind":              false,
+		"wechat_enabled":                wechatAvailableForRequest(c),
+		"sms_enabled":                   smsAvailableForRequest(c),
+		"passkey_enabled":               system_setting.PasskeySettingsSnapshot().Enabled,
+		"has_password":                  hasPassword,
+		"has_2fa":                       hasTwoFA,
+		"has_passkey":                   hasPasskey,
+		"step_up_methods":               stepUpMethods,
+		"password_encryption":           common.PasswordLoginEncryptionEnabled,
 	})
 }
 

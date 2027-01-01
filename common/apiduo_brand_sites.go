@@ -1,6 +1,7 @@
 package common
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -203,32 +204,36 @@ func TrustedBrandOriginSet() map[string]bool {
 //   - BlockVirtualPrefixes ("block_virtual_prefixes"): block MVNO / high-abuse prefix segments
 //     (3-digit national segment like "170" or 7-digit prefix like "1701234"). Empty by default.
 type PhoneAuthSettings struct {
-	SMSEnabled                 bool     `json:"sms_enabled"`
-	WechatEnabled              bool     `json:"wechat_enabled"`
-	WechatBindPhoneEnabled     bool     `json:"wechat_bind_phone_enabled"`
-	AnonymousPhoneLoginEnabled bool     `json:"anonymous_phone_login_enabled"`
-	BlockVirtualPrefixes       []string `json:"block_virtual_prefixes,omitempty"`
-	MobileRegisterEnabled      bool     `json:"mobile_register_enabled"`
-	ResendCooldownSeconds      int      `json:"resend_cooldown_seconds"`
-	DailyPerPhoneLimit         int      `json:"daily_per_phone_limit"`
-	DailyGlobalBudgetCount     int      `json:"daily_global_budget_count"`
-	DormantDaysThreshold       int      `json:"dormant_days_threshold"`
-	NewDeviceSMSRequired       bool     `json:"new_device_sms_required"`
+	SMSEnabled                     bool     `json:"sms_enabled"`
+	WechatEnabled                  bool     `json:"wechat_enabled"`
+	WechatBindPhoneEnabled         bool     `json:"wechat_bind_phone_enabled"`
+	AnonymousPhoneLoginEnabled     bool     `json:"anonymous_phone_login_enabled"`
+	LegacyPasswordMigrationEnabled bool     `json:"legacy_password_migration_enabled"`  // 开启后登录后引导未绑手机老账号绑手机/微信
+	PasswordLoginLegacyUnboundOnly bool     `json:"password_login_legacy_unbound_only"` // 开启后已绑手机号或微信的账号禁止用密码登录
+	BlockVirtualPrefixes           []string `json:"block_virtual_prefixes,omitempty"`
+	MobileRegisterEnabled          bool     `json:"mobile_register_enabled"`
+	ResendCooldownSeconds          int      `json:"resend_cooldown_seconds"`
+	DailyPerPhoneLimit             int      `json:"daily_per_phone_limit"`
+	DailyGlobalBudgetCount         int      `json:"daily_global_budget_count"`
+	DormantDaysThreshold           int      `json:"dormant_days_threshold"`
+	NewDeviceSMSRequired           bool     `json:"new_device_sms_required"`
 }
 
 func DefaultPhoneAuthSettings() PhoneAuthSettings {
 	return PhoneAuthSettings{
-		SMSEnabled:                 true,
-		WechatEnabled:              true,
-		WechatBindPhoneEnabled:     true,
-		AnonymousPhoneLoginEnabled: false,
-		BlockVirtualPrefixes:       nil,
-		MobileRegisterEnabled:      true,
-		ResendCooldownSeconds:      60,
-		DailyPerPhoneLimit:         10,
-		DailyGlobalBudgetCount:     2000,
-		DormantDaysThreshold:       90,
-		NewDeviceSMSRequired:       true,
+		SMSEnabled:                     true,
+		WechatEnabled:                  true,
+		WechatBindPhoneEnabled:         true,
+		AnonymousPhoneLoginEnabled:     false,
+		LegacyPasswordMigrationEnabled: false,
+		PasswordLoginLegacyUnboundOnly: false,
+		BlockVirtualPrefixes:           nil,
+		MobileRegisterEnabled:          true,
+		ResendCooldownSeconds:          60,
+		DailyPerPhoneLimit:             10,
+		DailyGlobalBudgetCount:         2000,
+		DormantDaysThreshold:           90,
+		NewDeviceSMSRequired:           true,
 	}
 }
 
@@ -404,4 +409,24 @@ func NormalizeBlockedPhonePrefixes(raw []string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// GetPhoneAuthMigrationFlags reads the legacy-password migration switches from in-memory OptionMap.
+// Reading memory under RLock + tiny JSON unmarshal is microseconds and has zero stale-cache window,
+// so admin saves and tests take effect on the very next request.
+func GetPhoneAuthMigrationFlags() (legacyMigrationEnabled bool, passwordUnboundOnly bool) {
+	OptionMapRWMutex.RLock()
+	raw := OptionMap["ApiduoPhoneAuthSettings"]
+	OptionMapRWMutex.RUnlock()
+	if strings.TrimSpace(raw) == "" {
+		return false, false
+	}
+	var m struct {
+		LegacyPasswordMigrationEnabled bool `json:"legacy_password_migration_enabled"`
+		PasswordLoginLegacyUnboundOnly bool `json:"password_login_legacy_unbound_only"`
+	}
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return false, false
+	}
+	return m.LegacyPasswordMigrationEnabled, m.PasswordLoginLegacyUnboundOnly
 }

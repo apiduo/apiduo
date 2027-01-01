@@ -30,6 +30,7 @@ import {
   formatCompactCount,
 } from '../lib/format'
 import { groupBudgetLabel, groupName } from '../lib/groups'
+import { resolveSitePoolKind, sitePoolKindLabel } from '../lib/credit-pools'
 import type {
   CodingPlanScopedUsagePayload,
   CodingPlanUsageSummary,
@@ -40,11 +41,14 @@ type Usage = CodingPlanScopedUsagePayload
 
 export function UsageBudget({ data }: { data: Usage }) {
   const { t } = useTranslation()
-  const { formatQuota } = useCodingPlanMoney()
+  const { formatQuota, creditMode } = useCodingPlanMoney()
   const { budget, summary } = data
   const exemption = formatCodingShortWindowExemption(budget, t)
   const gateUnavailable = budget.gate_available === false
   const unavailable = t('Temporarily unavailable')
+  const poolKindLabel = budget.pool_kind
+    ? sitePoolKindLabel(resolveSitePoolKind(budget), t)
+    : ''
   const stats = [
     {
       label: t('Requests'),
@@ -69,7 +73,7 @@ export function UsageBudget({ data }: { data: Usage }) {
       ),
     },
     {
-      label: t('Net quota consumed'),
+      label: creditMode ? t('Net credits consumed in range') : t('Net quota consumed'),
       value: formatQuota(summary.consumed),
       icon: Coins,
     },
@@ -77,18 +81,25 @@ export function UsageBudget({ data }: { data: Usage }) {
       label: t('Daily average'),
       value: formatQuota(budget.daily_avg),
       icon: CalendarDays,
-      detail: t('Net usage over {{days}} elapsed cycle days', {
-        days: budget.days_elapsed,
-      }),
+      detail:
+        creditMode || budget.pool_kind
+          ? t('Average daily net usage over the last {{days}} days', {
+              days: budget.recent_window_days || budget.days_elapsed || 1,
+            })
+          : t('Net usage over {{days}} elapsed cycle days', {
+              days: budget.days_elapsed,
+            }),
     },
   ]
   return (
     <>
-      <section className='cs-usage-card wrap-anywhere'>
+      <section className='cs-usage-card wrap-anywhere' data-testid='usage-budget-card' data-pool-kind={budget.pool_kind || ''}>
         <div className='flex flex-wrap items-baseline justify-between gap-2'>
           <h3 className='cs-usage-card-title'>
-            {t('Cycle budget')} ·{' '}
-            {t('{{days}} days left in cycle', { days: budget.days_remaining })}
+            {poolKindLabel ? `${poolKindLabel} · ` : ''}
+            {creditMode || budget.pool_kind
+              ? t('Pool validity balance') + ' · ' + t('{{days}} days left', { count: budget.days_remaining })
+              : t('Cycle budget') + ' · ' + t('{{days}} days left in cycle', { days: budget.days_remaining })}
           </h3>
           <span className='cs-panel-desc'>
             {t('Remaining')} · {formatQuota(budget.remaining)}
@@ -117,21 +128,24 @@ export function UsageBudget({ data }: { data: Usage }) {
               })}
             </span>
           )}
-          {budget.pace_diff > 0 && (
+          {!(creditMode || budget.pool_kind) && budget.pace_diff > 0 && (
             <span className='text-destructive'>
               {t('Usage is {{points}} percentage points ahead of schedule', {
                 points: budget.pace_diff,
               })}
             </span>
           )}
-          {budget.pace_diff < 0 && (
+          {(creditMode || budget.pool_kind) && (
+            <span>{t('Window limits: none. Validity and credit balance are the only limits.')}</span>
+          )}
+          {!(creditMode || budget.pool_kind) && budget.pace_diff < 0 && (
             <span>
               {t('Usage is {{points}} percentage points behind schedule', {
                 points: -budget.pace_diff,
               })}
             </span>
           )}
-          {budget.pace_diff === 0 && <span>{t('Usage is on pace')}</span>}
+          {!(creditMode || budget.pool_kind) && budget.pace_diff === 0 && <span>{t('Usage is on pace')}</span>}
         </div>
         <div className='flex flex-wrap gap-2 text-xs tabular-nums'>
           <span className='rounded-xl border px-3 py-1'>

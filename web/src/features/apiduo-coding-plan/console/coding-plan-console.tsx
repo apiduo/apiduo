@@ -55,6 +55,11 @@ import {
 import { useCodingPlanDisplayName } from '../lib/display-name'
 import { invalidateCodingPlanReaderQueries } from '../lib/invalidate-readers'
 import { useInviteCapture } from '../lib/invite-capture'
+import {
+  findActivePoolOfKind,
+  resolveSitePoolKind,
+  sitePoolKindLabel,
+} from '../lib/credit-pools'
 import { resolveCodingPlanPurchaseContext } from '../lib/plan-relation'
 import { useCodingSurface } from '../lib/surface'
 import { useCurrentSiteContext } from '../lib/site-context'
@@ -72,6 +77,7 @@ import {
   CodingPlanShowcase,
 } from './coding-plan-overview'
 import { CodingPlanPlansSection } from './coding-plan-plans'
+import { SitePoolBalanceOverview } from './site-pool-balance-overview'
 import { CodingPlanPurchaseDialog } from './coding-plan-purchase-dialog'
 import { CreditsWorkBuddyImport } from './credits-workbuddy-import'
 import { CodingPlanTeamPage } from './coding-plan-team-page'
@@ -216,6 +222,7 @@ export function CodingPlanConsole() {
   const subscriptions =
     statusQuery.data?.subscriptions ?? (current ? [current] : [])
   const plans = catalogQuery.data?.plans ?? []
+  const isCreditsSite = siteContext?.template_key === 'credits-v1' || siteContext?.unit?.kind === 'credits'
   // 购买弹层按「当前生效订阅 × 在售目录」判定续费 / 升级 / 降级，用于明示两条订阅并存。
   const purchaseContext = purchasePlan
     ? resolveCodingPlanPurchaseContext(purchasePlan, plans, subscriptions)
@@ -258,7 +265,20 @@ export function CodingPlanConsole() {
     let tabBody: ReactNode
     if (tab === 'usage') {
       tabBody = subscriptions.length ? (
-        <CodingPlanUsagePage subscriptions={subscriptions} />
+        <div className='flex flex-col gap-5'>
+          {isCreditsSite ? (
+            <SitePoolBalanceOverview
+              siteKey={siteContext?.site_key}
+              onOpenTab={selectTab}
+            />
+          ) : null}
+          <CodingPlanUsagePage subscriptions={subscriptions} />
+        </div>
+      ) : isCreditsSite ? (
+        <SitePoolBalanceOverview
+          siteKey={siteContext?.site_key}
+          onOpenTab={selectTab}
+        />
       ) : (
         <CodingPlanEmptyState displayName={displayName} />
       )
@@ -291,6 +311,7 @@ export function CodingPlanConsole() {
       tabBody = (
         <CodingPlanOverview
           displayName={displayName}
+          siteKey={siteContext?.site_key}
           subscriptions={subscriptions}
           onReset={setResetTarget}
           onOpenTab={selectTab}
@@ -407,6 +428,27 @@ export function CodingPlanConsole() {
         relation={purchaseContext?.relation}
         currentPlanTitle={purchaseContext?.currentPlanTitle}
         currentEndTime={purchaseContext?.currentEndTime}
+        samePoolEndTime={
+          purchasePlan
+            ? findActivePoolOfKind(
+                resolveSitePoolKind(purchasePlan),
+                subscriptions
+              )?.end_time
+            : undefined
+        }
+        samePoolTitle={
+          purchasePlan
+            ? (() => {
+                const hit = findActivePoolOfKind(
+                  resolveSitePoolKind(purchasePlan),
+                  subscriptions
+                )
+                return hit
+                  ? `${sitePoolKindLabel(resolveSitePoolKind(hit), t)} (${hit.plan_title || hit.user_subscription_id})`
+                  : undefined
+              })()
+            : undefined
+        }
         onPurchased={refreshAfterPurchase}
       />
       {resetTarget && (

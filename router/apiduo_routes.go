@@ -346,6 +346,7 @@ func registerApiduoCodingPlan(g *gin.RouterGroup) {
 	{
 		userRoute.GET("/coding-plans", controller.UserListCodingPlans)
 		userRoute.GET("/coding-plan", controller.UserGetCodingPlanStatus)
+		userRoute.GET("/coding-plan/pool-balances", controller.UserGetSitePoolBalances)
 		userRoute.GET("/coding-plan/usage", controller.UserGetCodingPlanUsage)
 		userRoute.GET("/coding-plan/invite/self", controller.UserInviteSelf)
 		userRoute.POST("/coding-plan/invite/bind", middleware.CriticalRateLimit(), controller.UserInviteBind)

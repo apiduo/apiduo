@@ -1042,6 +1042,7 @@ func PreflightSiteDoc(ctx context.Context, doc SiteProfileDoc, forPublish bool) 
 		}
 		missing := false
 		wrongSite := false
+		poolKindMismatch := ""
 		type pv struct {
 			price, credits float64
 			name, kind     string
@@ -1056,7 +1057,14 @@ func PreflightSiteDoc(ctx context.Context, doc SiteProfileDoc, forPublish bool) 
 			if strings.TrimSpace(p.SiteKey) != norm.SiteKey {
 				wrongSite = true
 			}
-			pvs = append(pvs, pv{price: p.PriceAmount, credits: float64(p.TotalAmount) / float64(norm.Unit.QuotaPerUnit), name: p.Title, kind: PoolKindOfPlan(p.Id)})
+			kind := PoolKindOfPlan(p.Id)
+			if err := ValidateSitePlanPoolKindInput(kind, p.DurationUnit, p.DurationValue); err != nil && poolKindMismatch == "" {
+				poolKindMismatch = p.Title + ": " + err.Error()
+			}
+			pvs = append(pvs, pv{price: p.PriceAmount, credits: float64(p.TotalAmount) / float64(norm.Unit.QuotaPerUnit), name: p.Title, kind: kind})
+		}
+		if poolKindMismatch != "" {
+			items = append(items, SitePreflightItem{Level: "fail", Code: "pool_kind_duration_mismatch", Text: "套餐 pool_kind 与有效期类型不一致：" + poolKindMismatch})
 		}
 		if missing {
 			items = append(items, SitePreflightItem{Level: "fail", Code: "plan_missing", Text: "部分绑定的 plan_ids 不存在或未开启 Coding Plan"})
@@ -1085,8 +1093,8 @@ func PreflightSiteDoc(ctx context.Context, doc SiteProfileDoc, forPublish bool) 
 		}
 		if inverted {
 			items = append(items, SitePreflightItem{Level: "fail", Code: "plan_price_inverted", Text: "套餐单价倒挂：高档套餐「每积分单价」高于低档套餐，请调整额度或人民币售价"})
-		} else if !missing && !wrongSite {
-			items = append(items, SitePreflightItem{Level: "pass", Code: "plan_valid", Text: "套餐归属与价格梯度校验通过"})
+		} else if !missing && !wrongSite && poolKindMismatch == "" {
+			items = append(items, SitePreflightItem{Level: "pass", Code: "plan_valid", Text: "套餐归属、池类型一致性与价格梯度校验通过"})
 		}
 	} else if forPublish {
 		items = append(items, SitePreflightItem{Level: "fail", Code: "no_plan", Text: "未绑定任何套餐 plan_ids"})
@@ -1493,14 +1501,30 @@ type SitePlanUpsertInput struct {
 // UpsertSiteCodingPlanTx creates or updates a site-bound SubscriptionPlan and appends plan_id
 // into the site's draft doc plan_ids atomically.
 func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpsertInput) (*SubscriptionPlan, error) {
+	plan, _, err := UpsertSiteCodingPlanWithLock(ctx, siteKey, in, 0)
+	return plan, err
+}
+
+// UpsertSiteCodingPlanWithLock is UpsertSiteCodingPlanTx with optional expected_lock_revision optimistic locking.
+// expectedLockRevision <= 0 skips the lock check (legacy callers). On conflict returns ErrSiteProfileVersionConflict
+// along with currentLockRevision so callers can return HTTP 409 + current value.
+func UpsertSiteCodingPlanWithLock(ctx context.Context, siteKey string, in SitePlanUpsertInput, expectedLockRevision int64) (*SubscriptionPlan, int64, error) {
+	if err := ValidateSitePlanPoolKindInput(in.PoolKind, in.DurationUnit, in.DurationValue); err != nil {
+		return nil, 0, err
+	}
 	siteDraftMu.Lock()
 	defer siteDraftMu.Unlock()
 
 	var out SubscriptionPlan
+	var currentLock int64
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var p SiteProfile
 		if err := lockForUpdate(tx).Where("site_key = ?", siteKey).First(&p).Error; err != nil {
 			return ErrSiteProfileNotFound
+		}
+		currentLock = p.LockRevision
+		if expectedLockRevision > 0 && expectedLockRevision != p.LockRevision {
+			return ErrSiteProfileVersionConflict
 		}
 		draft := SiteProfileDoc{}
 		if strings.TrimSpace(p.DraftDoc) != "" {
@@ -1603,27 +1627,20 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 		// apply sentinel window limits and never-reset so each pool's own credit balance governs usage.
 		poolKind := ResolveSitePlanPoolKind(in.PoolKind, in.DurationUnit)
 		ApplyPureCreditPackWindowDefaults(&out)
-		// Always apply the requested duration so updating an existing plan from day->month (or vice versa)
-		// never retains the previous row's duration_unit.
-		out.DurationUnit = in.DurationUnit
-		out.DurationValue = in.DurationValue
-		if poolKind == CreditPoolKindSubscription || poolKind == CreditPoolKindYearly {
-			if out.DurationUnit == "" {
-				if poolKind == CreditPoolKindYearly {
-					out.DurationUnit = SubscriptionDurationYear
-				} else {
-					out.DurationUnit = SubscriptionDurationMonth
-				}
-			}
-			if out.DurationValue <= 0 {
-				out.DurationValue = 1
-			}
-		} else {
-			if out.DurationUnit == "" {
-				out.DurationUnit = SubscriptionDurationDay
-			}
-			if out.DurationValue <= 0 {
-				out.DurationValue = CreditPackDefaultValidityDays
+		// Pin duration to the pool_kind so pool rows created from this plan always get the pool's own lifecycle:
+		//   subscription -> month/1, yearly -> year/1, topup -> day/ValidityDays(default 365).
+		switch poolKind {
+		case CreditPoolKindSubscription:
+			out.DurationUnit = SubscriptionDurationMonth
+			out.DurationValue = 1
+		case CreditPoolKindYearly:
+			out.DurationUnit = SubscriptionDurationYear
+			out.DurationValue = 1
+		default:
+			out.DurationUnit = SubscriptionDurationDay
+			out.DurationValue = CreditPackDefaultValidityDays
+			if in.DurationValue > 0 {
+				out.DurationValue = in.DurationValue
 			}
 		}
 		out.CodingConcurrencyLimit = in.Concurrency
@@ -1671,10 +1688,14 @@ func UpsertSiteCodingPlanTx(ctx context.Context, siteKey string, in SitePlanUpse
 		p.DraftDoc = string(rawDraft)
 		p.LockRevision++
 		p.UpdatedAt = time.Now().Unix()
-		return tx.Save(&p).Error
+		if err := tx.Save(&p).Error; err != nil {
+			return err
+		}
+		currentLock = p.LockRevision
+		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, currentLock, err
 	}
-	return &out, nil
+	return &out, currentLock, nil
 }

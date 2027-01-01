@@ -306,6 +306,7 @@ type upsertSitePlanRequest struct {
 	SortOrder           int     `json:"sort_order"`
 	AllowBalancePay     *bool   `json:"allow_balance_pay"`
 	AllowWalletOverflow *bool   `json:"allow_wallet_overflow"`
+	ExpectedLockRevision int64  `json:"expected_lock_revision"`
 }
 
 func AdminUpsertSitePlan(c *gin.Context) {
@@ -361,17 +362,20 @@ func AdminUpsertSitePlan(c *gin.Context) {
 	if req.TokenLimit <= 0 {
 		req.TokenLimit = 5
 	}
-	// PoolKind: "subscription" (monthly plan credits, 1-month cycle) or "topup" (1-year credit packs).
+	// PoolKind: "subscription" (monthly pool, month/1) | "yearly" (annual pool, year/1) | "topup" (credit pack pool, day/validity_days, default 365).
+	// Three independent pool types coexist per user per site: subscription -> yearly -> topup deduction priority.
+	if err := model.ValidateSitePlanPoolKindInput(req.PoolKind, req.DurationUnit, req.DurationValue); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, err, gin.H{"code": "SITE_POOL_KIND_INVALID"})
+		return
+	}
 	poolKind := model.ResolveSitePlanPoolKind(req.PoolKind, req.DurationUnit)
 	if poolKind == model.CreditPoolKindSubscription || poolKind == model.CreditPoolKindYearly {
 		if poolKind == model.CreditPoolKindYearly {
 			req.DurationUnit = model.SubscriptionDurationYear
-		} else if req.DurationUnit == "" {
+		} else {
 			req.DurationUnit = model.SubscriptionDurationMonth
 		}
-		if req.DurationValue <= 0 {
-			req.DurationValue = 1
-		}
+		req.DurationValue = 1
 	} else {
 		if req.ValidityDays > 0 {
 			req.DurationUnit = model.SubscriptionDurationDay
@@ -401,7 +405,7 @@ func AdminUpsertSitePlan(c *gin.Context) {
 		}
 	}
 
-	savedPlan, txErr := model.UpsertSiteCodingPlanTx(c.Request.Context(), siteKey, model.SitePlanUpsertInput{
+	savedPlan, lockRev, txErr := model.UpsertSiteCodingPlanWithLock(c.Request.Context(), siteKey, model.SitePlanUpsertInput{
 		PlanID:              req.PlanID,
 		Title:               strings.TrimSpace(req.Title),
 		Subtitle:            strings.TrimSpace(req.Subtitle),
@@ -415,18 +419,39 @@ func AdminUpsertSitePlan(c *gin.Context) {
 		RPMLimit:            req.RPMLimit,
 		DurationUnit:        req.DurationUnit,
 		DurationValue:       req.DurationValue,
-		PoolKind:            req.PoolKind,
+		PoolKind:            poolKind,
 		Enabled:             req.Enabled,
 		SortOrder:           req.SortOrder,
 		AllowBalancePay:     allowBal,
 		AllowWalletOverflow: allowOverflow,
 		TargetPrefixes:      targets,
-	})
+	}, req.ExpectedLockRevision)
 	if txErr != nil {
 		siteAdminError(c, txErr)
 		return
 	}
-	common.ApiSuccess(c, savedPlan)
+	common.ApiSuccess(c, gin.H{
+		"id":             savedPlan.Id,
+		"title":          savedPlan.Title,
+		"plan":           savedPlan,
+		"plan_id":        savedPlan.Id,
+		"pool_kind":      poolKind,
+		"duration_unit":  savedPlan.DurationUnit,
+		"duration_value": savedPlan.DurationValue,
+		"site_key":       siteKey,
+		"lock_revision":  lockRev,
+		"draft_plan_ids": append([]int(nil), currentDraftPlanIDs(c, siteKey)...),
+	})
+}
+
+func currentDraftPlanIDs(c *gin.Context, siteKey string) []int {
+	if p, err := model.GetSiteProfileByKey(c.Request.Context(), siteKey); err == nil && p != nil {
+		var d model.SiteProfileDoc
+		if common.UnmarshalJsonStr(p.DraftDoc, &d) == nil {
+			return d.PlanIDs
+		}
+	}
+	return nil
 }
 
 // UserGetWorkBuddyClientConfig returns ready-to-import models.json entries for WorkBuddy

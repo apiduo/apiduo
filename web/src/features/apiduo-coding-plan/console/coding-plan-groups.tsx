@@ -24,6 +24,7 @@ import { formatPercent } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { tokenStatusLabelKey } from '../lib/groups'
+import { resolveSitePoolKind, sitePoolKindShortTag } from '../lib/credit-pools'
 import type { CodingPlanCurrentSubscription } from '../types'
 
 export function SubscriptionPicker(props: {
@@ -44,7 +45,9 @@ export function SubscriptionPicker(props: {
           key={sub.user_subscription_id}
           value={sub.user_subscription_id}
         >
-          {sub.plan_title} · #{sub.user_subscription_id}
+          {sub.pool_kind
+            ? `[${sitePoolKindShortTag(resolveSitePoolKind(sub), t)}] ${sub.plan_title || t('Credit pool')} · #${sub.user_subscription_id}`
+            : `${sub.plan_title} · #${sub.user_subscription_id}`}
           {(sub.coding_team_seats ?? 0) > 0 && ` · ${t('Team')}`}
         </NativeSelectOption>
       ))}

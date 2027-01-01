@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -11,26 +12,83 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Pool kinds for credit-site ("积分 + 订阅制") entitlements.
-// A site user can hold at most ONE subscription pool and ONE top-up credit pack pool per site_key:
-//   - Subscription pool ("subscription"): monthly plan credits, fixed validity per purchase cycle, expires on schedule.
-//     Repeat purchase of the same subscription plan renews it: remaining credits carry over and end_time extends.
-//   - Top-up credit pool ("topup"): pure credit packs, 1-year rolling validity (extends from max(now, end_time)),
-//     unlimited windows. Same pool_kind top-ups merge into one row so credit balances accumulate cleanly.
+// A site user holds THREE independent pool types per site_key, each at most ONE row:
+//   - "subscription" (monthly pool): 1-month cycle, renews merge into this pool and carry over unused credits.
+//   - "yearly" (annual pool): 1-year cycle (10 months price for 12 months credits), renews merge & carry over.
+//   - "topup" (top-up credit pack pool): 1-year rolling validity, recharge merges into this pool.
+//
+// The three pools coexist and are deducted by pool-type priority (subscription -> yearly -> topup),
+// NOT purely by end_time, so topping up never preempts an active subscription pool and renewing a
+// subscription never causes its later end_time to push it behind top-up credits.
 const (
 	CreditPoolKindSubscription = "subscription" // monthly subscription pool (1-month cycle, renews carry over)
 	CreditPoolKindYearly       = "yearly"       // annual subscription pool (1-year cycle, 10 months price for 12 months credits)
-	CreditPoolKindTopup        = "topup"        // 1-year top-up credit pack pool
+	CreditPoolKindTopup        = "topup"        // 1-year top-up credit pack pool (independent type, coexists with subscription)
 )
 
-// NormalizeCreditPoolKind maps valid pool kinds and falls back to topup.
-func NormalizeCreditPoolKind(kind string) string {
+// IsValidCreditPoolKind reports whether kind is one of the three explicit pool kinds.
+func IsValidCreditPoolKind(kind string) bool {
 	switch strings.TrimSpace(kind) {
+	case CreditPoolKindSubscription, CreditPoolKindYearly, CreditPoolKindTopup:
+		return true
+	default:
+		return false
+	}
+}
+
+// NormalizeCreditPoolKind returns kind when valid, otherwise CreditPoolKindTopup (lenient read fallback).
+// Callers validating user/API input MUST use ValidateCreditPoolKind instead so typos are rejected explicitly.
+func NormalizeCreditPoolKind(kind string) string {
+	kind = strings.TrimSpace(kind)
+	if IsValidCreditPoolKind(kind) {
+		return kind
+	}
+	return CreditPoolKindTopup
+}
+
+// ValidateCreditPoolKind rejects non-empty invalid pool_kind values with a stable error.
+// Empty input is allowed and resolved by ResolveSitePlanPoolKind.
+func ValidateCreditPoolKind(kind string) error {
+	kind = strings.TrimSpace(kind)
+	if kind == "" || IsValidCreditPoolKind(kind) {
+		return nil
+	}
+	return fmt.Errorf("invalid pool_kind %q: must be subscription, yearly or topup", kind)
+}
+
+// CreditPoolKindPriority orders pool kinds for charging: lower number is deducted first.
+// subscription (monthly) -> yearly (annual) -> topup (credit pack pool).
+func CreditPoolKindPriority(kind string) int {
+	switch kind {
 	case CreditPoolKindSubscription:
-		return CreditPoolKindSubscription
+		return 0
 	case CreditPoolKindYearly:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// sitePoolDeductionOrderLess compares two active pools for charging priority:
+// first by pool-kind priority (subscription -> yearly -> topup), then by earliest end_time (FEFO within kind).
+func sitePoolDeductionOrderLess(ka string, ea int64, kb string, eb int64) bool {
+	pa, pb := CreditPoolKindPriority(ka), CreditPoolKindPriority(kb)
+	if pa != pb {
+		return pa < pb
+	}
+	return ea < eb
+}
+
+// poolKindFromDuration infers pool kind from a plan's duration unit when metadata is missing.
+func poolKindFromDuration(durationUnit string) string {
+	switch strings.TrimSpace(durationUnit) {
+	case SubscriptionDurationMonth:
+		return CreditPoolKindSubscription
+	case SubscriptionDurationYear:
 		return CreditPoolKindYearly
 	default:
 		return CreditPoolKindTopup
@@ -49,10 +107,13 @@ func (SitePlanPoolMeta) TableName() string { return "apiduo_site_plan_pool_meta"
 
 // SiteSubscriptionPoolMeta records which pool_kind a UserSubscription row belongs to.
 type SiteSubscriptionPoolMeta struct {
-	UserSubscriptionId int    `json:"user_subscription_id" gorm:"primaryKey;autoIncrement:false"`
-	SiteKey            string `json:"site_key" gorm:"type:varchar(64);not null;index:idx_ss_pool_site_kind,priority:1"`
-	PoolKind           string `json:"pool_kind" gorm:"type:varchar(16);not null;index:idx_ss_pool_site_kind,priority:2"`
-	UpdatedAt          int64  `json:"updated_at"`
+	UserSubscriptionId  int    `json:"user_subscription_id" gorm:"primaryKey;autoIncrement:false"`
+	SiteKey             string `json:"site_key" gorm:"type:varchar(64);not null;index:idx_ss_pool_site_kind,priority:1"`
+	PoolKind            string `json:"pool_kind" gorm:"type:varchar(16);not null;index:idx_ss_pool_site_kind,priority:2"`
+	ExpiryRemindStage   int    `json:"expiry_remind_stage" gorm:"not null;default:0"`     // bitmask: 1=7-day sent, 2=1-day sent
+	ExpiryRemindEndTime int64  `json:"expiry_remind_end_time" gorm:"not null;default:0"`  // end_time when reminder was sent
+	LowBalanceReminded  bool   `json:"low_balance_reminded" gorm:"not null;default:false"` // latch until balance recovers above threshold
+	UpdatedAt           int64  `json:"updated_at"`
 }
 
 func (SiteSubscriptionPoolMeta) TableName() string { return "apiduo_site_subscription_pool_meta" }
@@ -72,11 +133,13 @@ func ensureSitePoolTables() error {
 	if err := DB.AutoMigrate(&SitePlanPoolMeta{}, &SiteSubscriptionPoolMeta{}); err != nil {
 		return err
 	}
+	_ = ensurePoolMetaRemindColumns()
 	sitePoolTablesReadyFor = any(DB)
 	return nil
 }
 
-// PoolKindOfPlan resolves the pool kind for a plan from its metadata row (defaults to topup for legacy site plans).
+// PoolKindOfPlan resolves the pool kind for a plan from its metadata row.
+// Rows without metadata fall back to the plan's duration_unit so legacy monthly plans never become topup.
 func PoolKindOfPlan(planId int) string {
 	if planId <= 0 {
 		return CreditPoolKindTopup
@@ -86,10 +149,15 @@ func PoolKindOfPlan(planId int) string {
 	if err := DB.Where("plan_id = ?", planId).First(&m).Error; err == nil {
 		return NormalizeCreditPoolKind(m.PoolKind)
 	}
+	var p SubscriptionPlan
+	if err := DB.Select("duration_unit").Where("id = ?", planId).First(&p).Error; err == nil {
+		return poolKindFromDuration(p.DurationUnit)
+	}
 	return CreditPoolKindTopup
 }
 
 // PoolKindOfSubscription resolves the pool kind for an existing UserSubscription row.
+// Rows missing metadata fall back to their plan's pool kind (read-only, never writes on read paths).
 func PoolKindOfSubscription(userSubscriptionId int) string {
 	if userSubscriptionId <= 0 {
 		return CreditPoolKindTopup
@@ -99,10 +167,12 @@ func PoolKindOfSubscription(userSubscriptionId int) string {
 	if err := DB.Where("user_subscription_id = ?", userSubscriptionId).First(&m).Error; err == nil {
 		return NormalizeCreditPoolKind(m.PoolKind)
 	}
-	return CreditPoolKindTopup
+	kindMap := PoolKindsForUserSubscriptions([]UserSubscription{{Id: userSubscriptionId}})
+	return NormalizeCreditPoolKind(kindMap[userSubscriptionId])
 }
 
 // PoolKindsForUserSubscriptions batch-loads pool kinds (returns map[subId]poolKind).
+// Rows missing a metadata row resolve in batch from their plan's pool_kind (or duration_unit).
 func PoolKindsForUserSubscriptions(subs []UserSubscription) map[int]string {
 	out := map[int]string{}
 	if len(subs) == 0 {
@@ -112,15 +182,82 @@ func PoolKindsForUserSubscriptions(subs []UserSubscription) map[int]string {
 	ids := make([]int, 0, len(subs))
 	for _, s := range subs {
 		ids = append(ids, s.Id)
-		out[s.Id] = CreditPoolKindTopup
 	}
+	known := map[int]string{}
 	var rows []SiteSubscriptionPoolMeta
 	if err := DB.Where("user_subscription_id IN ?", ids).Find(&rows).Error; err == nil {
 		for _, r := range rows {
-			out[r.UserSubscriptionId] = NormalizeCreditPoolKind(r.PoolKind)
+			known[r.UserSubscriptionId] = NormalizeCreditPoolKind(r.PoolKind)
+		}
+	}
+	// Batch-fetch plans for any missing metadata rows so backfill costs O(1) queries, not N.
+	planIds := []int{}
+	for _, s := range subs {
+		if strings.TrimSpace(s.SiteKey) == "" {
+			// Non-site (main platform) subscriptions do not participate in site pool typing.
+			out[s.Id] = ""
+			continue
+		}
+		if k, ok := known[s.Id]; ok {
+			out[s.Id] = k
+			continue
+		}
+		if s.PlanId > 0 {
+			planIds = append(planIds, s.PlanId)
+		}
+	}
+	planIds = compactUniqueInts(planIds)
+	planKinds := map[int]string{}
+	if len(planIds) > 0 {
+		var plans []SubscriptionPlan
+		if err := DB.Select("id", "duration_unit").Where("id IN ?", planIds).Find(&plans).Error; err == nil {
+			for _, p := range plans {
+				planKinds[p.Id] = poolKindFromDuration(p.DurationUnit)
+			}
+		}
+		// Prefer explicit plan meta when present.
+		var pmetas []SitePlanPoolMeta
+		if err := DB.Where("plan_id IN ?", planIds).Find(&pmetas).Error; err == nil {
+			for _, pm := range pmetas {
+				planKinds[pm.PlanId] = NormalizeCreditPoolKind(pm.PoolKind)
+			}
+		}
+	}
+	for _, s := range subs {
+		if _, exists := out[s.Id]; exists {
+			continue
+		}
+		kind := planKinds[s.PlanId]
+		if kind == "" {
+			kind = CreditPoolKindTopup
+		}
+		out[s.Id] = kind
+	}
+	return out
+}
+
+func compactUniqueInts(in []int) []int {
+	seen := map[int]bool{}
+	out := make([]int, 0, len(in))
+	for _, v := range in {
+		if v > 0 && !seen[v] {
+			seen[v] = true
+			out = append(out, v)
 		}
 	}
 	return out
+}
+
+// PoolKindsForSubscriptions resolves pool kinds for subscriptions using their IDs (batch, N+1 safe).
+func PoolKindsForSubscriptionIDs(userId int, subIds []int) map[int]string {
+	if len(subIds) == 0 || userId <= 0 {
+		return map[int]string{}
+	}
+	var subs []UserSubscription
+	if err := DB.Select("id", "plan_id", "site_key").Where("user_id = ? AND id IN ?", userId, subIds).Find(&subs).Error; err != nil {
+		return map[int]string{}
+	}
+	return PoolKindsForUserSubscriptions(subs)
 }
 
 // PoolKindsForPlans batch-loads pool kinds for a plan slice.
@@ -131,14 +268,29 @@ func PoolKindsForPlans(plans []SubscriptionPlan) map[int]string {
 	}
 	_ = ensureSitePoolTables()
 	ids := make([]int, 0, len(plans))
+	known := map[int]bool{}
+	siteSet := map[int]bool{}
 	for _, p := range plans {
+		if strings.TrimSpace(p.SiteKey) == "" {
+			// Main platform plans (site_key='') have no pool_kind.
+			out[p.Id] = ""
+			continue
+		}
 		ids = append(ids, p.Id)
-		out[p.Id] = CreditPoolKindTopup
+		siteSet[p.Id] = true
 	}
-	var rows []SitePlanPoolMeta
-	if err := DB.Where("plan_id IN ?", ids).Find(&rows).Error; err == nil {
-		for _, r := range rows {
-			out[r.PlanId] = NormalizeCreditPoolKind(r.PoolKind)
+	if len(ids) > 0 {
+		var rows []SitePlanPoolMeta
+		if err := DB.Where("plan_id IN ?", ids).Find(&rows).Error; err == nil {
+			for _, r := range rows {
+				out[r.PlanId] = NormalizeCreditPoolKind(r.PoolKind)
+				known[r.PlanId] = true
+			}
+		}
+	}
+	for _, p := range plans {
+		if siteSet[p.Id] && !known[p.Id] {
+			out[p.Id] = poolKindFromDuration(p.DurationUnit)
 		}
 	}
 	return out
@@ -160,21 +312,26 @@ func setSubscriptionPoolKindTx(tx *gorm.DB, userSubscriptionId int, siteKey, poo
 		return nil
 	}
 	poolKind = NormalizeCreditPoolKind(poolKind)
-	return tx.Save(&SiteSubscriptionPoolMeta{
+	return tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "user_subscription_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"site_key", "pool_kind", "updated_at"}),
+	}).Create(&SiteSubscriptionPoolMeta{
 		UserSubscriptionId: userSubscriptionId, SiteKey: siteKey, PoolKind: poolKind, UpdatedAt: common.GetTimestamp(),
 	}).Error
 }
 
-// mergePoolKindForPlan resolves pool_kind from the plan's metadata row using tx.
+// poolKindOfPlanTx resolves pool_kind from the plan's metadata row using tx, falling back to duration_unit.
 func poolKindOfPlanTx(tx *gorm.DB, plan *SubscriptionPlan) string {
 	if plan == nil || strings.TrimSpace(plan.SiteKey) == "" || plan.EntitlementVersion < 1 || !plan.CodingEnabled {
 		return ""
 	}
-	var m SitePlanPoolMeta
-	if err := tx.Where("plan_id = ?", plan.Id).First(&m).Error; err == nil {
-		return NormalizeCreditPoolKind(m.PoolKind)
+	if tx.Migrator().HasTable("apiduo_site_plan_pool_meta") {
+		var m SitePlanPoolMeta
+		if err := tx.Where("plan_id = ?", plan.Id).First(&m).Error; err == nil {
+			return NormalizeCreditPoolKind(m.PoolKind)
+		}
 	}
-	return CreditPoolKindTopup
+	return poolKindFromDuration(plan.DurationUnit)
 }
 
 // MergeSiteEntitlementPoolTx runs inside CreateUserSubscriptionFromPlanTx right after tx.Create(sub).
@@ -211,19 +368,32 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 		return err
 	}
 
-	// Filter candidates by pool kind metadata.
+	// Filter candidates by pool kind metadata; rows missing metadata fall back to their plan's kind (never blindly topup).
 	var candidateIDs []int
-	idSet := map[int]bool{}
 	for _, c := range candidates {
 		candidateIDs = append(candidateIDs, c.Id)
-		idSet[c.Id] = true
 	}
 	kindByID := map[int]string{}
-	if len(candidateIDs) > 0 {
+	if len(candidateIDs) > 0 && tx.Migrator().HasTable("apiduo_site_subscription_pool_meta") {
 		var metas []SiteSubscriptionPoolMeta
 		if err := tx.Where("user_subscription_id IN ?", candidateIDs).Find(&metas).Error; err == nil {
 			for _, m := range metas {
-				kindByID[m.UserSubscriptionId] = m.PoolKind
+				kindByID[m.UserSubscriptionId] = NormalizeCreditPoolKind(m.PoolKind)
+			}
+		}
+	}
+	planIDsToLookup := []int{}
+	for _, c := range candidates {
+		if kindByID[c.Id] == "" && c.PlanId > 0 {
+			planIDsToLookup = append(planIDsToLookup, c.PlanId)
+		}
+	}
+	candPlanKind := map[int]string{}
+	if len(planIDsToLookup) > 0 {
+		var candPlans []SubscriptionPlan
+		if err := tx.Select("id", "duration_unit").Where("id IN ?", compactUniqueInts(planIDsToLookup)).Find(&candPlans).Error; err == nil {
+			for _, cp := range candPlans {
+				candPlanKind[cp.Id] = poolKindFromDuration(cp.DurationUnit)
 			}
 		}
 	}
@@ -231,7 +401,9 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 	for _, c := range candidates {
 		ck := kindByID[c.Id]
 		if ck == "" {
-			// Legacy rows without pool metadata default to topup
+			ck = candPlanKind[c.PlanId]
+		}
+		if ck == "" {
 			ck = CreditPoolKindTopup
 		}
 		if ck == poolKind {
@@ -239,7 +411,7 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 		}
 	}
 
-	now := GetDBTimestamp()
+	now := time.Now().Unix()
 	if len(matching) == 0 {
 		// First pool of this kind: stamp pool kind metadata and normalize windows.
 		if err := setSubscriptionPoolKindTx(tx, sub.Id, sub.SiteKey, poolKind); err != nil {
@@ -265,6 +437,11 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 				updates["coding_model_rates"] = sub.CodingModelRates
 			}
 		}
+		// Fresh pool purchase resets expiry reminder state.
+		if tx.Migrator().HasColumn("apiduo_site_subscription_pool_meta", "expiry_remind_stage") {
+			_ = tx.Model(&SiteSubscriptionPoolMeta{}).Where("user_subscription_id = ?", sub.Id).
+				Updates(map[string]any{"expiry_remind_stage": 0, "expiry_remind_end_time": 0, "low_balance_reminded": false}).Error
+		}
 		// Never-reset semantics for pool rows (monthly expiry is enforced by end_time, not reset period).
 		updates["next_reset_time"] = int64(0)
 		updates["last_reset_time"] = int64(0)
@@ -277,7 +454,7 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 		return nil
 	}
 
-	// Merge into the matching pool row.
+	// Merge into the matching pool row of the SAME pool_kind (other kinds are never touched).
 	target := matching[0]
 	if sub.AmountTotal > 0 && target.AmountTotal > math.MaxInt64-sub.AmountTotal {
 		return errors.New("credit pool quota overflow")
@@ -285,16 +462,19 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 	newTotal := target.AmountTotal + sub.AmountTotal
 
 	baseTime := time.Unix(max(now, target.EndTime), 0)
-	planForDuration := &SubscriptionPlan{DurationUnit: SubscriptionDurationDay, DurationValue: 365}
-	if poolKind == CreditPoolKindSubscription {
+	planForDuration := &SubscriptionPlan{DurationUnit: SubscriptionDurationDay, DurationValue: CreditPackDefaultValidityDays}
+	switch poolKind {
+	case CreditPoolKindSubscription:
 		planForDuration = &SubscriptionPlan{DurationUnit: SubscriptionDurationMonth, DurationValue: 1}
+	case CreditPoolKindYearly:
+		planForDuration = &SubscriptionPlan{DurationUnit: SubscriptionDurationYear, DurationValue: 1}
 	}
-	if plan != nil && plan.DurationUnit != "" && (plan.DurationValue > 0 || plan.DurationUnit == SubscriptionDurationCustom) {
+	if poolKind == CreditPoolKindTopup && plan != nil && plan.DurationUnit != "" && (plan.DurationValue > 0 || plan.DurationUnit == SubscriptionDurationCustom) {
 		planForDuration = plan
 	}
 	newEnd, err := calcPlanEndTime(baseTime, planForDuration)
 	if err != nil || newEnd <= max(now, target.EndTime) {
-		fallbackDays := 365
+		fallbackDays := CreditPackDefaultValidityDays
 		if poolKind == CreditPoolKindSubscription {
 			fallbackDays = 30
 		}
@@ -322,14 +502,21 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 	updates["coding_window_week_quota"] = CreditPackWindowQuotaSentinel
 	updates["coding_window_short_seconds"] = int64(5 * 3600)
 	updates["coding_window_long_seconds"] = int64(7 * 86400)
-	// Refresh model catalog/rates snapshot from latest purchased product so pool reflects newest published site models.
-	if strings.TrimSpace(sub.CodingModelPrefixes) != "" {
-		updates["coding_model_prefixes"] = sub.CodingModelPrefixes
+	// Recharge / renewal extends end_time and adds balance -> reset expiry reminder stage so new expiry is reminded.
+	ResetPoolExpiryReminderOnTopupTx(tx, target.Id)
+	// Track the latest purchased plan in this pool for display, and UNION model prefixes/rates so renewing or
+	// upgrading within the same pool_kind never drops models the user already bought.
+	mergedPrefixes := unionPoolModelPrefixes(&target, sub)
+	if len(mergedPrefixes) > 0 {
+		updates["coding_model_prefixes"] = EncodeCodingStringList(mergedPrefixes)
 	}
-	if strings.TrimSpace(sub.CodingModelRates) != "" {
-		updates["coding_model_rates"] = sub.CodingModelRates
+	if mergedRates := unionPoolModelRatesJSON(&target, sub); mergedRates != "" {
+		updates["coding_model_rates"] = mergedRates
 	}
-
+	if plan != nil && plan.Id > 0 {
+		updates["plan_id"] = plan.Id
+		sub.PlanId = plan.Id
+	}
 	if err := tx.Model(&UserSubscription{}).Where("id = ?", target.Id).Updates(updates).Error; err != nil {
 		return err
 	}
@@ -344,85 +531,207 @@ func MergeSiteEntitlementPoolTx(tx *gorm.DB, userId int, plan *SubscriptionPlan,
 	return nil
 }
 
-// ResolveSiteCreditPoolForToken picks the best pool to charge for a user on a site given estimated cost.
-// Selection rule (FEFO — First-Expired, First-Out):
-//  1. Active pools of this user on this site whose models allow `modelName`, with remaining quota >= estimated cost.
-//     Ordered by earliest end_time first (so monthly subscription credits are spent before 1-year topup credits).
-//  2. Fallback: any active pool on this site with remaining quota > 0 (still FEFO).
-//  3. If none has positive remaining quota, returns the non-expired pool with earliest end_time (to raise exhaustion).
+// ResolveSiteCreditPoolForToken picks the pool to charge for a user on a site given estimated cost.
+// Selection rule (pool-type priority + FEFO within the same pool kind):
+//  1. Prefer pools whose own allowlist covers `modelName` AND whose remaining balance >= estimated cost.
+//     Among them pick by pool-type priority (monthly subscription -> yearly -> topup credit pack pool),
+//     then earliest end_time first. Crucially, a pool that does NOT cover modelName is never chosen ahead
+//     of one that does, and topup never precedes subscription/yearly merely due to an earlier end_time.
+//  2. Fallback when no pool can cover the full estimated cost: any active pool covering `modelName`
+//     with positive remaining balance (partial consumption still comes from subscription first).
+//  3. Fallback when none has positive remaining: earliest priority pool covering modelName so the Gate
+//     raises that pool's quota-exhausted error.
 //
-// If selected pool differs from token's current bound pool, rebinds `token.UserSubscriptionId` to it (without touching
-// Gate state of the previous pool — outstanding reservations on the previous pool still settle by request_id).
+// The returned UserSubscription is a context-only copy: its Id is the pool that Gate pre-consumes against,
+// and it carries ONLY that pool's own model whitelist + frozen credit rates (never blended with other pools'
+// rates, so charging a pool never uses another pool's unit price).
+// If `allow` is nil or false, model coverage is not used to reorder pool-type priority (used for image/async
+// requests that skip token rate overrides).
 func ResolveSiteCreditPoolForToken(token *CodingPlanToken, bound *UserSubscription, modelName string, estQuota int) *UserSubscription {
 	if token == nil || token.UserId <= 0 || bound == nil || strings.TrimSpace(bound.SiteKey) == "" || bound.EntitlementVersion < 1 {
-		return bound
-	}
-	now := GetDBTimestamp()
-	var pools []UserSubscription
-	if err := DB.Where("user_id = ? AND site_key = ? AND coding_enabled = ? AND status = ? AND end_time > ?",
-		token.UserId, bound.SiteKey, true, "active", now).
-		Order("end_time asc, id asc").Find(&pools).Error; err != nil || len(pools) == 0 {
 		return bound
 	}
 	// Non-team only (seat-bound tokens stay on their own pool).
 	if bound.CodingTeamSeats > 0 || token.SeatId > 0 {
 		return bound
 	}
+	pools := activeSitePoolsForUser(token.UserId, bound.SiteKey)
+	if len(pools) == 0 {
+		return bound
+	}
+	chosen, _ := SelectSitePoolFromCandidates(pools, modelName, estQuota, true)
+	out := chosen
+	return &out
+}
 
-	type scoredPool struct {
-		sub       UserSubscription
-		remaining int64
-		modelOK   bool
-		fits      bool
+// ActiveSitePoolsForUser returns active, non-expired personal pools on siteKey sorted by pool-type
+// priority (subscription -> yearly -> topup) then earliest end_time.
+func ActiveSitePoolsForUser(userId int, siteKey string) []UserSubscription {
+	pools := activeSitePoolsForUser(userId, siteKey)
+	return orderSitePoolsByPriority(pools)
+}
+
+func activeSitePoolsForUser(userId int, siteKey string) []UserSubscription {
+	if userId <= 0 || strings.TrimSpace(siteKey) == "" {
+		return nil
 	}
-	list := make([]scoredPool, 0, len(pools))
-	for _, p := range pools {
-		rem := p.AmountTotal - p.AmountUsed
-		modelOK := sitePoolAllowsModel(&p, modelName)
-		fits := rem > 0 && (int64(estQuota) <= 0 || rem >= int64(estQuota))
-		list = append(list, scoredPool{sub: p, remaining: rem, modelOK: modelOK, fits: fits})
+	now := GetDBTimestamp()
+	var pools []UserSubscription
+	if err := DB.Where("user_id = ? AND site_key = ? AND coding_enabled = ? AND status = ? AND end_time > ? AND coding_team_seats = 0",
+		userId, siteKey, true, "active", now).
+		Order("end_time asc, id asc").Find(&pools).Error; err != nil {
+		return nil
 	}
-	// Already sorted by end_time asc from SQL; choose best fit tier.
-	pick := func(wantModelOK, wantFits bool) *UserSubscription {
-		for i := range list {
-			if list[i].modelOK == wantModelOK && list[i].fits == wantFits {
-				return &list[i].sub
+	return pools
+}
+
+// orderSitePoolsByPriority sorts a copy of pools by pool-type priority then earliest end_time.
+// Batch-resolves pool_kind metadata in one query and self-heals missing rows.
+func orderSitePoolsByPriority(pools []UserSubscription) []UserSubscription {
+	if len(pools) == 0 {
+		return nil
+	}
+	sorted := append([]UserSubscription(nil), pools...)
+	// Avoid self-healing writes during pure read ordering when DB is inside an open transaction:
+	// PoolKindsForUserSubscriptions reads meta and fills missing in-memory.
+	kinds := poolKindsForCandidates(sorted)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		ki, kj := kinds[sorted[i].Id], kinds[sorted[j].Id]
+		if CreditPoolKindPriority(ki) != CreditPoolKindPriority(kj) {
+			return CreditPoolKindPriority(ki) < CreditPoolKindPriority(kj)
+		}
+		if sorted[i].EndTime != sorted[j].EndTime {
+			return sorted[i].EndTime < sorted[j].EndTime
+		}
+		return sorted[i].Id < sorted[j].Id
+	})
+	return sorted
+}
+
+// SelectSitePoolFromCandidates picks the pool to charge from already-loaded active pools.
+// Priority:
+//  1. Pool-type priority order (subscription -> yearly -> topup, FEFO within kind) filtered to pools that
+//     cover modelName (when allowModels) and have remaining balance >= estQuota.
+//  2. Same pool-type order with positive remaining balance covering modelName.
+//  3. Same pool-type order ignoring model coverage (positive balance first, else first pool).
+// Returns (chosen pool, whether chosen pool's own model allowlist covers modelName).
+func SelectSitePoolFromCandidates(pools []UserSubscription, modelName string, estQuota int, allowModels bool) (UserSubscription, bool) {
+	if len(pools) == 0 {
+		return UserSubscription{}, false
+	}
+	sorted := orderSitePoolsByPriority(pools)
+
+	modelMatches := func(s *UserSubscription) bool {
+		if !allowModels || strings.TrimSpace(modelName) == "" {
+			return true
+		}
+		return sitePoolAllowsModel(s, modelName)
+	}
+	pick := func(requireModel, requireFit bool) *UserSubscription {
+		for i := range sorted {
+			s := &sorted[i]
+			rem := s.AmountTotal - s.AmountUsed
+			if rem <= 0 {
+				continue
 			}
+			if requireModel && !modelMatches(s) {
+				continue
+			}
+			if requireFit && estQuota > 0 && rem < int64(estQuota) {
+				continue
+			}
+			return s
 		}
 		return nil
 	}
+
 	chosen := pick(true, true)
 	if chosen == nil {
-		chosen = pick(false, true)
+		// Partial balance on subscription still preferred over jumping to topup when model is covered.
+		chosen = pick(true, false)
 	}
 	if chosen == nil {
-		// Exhausted everywhere (or model not covered): if model is allowed by at least one pool, pick earliest-expiring
-		// pool that allows it so error message comes from that pool's Gate check.
-		for i := range list {
-			if list[i].modelOK {
-				chosen = &list[i].sub
-				break
+		chosen = pick(false, false)
+	}
+	if chosen == nil {
+		chosen = &sorted[0]
+	}
+	return *chosen, sitePoolAllowsModel(chosen, modelName)
+}
+
+// poolKindsForCandidates resolves pool kinds for candidate rows (batch query).
+func poolKindsForCandidates(pools []UserSubscription) map[int]string {
+	return PoolKindsForUserSubscriptions(pools)
+}
+
+// unionPoolModelPrefixes unions EffectiveSubscriptionModelPrefixesForSub across target + add (deduped, stable).
+func unionPoolModelPrefixes(a, b *UserSubscription) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, s := range []*UserSubscription{a, b} {
+		if s == nil {
+			continue
+		}
+		for _, pre := range EffectiveSubscriptionModelPrefixesForSub(s) {
+			if pre != "" && !seen[pre] {
+				seen[pre] = true
+				out = append(out, pre)
 			}
 		}
 	}
-	if chosen == nil {
-		chosen = &list[0].sub
-	}
+	return out
+}
 
-	merged := *chosen
-	mergeSitePoolModelLists(&merged, pools)
-	return &merged
+// unionPoolModelRatesJSON merges model rates of a + b (b overrides same target_id with newer rates).
+func unionPoolModelRatesJSON(a, b *UserSubscription) string {
+	byTarget := map[string]SubscriptionModelRate{}
+	for _, s := range []*UserSubscription{a, b} {
+		if s == nil {
+			continue
+		}
+		for tid, r := range s.SubscriptionRates() {
+			byTarget[tid] = r
+		}
+	}
+	if len(byTarget) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(byTarget))
+	for k := range byTarget {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	list := make([]SubscriptionModelRate, 0, len(keys))
+	for _, k := range keys {
+		list = append(list, byTarget[k])
+	}
+	raw, err := common.Marshal(list)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }
 
 func sitePoolAllowsModel(sub *UserSubscription, modelName string) bool {
-	if sub == nil {
+	if sub == nil || strings.TrimSpace(modelName) == "" {
 		return false
 	}
 	prefixes := EffectiveSubscriptionModelPrefixesForSub(sub)
-	if len(prefixes) == 0 {
-		return false
+	if len(prefixes) > 0 && codingplan.MatchModel(prefixes, modelName) {
+		return true
 	}
-	return codingplan.MatchModel(prefixes, modelName)
+	// Also accept client-facing aliases (public_id / alias_ids) that map to a frozen target rate.
+	for _, r := range sub.SubscriptionRates() {
+		if codingplan.MatchModel([]string{r.TargetID}, modelName) {
+			return true
+		}
+		for _, alias := range r.AliasIDs {
+			if alias != "" && codingplan.MatchModel([]string{alias}, modelName) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // mergeSitePoolModelLists unions model prefixes and credit rates across the user's pools on the same site,
@@ -505,7 +814,7 @@ func UserSitePoolSummaries(userId int, siteKey string) []PoolBalanceSummary {
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].PoolKind != out[j].PoolKind {
-			return out[i].PoolKind == CreditPoolKindSubscription
+			return CreditPoolKindPriority(out[i].PoolKind) < CreditPoolKindPriority(out[j].PoolKind)
 		}
 		return out[i].EndTime < out[j].EndTime
 	})
@@ -517,13 +826,26 @@ func poolKindsOfPlansTx(tx *gorm.DB, planIds []int) map[int]string {
 	if len(planIds) == 0 {
 		return out
 	}
-	for _, id := range planIds {
-		out[id] = CreditPoolKindTopup
+	var plans []SubscriptionPlan
+	_ = tx.Select("id", "duration_unit").Where("id IN ?", planIds).Find(&plans).Error
+	for _, p := range plans {
+		out[p.Id] = poolKindFromDuration(p.DurationUnit)
 	}
-	var rows []SitePlanPoolMeta
-	if err := tx.Where("plan_id IN ?", planIds).Find(&rows).Error; err == nil {
-		for _, r := range rows {
-			out[r.PlanId] = NormalizeCreditPoolKind(r.PoolKind)
+	known := map[int]bool{}
+	if tx.Migrator().HasTable("apiduo_site_plan_pool_meta") {
+		var rows []SitePlanPoolMeta
+		if err := tx.Where("plan_id IN ?", planIds).Find(&rows).Error; err == nil {
+			for _, r := range rows {
+				out[r.PlanId] = NormalizeCreditPoolKind(r.PoolKind)
+				known[r.PlanId] = true
+			}
+		}
+	}
+	for _, id := range planIds {
+		if !known[id] {
+			if _, ok := out[id]; !ok {
+				out[id] = CreditPoolKindTopup
+			}
 		}
 	}
 	return out
@@ -536,21 +858,114 @@ func ensureSitePoolTablesTx(tx *gorm.DB) {
 }
 
 // ResolveSitePlanPoolKind normalizes pool_kind input with duration fallback so all validation/upsert paths agree.
+// Valid explicit pool_kind always wins; empty falls back by duration_unit (month->subscription, year->yearly, else topup).
+// For explicit invalid input callers must call ValidateCreditPoolKind first.
 func ResolveSitePlanPoolKind(poolKindInput, durationUnit string) string {
-	switch strings.TrimSpace(poolKindInput) {
+	if kind := strings.TrimSpace(poolKindInput); IsValidCreditPoolKind(kind) {
+		return kind
+	}
+	return poolKindFromDuration(durationUnit)
+}
+
+// ValidateSitePlanPoolKindInput validates pool_kind and checks duration consistency for explicit pool kinds.
+// monthly subscription must have duration_unit in ("", "month"); yearly must be ("", "year"); topup must not be "month".
+func ValidateSitePlanPoolKindInput(poolKindInput, durationUnit string, durationValue int) error {
+	if err := ValidateCreditPoolKind(poolKindInput); err != nil {
+		return err
+	}
+	kind := ResolveSitePlanPoolKind(poolKindInput, durationUnit)
+	unit := strings.TrimSpace(durationUnit)
+	switch kind {
 	case CreditPoolKindSubscription:
-		return CreditPoolKindSubscription
+		if unit != "" && unit != SubscriptionDurationMonth {
+			return errors.New("subscription pool_kind requires duration_unit=month")
+		}
+		if durationValue < 0 || (durationValue != 0 && durationValue != 1) {
+			return errors.New("subscription pool_kind requires duration_value=1")
+		}
 	case CreditPoolKindYearly:
-		return CreditPoolKindYearly
+		if unit != "" && unit != SubscriptionDurationYear {
+			return errors.New("yearly pool_kind requires duration_unit=year")
+		}
+		if durationValue < 0 || (durationValue != 0 && durationValue != 1) {
+			return errors.New("yearly pool_kind requires duration_value=1")
+		}
 	case CreditPoolKindTopup:
-		return CreditPoolKindTopup
+		if unit == SubscriptionDurationMonth || unit == SubscriptionDurationYear {
+			return errors.New("topup pool_kind requires duration_unit=day (validity_days)")
+		}
 	}
-	switch durationUnit {
-	case SubscriptionDurationMonth:
-		return CreditPoolKindSubscription
-	case SubscriptionDurationYear:
-		return CreditPoolKindYearly
-	default:
-		return CreditPoolKindTopup
+	return nil
+}
+
+// SitePoolHealthItem describes pool_kind metadata consistency findings for a site (used by health API).
+type SitePoolHealthItem struct {
+	SiteKey string `json:"site_key"`
+	Level   string `json:"level"` // pass | warn | fail
+	Code    string `json:"code"`
+	Text    string `json:"text"`
+}
+
+// CheckSitePoolConsistency checks published plans and user pools for pool_kind / duration consistency.
+func CheckSitePoolConsistency(siteKey string, planIds []int) []SitePoolHealthItem {
+	out := []SitePoolHealthItem{}
+	if strings.TrimSpace(siteKey) == "" {
+		return out
 	}
+	var plans []SubscriptionPlan
+	if len(planIds) > 0 {
+		if err := DB.Select("id", "title", "duration_unit", "duration_value", "site_key", "coding_enabled").Where("site_key = ? AND id IN ?", siteKey, planIds).Find(&plans).Error; err != nil {
+			return append(out, SitePoolHealthItem{SiteKey: siteKey, Level: "fail", Code: "pool_plan_query_failed", Text: err.Error()})
+		}
+	}
+	kinds := PoolKindsForPlans(plans)
+	seenKind := map[string]int{}
+	for _, p := range plans {
+		kind := kinds[p.Id]
+		seenKind[kind]++
+		if p.SiteKey != siteKey {
+			out = append(out, SitePoolHealthItem{SiteKey: siteKey, Level: "fail", Code: "pool_plan_site_mismatch", Text: p.Title + " site_key mismatch"})
+		}
+		if err := ValidateSitePlanPoolKindInput(kind, p.DurationUnit, p.DurationValue); err != nil {
+			out = append(out, SitePoolHealthItem{SiteKey: siteKey, Level: "fail", Code: "pool_kind_duration_mismatch", Text: p.Title + ": " + err.Error()})
+		}
+		if !p.CodingEnabled {
+			out = append(out, SitePoolHealthItem{SiteKey: siteKey, Level: "warn", Code: "pool_plan_coding_disabled", Text: p.Title + " is not coding_enabled"})
+		}
+	}
+	for _, k := range []string{CreditPoolKindSubscription, CreditPoolKindYearly, CreditPoolKindTopup} {
+		out = append(out, SitePoolHealthItem{
+			SiteKey: siteKey, Level: "pass", Code: "pool_type_" + k,
+			Text: fmt.Sprintf("pool_kind=%s bound to %d published plan(s)", k, seenKind[k]),
+		})
+	}
+	// Check existing user pool rows: flag any pool row whose pool_kind meta disagrees with its plan duration.
+	var subs []UserSubscription
+	if err := DB.Select("id", "plan_id", "site_key").Where("site_key = ? AND coding_enabled = ?", siteKey, true).Find(&subs).Error; err == nil && len(subs) > 0 {
+		subKinds := PoolKindsForUserSubscriptions(subs)
+		var activeIds []int
+		for _, s := range subs {
+			activeIds = append(activeIds, s.PlanId)
+		}
+		var subPlans []SubscriptionPlan
+		_ = DB.Select("id", "duration_unit").Where("id IN ?", compactUniqueInts(activeIds)).Find(&subPlans).Error
+		durByPlan := map[int]string{}
+		for _, p := range subPlans {
+			durByPlan[p.Id] = p.DurationUnit
+		}
+		mismatch := 0
+		for _, s := range subs {
+			k := subKinds[s.Id]
+			du := durByPlan[s.PlanId]
+			if (k == CreditPoolKindSubscription && du != SubscriptionDurationMonth) ||
+				(k == CreditPoolKindYearly && du != SubscriptionDurationYear) ||
+				(k == CreditPoolKindTopup && (du == SubscriptionDurationMonth || du == SubscriptionDurationYear)) {
+				mismatch++
+			}
+		}
+		if mismatch > 0 {
+			out = append(out, SitePoolHealthItem{SiteKey: siteKey, Level: "warn", Code: "pool_meta_duration_drift", Text: fmt.Sprintf("%d user pool row(s) have pool_kind meta differing from current plan duration_unit (historical snapshot)", mismatch)})
+		}
+	}
+	return out
 }
