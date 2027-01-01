@@ -2529,6 +2529,7 @@
     "Total available": "合計利用可能",
     "Site credit pools merge multiple purchases; hard-delete is disabled. Deduct quota via /api/apiduo/admin/site-pools/:id/adjust instead.": "合算されたクレジットプールは直接削除できません（同プールの他のチャージ分も消えます）。減算機能（/adjust）をご利用ください。",
     "This is a merged site credit pool. Cancelling invalidates its ENTIRE merged balance. Pass scope=\"entire_pool\" with a reason to wipe the whole pool, or use /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits/orders.": "これは合算されたサイトのクレジットプールです。キャンセルすると合算残高のすべてが無効になります。全額クリアする場合は理由とともに scope=\"entire_pool\" を指定するか、特定分の減算には /adjust をご利用ください。",
-    "Merged credit pools cannot be deleted directly. Use POST /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits.": "合算されたクレジットプールは直接削除できません。特定分の減算には /adjust エンドポイントをご利用ください。"
+    "Merged credit pools cannot be deleted directly. Use POST /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits.": "合算されたクレジットプールは直接削除できません。特定分の減算には /adjust エンドポイントをご利用ください。",
+    "Pool credits only decrease by actual usage or admin deduction. Monthly pool expires by cycle; annual/top-up validity extends on recharge.": "プール残高は実際の消費または管理者減算でのみ減ります。月額は周期満了で失効し、年額・チャージはチャージや更新で延長されます。"
   }
 }

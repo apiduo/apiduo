@@ -2529,6 +2529,7 @@
     "Total available": "合計可用",
     "Site credit pools merge multiple purchases; hard-delete is disabled. Deduct quota via /api/apiduo/admin/site-pools/:id/adjust instead.": "合并积分池包含多笔购买，禁止直接删除（会连带清除同池其他充值余额）。如需退单，请使用按积分扣减功能。",
     "This is a merged site credit pool. Cancelling invalidates its ENTIRE merged balance. Pass scope=\"entire_pool\" with a reason to wipe the whole pool, or use /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits/orders.": "這是合併後的獨立站積分池，直接作廢會使池內全部剩餘積分立即失效（含歷史儲值）。如確認要清空整池，請附加 scope=\"entire_pool\" 和作廢原因；如只退單筆訂單，請使用按額度扣減介面。",
-    "Merged credit pools cannot be deleted directly. Use POST /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits.": "Merged credit pools cannot be deleted directly. Use POST /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits."
+    "Merged credit pools cannot be deleted directly. Use POST /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits.": "Merged credit pools cannot be deleted directly. Use POST /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits.",
+    "Pool credits only decrease by actual usage or admin deduction. Monthly pool expires by cycle; annual/top-up validity extends on recharge.": "池積分只隨實際消耗或管理員扣減減少；月付池按週期到期，年付／加量包池儲值或續費自動順延有效期。"
   }
 }

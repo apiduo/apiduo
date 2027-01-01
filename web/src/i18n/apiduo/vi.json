@@ -2529,6 +2529,7 @@
     "Total available": "Tổng khả dụng",
     "Site credit pools merge multiple purchases; hard-delete is disabled. Deduct quota via /api/apiduo/admin/site-pools/:id/adjust instead.": "Pool điểm đã gộp không thể xóa trực tiếp. Hãy dùng tính năng trừ điểm (/adjust).",
     "This is a merged site credit pool. Cancelling invalidates its ENTIRE merged balance. Pass scope=\"entire_pool\" with a reason to wipe the whole pool, or use /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits/orders.": "Đây là pool điểm đã gộp. Hủy sẽ vô hiệu hóa TOÀN BỘ số dư đã gộp. Truyền scope=\"entire_pool\" kèm lý do để xóa cả pool, hoặc dùng /adjust để trừ một phần.",
-    "Merged credit pools cannot be deleted directly. Use POST /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits.": "Không thể xóa trực tiếp pool đã gộp. Hãy dùng /adjust để trừ điểm cụ thể."
+    "Merged credit pools cannot be deleted directly. Use POST /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits.": "Không thể xóa trực tiếp pool đã gộp. Hãy dùng /adjust để trừ điểm cụ thể.",
+    "Pool credits only decrease by actual usage or admin deduction. Monthly pool expires by cycle; annual/top-up validity extends on recharge.": "Điểm pool chỉ giảm khi tiêu hao thực tế hoặc quản trị viên trừ. Pool tháng hết hạn theo chu kỳ; pool năm/nạp kéo dài khi nạp hoặc gia hạn."
   }
 }

@@ -2529,6 +2529,7 @@
     "Total available": "Total disponible",
     "Site credit pools merge multiple purchases; hard-delete is disabled. Deduct quota via /api/apiduo/admin/site-pools/:id/adjust instead.": "Les réserves de crédits fusionnées ne peuvent pas être supprimées directement. Utilisez la déduction de crédits (/adjust).",
     "This is a merged site credit pool. Cancelling invalidates its ENTIRE merged balance. Pass scope=\"entire_pool\" with a reason to wipe the whole pool, or use /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits/orders.": "Ceci est une réserve fusionnée. L’annulation invalide TOUT le solde fusionné. Passez scope=\"entire_pool\" avec un motif pour vider toute la réserve, ou utilisez /adjust pour déduire des crédits précis.",
-    "Merged credit pools cannot be deleted directly. Use POST /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits.": "Les réserves fusionnées ne peuvent pas être supprimées directement. Utilisez /adjust pour déduire des crédits précis."
+    "Merged credit pools cannot be deleted directly. Use POST /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits.": "Les réserves fusionnées ne peuvent pas être supprimées directement. Utilisez /adjust pour déduire des crédits précis.",
+    "Pool credits only decrease by actual usage or admin deduction. Monthly pool expires by cycle; annual/top-up validity extends on recharge.": "Les crédits du pool ne diminuent que par consommation réelle ou déduction admin ; le mensuel expire au cycle, le annuel/la recharge prolongent à la recharge."
   }
 }

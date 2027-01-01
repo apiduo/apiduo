@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -192,3 +193,58 @@ func TestAdjustSitePoolQuotaSafetyAndIdempotency(t *testing.T) {
 
 func itoa(v int) string { return strconv.Itoa(v) }
 func int64PtrModel(v int64) *int64 { return &v }
+
+func TestAdjustSitePoolQuotaRoleChecks(t *testing.T) {
+	origRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	defer func() { common.RedisEnabled = origRedis }()
+	setupSitePoolGuardTestDB(t)
+	now := time.Now().Unix()
+
+	// Create target user role=1 and sub-pool
+	target := model.User{Username: "guard_target_u", Password: "x", AffCode: "grd_t_u_1", Role: 1, Status: common.UserStatusEnabled, AuthVersion: 1}
+	require.NoError(t, model.DB.Create(&target).Error)
+	peerAdmin := model.User{Username: "guard_peer_admin", Password: "x", AffCode: "grd_p_a_1", Role: 10, Status: common.UserStatusEnabled, AuthVersion: 1}
+	require.NoError(t, model.DB.Create(&peerAdmin).Error)
+
+	topSub := model.UserSubscription{
+		UserId: target.Id, PlanId: 72, SiteKey: "wb-role-test", EntitlementVersion: 1, QuotaPerCredit: 50000,
+		AmountTotal: 10000 * 50000, AmountUsed: 0, StartTime: now - 100, EndTime: now + 300*86400, Status: "active", CodingEnabled: true,
+	}
+	require.NoError(t, model.DB.Create(&topSub).Error)
+	require.NoError(t, model.DB.Create(&model.SiteSubscriptionPoolMeta{
+		UserSubscriptionId: topSub.Id, SiteKey: "wb-role-test", PoolKind: model.CreditPoolKindTopup, UpdatedAt: now,
+	}).Error)
+
+	peerSub := model.UserSubscription{
+		UserId: peerAdmin.Id, PlanId: 72, SiteKey: "wb-role-test", EntitlementVersion: 1, QuotaPerCredit: 50000,
+		AmountTotal: 10000 * 50000, AmountUsed: 0, StartTime: now - 100, EndTime: now + 300*86400, Status: "active", CodingEnabled: true,
+	}
+	require.NoError(t, model.DB.Create(&peerSub).Error)
+
+	// Test controller directly with role=10 acting on role=1 pool vs role=10 pool
+	w1 := httptest.NewRecorder()
+	c1, _ := gin.CreateTestContext(w1)
+	c1.Request = httptest.NewRequest(http.MethodPost, "/api/apiduo/admin/site-pools/x/adjust", bytes.NewBufferString(`{"deduct_credits":1000,"idempotency_key":"role-ok-1"}`))
+	c1.Request.Header.Set("Content-Type", "application/json")
+	c1.Params = gin.Params{{Key: "id", Value: itoa(topSub.Id)}}
+	c1.Set("id", 9999)
+	c1.Set("role", 10)
+	controller.AdminAdjustSitePoolQuota(c1)
+	require.Equal(t, http.StatusOK, w1.Code, "admin role=10 can deduct role=1 user's pool: %s", w1.Body.String())
+
+	w2 := httptest.NewRecorder()
+	c2, _ := gin.CreateTestContext(w2)
+	c2.Request = httptest.NewRequest(http.MethodPost, "/api/apiduo/admin/site-pools/x/adjust", bytes.NewBufferString(`{"deduct_credits":1000,"idempotency_key":"role-deny-1"}`))
+	c2.Request.Header.Set("Content-Type", "application/json")
+	c2.Params = gin.Params{{Key: "id", Value: itoa(peerSub.Id)}}
+	c2.Set("id", 8888)
+	c2.Set("role", 10) // same role as target peer admin
+	controller.AdminAdjustSitePoolQuota(c2)
+	assert.Contains(t, w2.Body.String(), `"success":false`, "admin role=10 must NOT deduct peer admin (role=10) pool: got %d %s", w2.Code, w2.Body.String())
+
+	// Verify amount_total unchanged on peer's pool
+	var reloaded model.UserSubscription
+	require.NoError(t, model.DB.First(&reloaded, peerSub.Id).Error)
+	assert.EqualValues(t, 10000*50000, reloaded.AmountTotal)
+}

@@ -108,10 +108,25 @@ func AdminRunSitePoolReminders(c *gin.Context) {
 	common.ApiSuccess(c, res)
 }
 
+func authorizeSitePoolTargetUser(c *gin.Context, subId int) (int, bool) {
+	var sub model.UserSubscription
+	if err := model.DB.Select("id", "user_id").First(&sub, subId).Error; err != nil {
+		common.ApiErrorT(c, "Subscription does not exist")
+		return 0, false
+	}
+	if !checkDomainTargetUserPermission(c, sub.UserId, c.Request.Method != "GET") {
+		return 0, false
+	}
+	return sub.UserId, true
+}
+
 // AdminSitePoolAdjustSummary returns safe deduction capacity for one site pool.
 // GET /api/apiduo/admin/site-pools/:id/summary (billing:read or session admin)
 func AdminSitePoolAdjustSummary(c *gin.Context) {
 	subId, _ := strconv.Atoi(c.Param("id"))
+	if _, ok := authorizeSitePoolTargetUser(c, subId); !ok {
+		return
+	}
 	sum, err := model.GetSitePoolAdjustSummary(subId)
 	if err != nil {
 		common.ApiError(c, err)
@@ -149,6 +164,9 @@ func AdminSitePoolAdjustSummary(c *gin.Context) {
 // POST /api/apiduo/admin/site-pools/:id/adjust
 func AdminAdjustSitePoolQuota(c *gin.Context) {
 	subId, _ := strconv.Atoi(c.Param("id"))
+	if _, ok := authorizeSitePoolTargetUser(c, subId); !ok {
+		return
+	}
 	var req struct {
 		DeductCredits   float64 `json:"deduct_credits"`
 		DeductQuota     int64   `json:"deduct_quota"`
@@ -213,6 +231,9 @@ func AdminAdjustSitePoolQuota(c *gin.Context) {
 // GET /api/apiduo/admin/site-pools/:id/adjustments
 func AdminListSitePoolAdjustments(c *gin.Context) {
 	subId, _ := strconv.Atoi(c.Param("id"))
+	if _, ok := authorizeSitePoolTargetUser(c, subId); !ok {
+		return
+	}
 	if err := model.EnsureSitePoolQuotaAdjustmentTable(); err != nil {
 		common.ApiError(c, err)
 		return

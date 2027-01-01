@@ -489,13 +489,15 @@ export function UserCodingSubscriptionCard(props: Props) {
           <Progress value={totalPct} aria-label={t('Plan total')} />
         )}
         <p className='text-muted-foreground text-[11px]'>
-          {sub.next_reset_time
-            ? t('Next periodic reset: {{time}}', {
-                time: formatTimestampToDate(sub.next_reset_time),
-              })
-            : t(
-                'This cap applies to the whole subscription period and does not auto-reset monthly (only rolling windows release capacity).'
-              )}
+          {isCreditPool
+            ? t('Pool credits only decrease by actual usage or admin deduction. Monthly pool expires by cycle; annual/top-up validity extends on recharge.')
+            : sub.next_reset_time
+              ? t('Next periodic reset: {{time}}', {
+                  time: formatTimestampToDate(sub.next_reset_time),
+                })
+              : t(
+                  'This cap applies to the whole subscription period and does not auto-reset monthly (only rolling windows release capacity).'
+                )}
         </p>
       </div>
 

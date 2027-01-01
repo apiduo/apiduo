@@ -2529,6 +2529,7 @@
     "Total available": "Всего доступно",
     "Site credit pools merge multiple purchases; hard-delete is disabled. Deduct quota via /api/apiduo/admin/site-pools/:id/adjust instead.": "Объединённые пулы кредитов нельзя удалять напрямую. Используйте списание кредитов (/adjust).",
     "This is a merged site credit pool. Cancelling invalidates its ENTIRE merged balance. Pass scope=\"entire_pool\" with a reason to wipe the whole pool, or use /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits/orders.": "Это объединённый пул сайта. Отмена аннулирует ВЕСЬ объединённый остаток. Передайте scope=\"entire_pool\" с причиной для полного сброса или используйте /adjust для частичного списания.",
-    "Merged credit pools cannot be deleted directly. Use POST /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits.": "Объединённые пулы нельзя удалить напрямую. Используйте /adjust для списания конкретных кредитов."
+    "Merged credit pools cannot be deleted directly. Use POST /api/apiduo/admin/site-pools/:id/adjust to deduct specific credits.": "Объединённые пулы нельзя удалить напрямую. Используйте /adjust для списания конкретных кредитов.",
+    "Pool credits only decrease by actual usage or admin deduction. Monthly pool expires by cycle; annual/top-up validity extends on recharge.": "Кредиты пула уменьшаются только от фактического расхода или списания админом; месячный истекает по циклу, годовой/пополнение продлеваются при пополнении."
   }
 }
