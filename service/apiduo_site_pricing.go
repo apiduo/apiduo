@@ -1,9 +1,11 @@
 package service
 
 import (
+	"errors"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/apiduo/codingplan"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -43,6 +45,9 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 	if relayInfo.TaskRelayInfo != nil || relayInfo.PriceData.UsePrice {
 		isTokenMetered = false
 	}
+	if relayInfo.TieredBillingSnapshot != nil && relayInfo.TieredBillingSnapshot.EstimatedBillingUnit == billingexpr.BillingUnitRequest {
+		isTokenMetered = false
+	}
 	if relayInfo.Request != nil {
 		if _, isImg := relayInfo.Request.(*dto.ImageRequest); isImg {
 			isTokenMetered = false
@@ -55,16 +60,45 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 	}
 
 	// Snapshot builder on a specific pool for the current model (using that pool's OWN frozen rates).
-	snapForPool := func(pool *model.UserSubscription) *billingexpr.BillingSnapshot {
-		if pool == nil || strings.TrimSpace(pool.CodingModelRates) == "" || len(pool.SubscriptionRates()) == 0 {
+	resolveTargetForPool := func(pool *model.UserSubscription) string {
+		if pool == nil {
+			return ""
+		}
+		rates := pool.SubscriptionRates()
+		names := []string{relayInfo.GetBillingModelName(), relayInfo.OriginModelName}
+		for _, name := range names {
+			if name == "" {
+				continue
+			}
+			// Exact TargetID match has highest precedence (same as BuildSiteCreditBillingSnapshot map lookup).
+			if r, ok := rates[name]; ok && r.TargetID != "" {
+				return r.TargetID
+			}
+		}
+		for _, name := range names {
+			if name == "" {
+				continue
+			}
+			for _, r := range rates {
+				if r.TargetID != "" && codingplan.MatchModel([]string{r.TargetID}, name) {
+					return r.TargetID
+				}
+				for _, alias := range r.AliasIDs {
+					if alias != "" && (alias == name || codingplan.MatchModel([]string{alias}, name)) {
+						return r.TargetID
+					}
+				}
+			}
+		}
+		return ""
+	}
+
+	snapForTarget := func(pool *model.UserSubscription, target string) *billingexpr.BillingSnapshot {
+		if pool == nil || target == "" || strings.TrimSpace(pool.CodingModelRates) == "" || len(pool.SubscriptionRates()) == 0 {
 			return nil
 		}
-		modelName := relayInfo.GetBillingModelName()
-		snap, bErr := model.BuildSiteCreditBillingSnapshot(pool, modelName, relayInfo.GetEstimatePromptTokens(), mult)
-		if (bErr != nil || snap == nil) && relayInfo.OriginModelName != "" && relayInfo.OriginModelName != modelName {
-			snap, bErr = model.BuildSiteCreditBillingSnapshot(pool, relayInfo.OriginModelName, relayInfo.GetEstimatePromptTokens(), mult)
-		}
-		if bErr != nil || snap == nil || snap.EstimatedBillingUnit == billingexpr.BillingUnitRequest {
+		snap, bErr := model.BuildSiteCreditBillingSnapshot(pool, target, relayInfo.GetEstimatePromptTokens(), mult)
+		if bErr != nil || snap == nil || snap.EstimatedBillingUnit != billingexpr.BillingUnitToken {
 			return nil
 		}
 		return snap
@@ -82,101 +116,145 @@ func ApplySiteCreditBillingForRequest(c *gin.Context, relayInfo *relaycommon.Rel
 	}
 
 	if !isTokenMetered {
-		// Per-call / per-image / async requests keep catalog pricing; only choose which pool pays.
+		// Per-call / per-image / async / fixed-price requests keep catalog pricing; pick the pool that can cover preConsumedQuota.
 		chosen := sub
 		if !isSeatBound && relayInfo.Billing == nil {
-			pools, ok := loadActivePersonalPools(relayInfo.UserId, sub.SiteKey)
-			if ok && len(pools) > 0 {
-				chosen = selectPoolByBalance(pools, 0, nil)
+			pools, qErr := loadActivePersonalPools(relayInfo.UserId, sub.SiteKey)
+			if qErr != nil {
+				return -1
 			}
+			if len(pools) > 0 {
+				ordered := orderPoolsByPriorityForPricing(pools)
+				if p := selectPoolByBalance(pools, preConsumedQuota, nil); p != nil {
+					chosen = p
+				} else if p2 := selectPoolByBalance(pools, 0, nil); p2 != nil {
+					chosen = p2
+				} else {
+					// All active pools have 0 remaining: pick highest-priority pool row so Gate reports QUOTA_EXHAUSTED.
+					chosen = &ordered[0]
+				}
+			}
+		}
+		if chosen == nil {
+			// Keep the original subscription row pointer (never a nil context value).
+			chosen = sub
 		}
 		applyChosenPoolContext(c, relayInfo, chosen, nil)
 		return preConsumedQuota
 	}
 
-	// Token-metered: if an existing BillingSession is already bound (channel retry), price with bound pool only.
+	// Token-metered: if an existing BillingSession is already bound (channel retry) or seat-bound, price with bound pool only.
 	if relayInfo.Billing != nil || isSeatBound {
-		chosen := sub
-		// Never trust a blended context object for pricing: load the real pool row by Id.
 		var realRow model.UserSubscription
-		err := model.DB.Where("id = ?", chosen.Id).First(&realRow).Error
-		if err != nil {
+		if err := model.DB.Where("id = ?", sub.Id).First(&realRow).Error; err != nil {
 			return -1
 		}
-		chosen = &realRow
-		snap := snapForPool(chosen)
+		target := resolveTargetForPool(&realRow)
+		snap := snapForTarget(&realRow, target)
 		if snap == nil {
 			return -1
 		}
-		applyChosenPoolContext(c, relayInfo, chosen, snap)
+		applyChosenPoolContext(c, relayInfo, &realRow, snap)
+		relayInfo.OriginModelName = target
+		relayInfo.BillingModelName = target
 		return snap.EstimatedQuotaAfterGroup
 	}
 
-	pools, ok := loadActivePersonalPools(relayInfo.UserId, sub.SiteKey)
-	if !ok {
+	pools, qErr := loadActivePersonalPools(relayInfo.UserId, sub.SiteKey)
+	if qErr != nil {
 		// Never fall back to a potentially blended context pool when DB lookup failed.
 		return -1
 	}
 	ordered := orderPoolsByPriorityForPricing(pools)
 
 	type candidate struct {
-		pool *model.UserSubscription
-		snap *billingexpr.BillingSnapshot
+		pool   *model.UserSubscription
+		target string
+		snap   *billingexpr.BillingSnapshot
 	}
-	var withCredit []candidate
+	var viable []candidate
 	for i := range ordered {
 		p := &ordered[i]
-		rem := p.AmountTotal - p.AmountUsed
-		if rem <= 0 {
-			continue
-		}
-		snap := snapForPool(p)
+		target := resolveTargetForPool(p)
+		snap := snapForTarget(p, target)
 		if snap == nil {
 			continue
 		}
-		withCredit = append(withCredit, candidate{pool: p, snap: snap})
+		// Check pool allowlist on resolved target as well as original name.
+		allows := model.SitePoolAllowsModelPublic(p, relayInfo.OriginModelName) || model.SitePoolAllowsModelPublic(p, target)
+		if !allows {
+			continue
+		}
+		viable = append(viable, candidate{pool: p, target: target, snap: snap})
 	}
 
 	var chosen *model.UserSubscription
 	var chosenSnap *billingexpr.BillingSnapshot
-	// Pass 1: highest-priority pool that can cover its own estimated cost AND allows the model.
-	for _, cand := range withCredit {
+	var chosenTarget string
+	// Pass 1: highest-priority pool with positive balance that covers its OWN estimated cost.
+	for _, cand := range viable {
 		rem := cand.pool.AmountTotal - cand.pool.AmountUsed
-		if rem >= int64(cand.snap.EstimatedQuotaAfterGroup) && model.SitePoolAllowsModelPublic(cand.pool, relayInfo.OriginModelName) {
-			chosen, chosenSnap = cand.pool, cand.snap
+		if rem > 0 && rem >= int64(cand.snap.EstimatedQuotaAfterGroup) {
+			chosen, chosenSnap, chosenTarget = cand.pool, cand.snap, cand.target
 			break
 		}
 	}
-	// Pass 2: if none fully covers, pick the highest-priority pool with positive balance that has a valid rate
-	// for this model (partial consumption from higher-priority pool first, consistent with prior rule).
+	// Pass 2: partial balance consumption from highest-priority viable pool (same as previous semantics).
 	if chosen == nil {
-		for _, cand := range withCredit {
-			if model.SitePoolAllowsModelPublic(cand.pool, relayInfo.OriginModelName) {
-				chosen, chosenSnap = cand.pool, cand.snap
+		for _, cand := range viable {
+			if cand.pool.AmountTotal-cand.pool.AmountUsed > 0 {
+				chosen, chosenSnap, chosenTarget = cand.pool, cand.snap, cand.target
 				break
 			}
 		}
 	}
 	if chosen == nil {
-		// No pool has a valid rate for this model: fail closed (400 ModelPriceError via preConsumedQuota < 0).
-		return -1
+		// Distinguish "model price missing" from "all pools exhausted":
+		// If this model's token rate exists on at least one active pool, keep a real pool row so Gate returns
+		// its native monthly/window quota-exhausted error code rather than ModelPriceError.
+		for i := range ordered {
+			p := &ordered[i]
+			target := resolveTargetForPool(p)
+			if snap := snapForTarget(p, target); snap != nil {
+				chosen, chosenTarget = p, target
+				break
+			}
+		}
+		if chosen == nil {
+			// No pool has a frozen rate for this model: fail closed with ModelPriceError (-1 -> 400).
+			return -1
+		}
 	}
+
 	applyChosenPoolContext(c, relayInfo, chosen, chosenSnap)
-	return chosenSnap.EstimatedQuotaAfterGroup
+	// Pin billing model identity to the exact resolved target so upstream & billing expression match 1:1.
+	if chosenTarget != "" {
+		relayInfo.OriginModelName = chosenTarget
+		relayInfo.BillingModelName = chosenTarget
+		if rawMap, ok := c.Get("token_model_mapping"); ok {
+			if m, ok := rawMap.(map[string]string); ok {
+				m[relayInfo.GetBillingModelName()] = chosenTarget
+			}
+		}
+	}
+	if chosenSnap != nil {
+		return chosenSnap.EstimatedQuotaAfterGroup
+	}
+	return preConsumedQuota
 }
 
-func loadActivePersonalPools(userId int, siteKey string) ([]model.UserSubscription, bool) {
+func loadActivePersonalPools(userId int, siteKey string) ([]model.UserSubscription, error) {
 	if model.DB == nil || userId <= 0 || strings.TrimSpace(siteKey) == "" {
-		return nil, false
+		return nil, errors.New("invalid site pool query parameters")
 	}
 	now := time.Now().Unix()
 	var pools []model.UserSubscription
 	if err := model.DB.Where("user_id = ? AND site_key = ? AND coding_enabled = ? AND status = ? AND end_time > ? AND coding_team_seats = 0",
 		userId, siteKey, true, "active", now).
 		Order("end_time asc, id asc").Find(&pools).Error; err != nil {
-		return nil, false
+		return nil, err
 	}
-	return pools, true
+	return pools, nil
 }
 
 func poolPriorityRank(kind string) int {

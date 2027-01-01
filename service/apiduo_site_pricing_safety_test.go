@@ -65,10 +65,20 @@ func TestSiteCreditBillingFailsClosedOnMissingOrWrongPoolRates(t *testing.T) {
 	c.Set(model.CodingPlanSubscriptionContextKey, &subPool)
 	info := &relaycommon.RelayInfo{UserId: 987655, OriginModelName: "m2", Request: &dto.GeneralOpenAIRequest{Model: "m2"}}
 	info.SetEstimatePromptTokens(1000)
-	// Subscription exhausted -> chosen switches to topup pool. Topup lacks m2 rate:
-	// must NOT reuse subPool's m2 rate, and must NOT fall back to catalog USD quota. Must return -1.
+	// Subscription A is the ONLY pool with m2 rate and its balance is 0; Topup B lacks m2 rate.
+	// Selector must NEVER borrow A's m2 rate to charge Topup B: chosen pool must remain A (Gate then reports quota exhausted on A).
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("id = ?", subPool.Id).Update("amount_used", subPool.AmountTotal).Error)
 	got := ApplySiteCreditBillingForRequest(c, info, 123456)
-	assert.Equal(t, -1, got, "missing rate on chosen pool must fail closed (-1 -> 400 ModelPriceError), never charge another pool's rate or catalog USD price")
+	cvA, _ := c.Get(model.CodingPlanSubscriptionContextKey)
+	assert.Equal(t, subPool.Id, cvA.(*model.UserSubscription).Id, "must never charge Topup pool B using Subscription pool A's frozen m2 rate")
+	assert.NotEqual(t, -1, got)
+
+	// Case 1b: all pools exhausted (balance == 0) -> return preConsumedQuota so Gate raises native quota-exhausted error (NOT ModelPriceError).
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("user_id = ?", 987655).Update("amount_used", 100_000_000).Error)
+	infoEx := &relaycommon.RelayInfo{UserId: 987655, OriginModelName: "m1", Request: &dto.GeneralOpenAIRequest{Model: "m1"}}
+	infoEx.SetEstimatePromptTokens(1000)
+	gotEx := ApplySiteCreditBillingForRequest(c, infoEx, 123456)
+	assert.NotEqual(t, -1, gotEx, "exhausted balance must not masquerade as ModelPriceError")
 
 	// Case 2: all pools lack coding_model_rates -> return -1 (fail closed), not catalog USD price.
 	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("user_id = ?", 987655).Update("coding_model_rates", "").Error)
