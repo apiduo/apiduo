@@ -28,6 +28,12 @@ vi.mock('../../api', async (importOriginal) => {
   return { ...actual, getCodingPlanLandingCatalog: vi.fn() }
 })
 
+const mockState = vi.hoisted(() => ({ user: null as unknown }))
+vi.mock('@/stores/auth-store', () => ({
+  useAuthStore: (selector: (s: { auth: { user: unknown } }) => unknown) =>
+    selector({ auth: { user: mockState.user } }),
+}))
+
 vi.mock('../../lib/site-context', () => ({
   useCurrentSiteContext: () => ({
     site_key: 'demo-credits',
@@ -88,6 +94,7 @@ describe('CreditsSiteLanding pool comparison', () => {
   })
 
   afterEach(() => {
+    mockState.user = null
     cleanup()
     vi.clearAllMocks()
   })
@@ -109,5 +116,30 @@ describe('CreditsSiteLanding pool comparison', () => {
     // Logo image rendered from brand.logo instead of text-only short code
     const logos = screen.getAllByAltText('示例积分站')
     expect(logos.some((el) => el.tagName === 'IMG')).toBe(true)
+  })
+
+  it('renders only ONE console entry when logged in, and Sign in + Get started when logged out', async () => {
+    const qc1 = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { unmount } = render(
+      <QueryClientProvider client={qc1}>
+        <CreditsSiteLanding />
+      </QueryClientProvider>
+    )
+    expect(screen.queryByTestId('nav-console-cta')).toBeNull()
+    expect(screen.getByTestId('nav-pricing-cta')).not.toBeNull()
+    unmount()
+
+    mockState.user = { id: 1, username: 'tester' }
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc2}>
+        <CreditsSiteLanding />
+      </QueryClientProvider>
+    )
+    const consoleBtn = screen.getByTestId('nav-console-cta')
+    expect(consoleBtn.getAttribute('href')).toContain('/console')
+    expect(screen.queryByTestId('nav-pricing-cta')).toBeNull()
+    const actions = document.querySelector('.wb-cs-actions')
+    expect(actions?.querySelectorAll('a').length).toBe(1)
   })
 })

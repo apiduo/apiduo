@@ -473,15 +473,31 @@ export function CreditsSiteLanding() {
             <a href='#quick-start'>{t('Quick start')}</a>
           </div>
           <div className='wb-cs-actions'>
-            <a
-              href={user ? ctaHref : `/sign-in?redirect=${encodeURIComponent(ctaHref)}`}
-              className='wb-cs-btn wb-cs-btn-sm'
-            >
-              {user ? t('Console') : t('Sign in')}
-            </a>
-            <a href={ctaHref} className='wb-cs-btn wb-cs-btn-sm wb-cs-btn-black'>
-              {t('Enter Console')} →
-            </a>
+            {user ? (
+              <a
+                href={ctaHref}
+                className='wb-cs-btn wb-cs-btn-sm wb-cs-btn-black'
+                data-testid='nav-console-cta'
+              >
+                {t('Console')} →
+              </a>
+            ) : (
+              <>
+                <a
+                  href={`/sign-in?redirect=${encodeURIComponent(ctaHref)}`}
+                  className='wb-cs-btn wb-cs-btn-sm'
+                >
+                  {t('Sign in')}
+                </a>
+                <a
+                  href='#pricing'
+                  className='wb-cs-btn wb-cs-btn-sm wb-cs-btn-black'
+                  data-testid='nav-pricing-cta'
+                >
+                  {t('Get started')} →
+                </a>
+              </>
+            )}
           </div>
         </div>
       </nav>
