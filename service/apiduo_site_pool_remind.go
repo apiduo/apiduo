@@ -276,6 +276,19 @@ func sendCombinedPoolRemindNotice(ctx context.Context, userId int, exps []sitePo
 	if !ok {
 		return false, false, counts
 	}
+	if !userHasReachableNotifyChannel(user, setting) {
+		// No reachable channel configured (e.g. phone-only user without email/webhook/bark/gotify):
+		// do NOT burn notification rate-limit quota or mark the reminder as delivered. Release latches
+		// so once the user binds an email or configures a channel they can still be reminded.
+		for _, e := range exps {
+			releasePoolExpiryClaim(e.item.Sub.Id, e.item.Sub.EndTime, e.days)
+		}
+		for _, l := range lbs {
+			_ = model.DB.WithContext(ctx).Model(&model.SiteSubscriptionPoolMeta{}).
+				Where("user_subscription_id = ?", l.Sub.Id).Update("low_balance_reminded", false).Error
+		}
+		return false, false, counts
+	}
 	lang := normalizePoolLang(setting.Language)
 	type line struct{ text string }
 	lines := []string{}
@@ -332,6 +345,31 @@ func sendCombinedPoolRemindNotice(ctx context.Context, userId int, exps []sitePo
 	}
 	counts[0], counts[1], counts[2] = c7, c1, cl
 	return true, true, counts
+}
+
+// userHasReachableNotifyChannel mirrors NotifyUser's channel routing without side effects,
+// so we never consume rate-limit budget or mark a reminder sent when NotifyUser would no-op.
+func userHasReachableNotifyChannel(user model.User, setting dto.UserSetting) bool {
+	notifyType := setting.NotifyType
+	if notifyType == "" {
+		notifyType = dto.NotifyTypeEmail
+	}
+	switch notifyType {
+	case dto.NotifyTypeEmail:
+		email := setting.NotificationEmail
+		if email == "" {
+			email = user.Email
+		}
+		return strings.TrimSpace(email) != ""
+	case dto.NotifyTypeWebhook:
+		return strings.TrimSpace(setting.WebhookUrl) != ""
+	case dto.NotifyTypeBark:
+		return strings.TrimSpace(setting.BarkUrl) != ""
+	case dto.NotifyTypeGotify:
+		return strings.TrimSpace(setting.GotifyUrl) != "" && strings.TrimSpace(setting.GotifyToken) != ""
+	default:
+		return false
+	}
 }
 
 func expsFirstSiteKey(exps []sitePoolExpiryClaim, lbs []model.PoolLowBalanceItem) string {

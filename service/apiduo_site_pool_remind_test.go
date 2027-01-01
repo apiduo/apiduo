@@ -48,7 +48,7 @@ func TestSitePoolExpiryAndLowBalanceReminders(t *testing.T) {
 		Email: "remind@example.test", AuthVersion: 1,
 	}
 	require.NoError(t, model.DB.Create(&user).Error)
-	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("setting", `{"language":"zh-CN"}`).Error)
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("setting", `{"language":"zh-CN","notify_type":"webhook","webhook_url":"https://example.test/hook"}`).Error)
 
 	defer func() {
 		model.DB.Where("user_subscription_id IN (SELECT id FROM user_subscriptions WHERE user_id = ?)", user.Id).Delete(&model.SiteSubscriptionPoolMeta{})
