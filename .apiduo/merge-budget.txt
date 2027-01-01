@@ -1917,3 +1917,12 @@ files	502
 blocks	2462
 added	28690
 deleted	8967
+# 2027-01-01 P0-f/P0-g/P0-e 安全对抗加固（基线 502/2462/28690/8967 -> 502/2466/28702/8971）：files +0 / blocks +4 / added +12 / deleted +4。
+# 上游文件改动仅 oauth/generic.go 与 oauth/oidc.go（各 +2 块、原 1 块 -> 3 块 <= 3、0 修改上游业务语义）：
+# 在 ExchangeToken 与 GetUserInfo 的 client.Do(req) 处改调 doProtectedOAuthHTTPRequest(&client, req)，补齐 token 交换与 userinfo 拉取阶段的 SSRF 与跨源 307 防泄密。
+# P0-f 信任锚二次验证（service/middleware/controller/router/前端 bridge 全在 OWN 新文件 + OWN layout 文件挂载，0 上游合并面）；
+# P0-g 未知 Key 单 IP 速率收紧与全局未知 Key 令牌桶在 OWN 文件 middleware/apiduo_security_ingress.go 内。
+files	502
+blocks	2466
+added	28702
+deleted	8971

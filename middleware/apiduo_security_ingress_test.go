@@ -229,3 +229,70 @@ func TestP0dStripTurnstileQueryParamBeforeLogging(t *testing.T) {
 	assert.Contains(t, observedQuery, "foo=bar")
 	assert.NotContains(t, w.Body.String(), "super-secret-cf-token")
 }
+
+func TestP0gGlobalUnknownKeyBudgetBlocksDistributedSprayWhileValidKeysPass(t *testing.T) {
+	db, mr := setupTokenGuardTestEnv(t)
+	defer mr.Close()
+	// Raise per-IP limits high to simulate many source IPs (distributed spray).
+	t.Setenv("APIDUO_TOKEN_FAIL_MAX_PER_IP", "100000")
+	t.Setenv("APIDUO_TOKEN_IP_RATE_MAX_PER_MIN", "100000")
+	t.Setenv("APIDUO_UNKNOWN_TOKEN_GLOBAL_PER_SEC", "25")
+
+	// Insert a real token and warm its cache.
+	require.NoError(t, db.Create(&model.Token{
+		UserId: 1, Key: "valid-hot-key-p0g", Name: "hot", Status: common.TokenStatusEnabled,
+		RemainQuota: 100000, CreatedTime: common.GetTimestamp(), AccessedTime: common.GetTimestamp(),
+	}).Error)
+	// Warm cache via readLiveToken
+	_, err := model.GetTokenByKey("valid-hot-key-p0g", false)
+	require.NoError(t, err)
+
+	tokenAuthCalled := 0
+	router := gin.New()
+	router.Use(SecurityIngressGuard())
+	router.GET("/v1/models", func(c *gin.Context) {
+		tokenAuthCalled++
+		if extractCandidateToken(c) == "valid-hot-key-p0g" {
+			c.JSON(http.StatusOK, gin.H{"ok": true})
+			return
+		}
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid"})
+	})
+
+	// 1. 20 distinct random keys from distinct IPs -> all pass global budget (<=25) -> reach TokenAuth stub (401).
+	for i := 0; i < 20; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+		req.RemoteAddr = fmt.Sprintf("198.51.100.%d:1000", i+1)
+		req.Header.Set("Authorization", fmt.Sprintf("Bearer sk-spray-random-%d", i))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	}
+	assert.Equal(t, 20, tokenAuthCalled)
+
+	// 2. Next 100 requests with NEW random keys from NEW IPs in the same second -> blocked globally with 429 Retry-After (no DB, no TokenAuth).
+	blocked := 0
+	for i := 20; i < 120; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+		req.RemoteAddr = fmt.Sprintf("203.0.113.%d:2000", i%250+1)
+		req.Header.Set("Authorization", fmt.Sprintf("Bearer sk-spray-random-%d", i))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code == http.StatusTooManyRequests {
+			blocked++
+			assert.NotEmpty(t, w.Header().Get("Retry-After"))
+		}
+	}
+	assert.Greater(t, blocked, 80, "global unknown-key budget must throttle distributed proxy spray")
+	assert.Equal(t, 25, tokenAuthCalled, "throttled requests must NOT reach TokenAuth / MySQL (total reaching TokenAuth capped at budget 25)")
+
+	// 3. Valid known token from ANY IP in the same second still returns 200 (not rate-limited).
+	for i := 0; i < 10; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+		req.RemoteAddr = fmt.Sprintf("203.0.113.%d:3000", i+1)
+		req.Header.Set("Authorization", "Bearer valid-hot-key-p0g")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusOK, w.Code, "warm valid key must never be throttled by unknown-key flood")
+	}
+}
