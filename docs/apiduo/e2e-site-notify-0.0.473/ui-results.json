@@ -1,0 +1,72 @@
+{
+  "total": 13,
+  "passed": 13,
+  "failed": 0,
+  "results": [
+    {
+      "name": "UI-1 Admin logs in via real web sign-in form",
+      "ok": true,
+      "detail": "https://apiduo.cn/dashboard/overview"
+    },
+    {
+      "name": "UI-2 /sites opens site editor and Notify tab renders",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "UI-3 UI Save persisted custom expiry_days=[5,2], low_balance=22 and param map (real PUT 200)",
+      "ok": true,
+      "detail": "{\"status\":200,\"days\":[5,2],\"low\":22,\"map\":{\"days\":\"remain_days\"},\"rev\":1}"
+    },
+    {
+      "name": "UI-4 SMS preview button returns mapped TemplateParam {\"remain_days\":...} without sending",
+      "ok": true,
+      "detail": "{ \"credentials_ready\": false, \"dry_run\": true, \"phone_masked\": \"138****8000\", \"provider\": \"\", \"template_id\": \"ST_E2E_UI_0470\", \"template_param\": \"{\\\"remain_days\\\":\\\"7\\\"}\" }"
+    },
+    {
+      "name": "UI-5 Stale form save gets HTTP 409 SITE_REVISION_CONFLICT (optimistic lock protects concurrent edits)",
+      "ok": true,
+      "detail": "lastPutStatus=409 code=SITE_REVISION_CONFLICT"
+    },
+    {
+      "name": "UI-6 After page refresh, notify tab shows latest server value (low_balance_percent=33)",
+      "ok": true,
+      "detail": "got=33"
+    },
+    {
+      "name": "UI-7 Turning off all 3 channel switches in UI and saving persists allow_sms/email/webhook = false",
+      "ok": true,
+      "detail": "{\"status\":200,\"s\":false,\"e\":false,\"w\":false}"
+    },
+    {
+      "name": "UI-8 Admin console pages emitted zero uncaught JS pageerror",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "UI-9 workbuddy console renders SitePoolBalanceOverview with 3 pool cards and ~61,000 total credits",
+      "ok": true,
+      "detail": "total=61,000"
+    },
+    {
+      "name": "UI-10 Expiring-soon amber banner displayed for subscription pool expiring in 6 days",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "UI-11 Clicking user reminder Switch calls PUT remind-pref and updates state persistently",
+      "ok": true,
+      "detail": "before=true after=false putCount=1 lastBody={\"remind_enabled\":false,\"site_key\":\"workbuddy\"}"
+    },
+    {
+      "name": "UI-12 Remind preference survives page reload and toggles back cleanly",
+      "ok": true,
+      "detail": "persistedAfterReload=false"
+    },
+    {
+      "name": "UI-13 User console pages emitted zero uncaught JS pageerror",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

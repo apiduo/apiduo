@@ -1,0 +1,12 @@
+{
+  "total": 1,
+  "passed": 0,
+  "failed": 1,
+  "results": [
+    {
+      "name": "Playwright runner exception",
+      "ok": false,
+      "detail": "page.waitForURL: Timeout 20000ms exceeded.\n=========================== logs ===========================\nwaiting for navigation until \"load\"\n============================================================\n    at /private/tmp/pw-apiduo-0470-e2e.mjs:64:14"
+    }
+  ]
+}
