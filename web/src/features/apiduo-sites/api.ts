@@ -84,6 +84,8 @@ export type SiteProfileDoc = {
 export type SiteProfileSummary = {
   id: number
   site_key: string
+  kind?: string
+  notify_only?: boolean
   enabled: boolean
   lock_revision: number
   live_version: number

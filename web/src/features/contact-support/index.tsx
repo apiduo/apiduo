@@ -41,7 +41,13 @@ export function ContactPage() {
         <Skeleton className='h-40 w-full' />
       </div>
     )
-  } else if (!data || !data.rolled_out || data.site_key !== 'main' || !data.enabled) {
+  } else if (
+    !data ||
+    !data.rolled_out ||
+    data.site_key !== 'main' ||
+    !data.enabled ||
+    !data.placements?.contact_page
+  ) {
     body = (
       <div className='mx-auto max-w-xl px-4 py-24 text-center'>
         <h1 className='text-2xl font-bold'>{t('Contact & support')}</h1>

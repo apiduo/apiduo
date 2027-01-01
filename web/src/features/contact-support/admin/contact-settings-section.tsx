@@ -232,26 +232,31 @@ export function ContactSettingsSection() {
       toast.error(t('Section title is required'))
       return
     }
-    let next = writeSectionToLayer(draft, sec.id, profileKey, scope, (cur) => ({
-      ...cur,
-      title: sec.title,
-      desc: sec.desc,
-      icon: sec.icon,
-      layout: sec.layout,
-      cols: sec.cols,
-      accent: sec.accent,
-      enabled: sec.enabled,
-    }))
-    if (isNew && scope.kind === 'site') {
-      if (next.sites?.main?.order && !next.sites.main.order.includes(sec.id)) {
-        // 放到最前面，方便运营刚建完第一眼看到
-        next = {
-          ...next,
-          sites: {
-            ...next.sites,
-            main: { ...next.sites.main, order: [sec.id, ...next.sites.main.order] },
-          },
-        }
+    let next = writeSectionToLayer(
+      draft,
+      sec.id,
+      profileKey,
+      scope,
+      (cur) => ({
+        ...cur,
+        title: sec.title,
+        desc: sec.desc,
+        icon: sec.icon,
+        layout: sec.layout,
+        cols: sec.cols,
+        accent: sec.accent,
+        enabled: sec.enabled,
+      }),
+      isNew ? sec : undefined
+    )
+    if (isNew && scope.kind === 'site' && next.sites?.main) {
+      const restOrder = (next.sites.main.order || []).filter((x) => x !== sec.id)
+      next = {
+        ...next,
+        sites: {
+          ...next.sites,
+          main: { ...next.sites.main, order: [sec.id, ...restOrder] },
+        },
       }
     }
     applyTree(next)

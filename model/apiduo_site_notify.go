@@ -318,6 +318,9 @@ func LoadSiteNotifyConfig(siteKey string) *SiteNotifyConfig {
 	if err := DB.Where("site_key = ?", siteKey).First(&row).Error; err == nil {
 		return normalizeLoadedSiteNotifyConfig(&row)
 	}
+	if IsTokenPlanNotifyScope(siteKey) {
+		return defaultGatewaySurfaceNotifyConfig(TokenPlanNotifySiteKey)
+	}
 	return defaultSiteNotifyConfig(siteKey)
 }
 
@@ -366,7 +369,12 @@ func SaveSiteNotifyConfig(siteKey string, patch SiteNotifyConfigPatch) (*PublicS
 		row := SiteNotifyConfig{}
 		err := lockForUpdate(tx).Where("site_key = ?", siteKey).First(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			row = *defaultSiteNotifyConfig(siteKey)
+			if IsTokenPlanNotifyScope(siteKey) {
+				siteKey = TokenPlanNotifySiteKey
+				row = *defaultGatewaySurfaceNotifyConfig(siteKey)
+			} else {
+				row = *defaultSiteNotifyConfig(siteKey)
+			}
 			row.CreatedAt = common.GetTimestamp()
 		} else if err != nil {
 			return err
@@ -750,7 +758,17 @@ func ListActiveSitePoolSiteKeys(ctx context.Context) ([]string, error) {
 	err := DB.WithContext(ctx).Model(&UserSubscription{}).
 		Where("site_key <> '' AND coding_enabled = ? AND status = ? AND end_time > ?", true, "active", now).
 		Distinct("site_key").Pluck("site_key", &siteKeys).Error
-	return siteKeys, err
+	if err != nil {
+		return siteKeys, err
+	}
+	// Include the Token Plan facade notification scope when legacy window subscriptions exist.
+	var winCnt int64
+	if cErr := DB.WithContext(ctx).Model(&UserSubscription{}).
+		Where("site_key = '' AND coding_enabled = ? AND status = ? AND end_time > ?", true, "active", now).
+		Limit(1).Count(&winCnt).Error; cErr == nil && winCnt > 0 {
+		siteKeys = append(siteKeys, TokenPlanNotifySiteKey)
+	}
+	return siteKeys, nil
 }
 
 // PreviewSitePoolRemindersForSite evaluates the exact same rules and masks as the reminder engine for ONE
