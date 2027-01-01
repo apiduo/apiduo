@@ -1860,16 +1860,10 @@ deleted	8963
 # 4) controller/subscription.go：套餐列表按 Host 过滤归属与禁余额购买；
 # 5) middleware/auth.go、service/billing.go、controller/plugin_read.go、web/src/lib/status-query.ts、web/src/stores/system-config-store.ts：sk-coding 严格别名映射、预扣前冻结积分计费快照、白名单按订阅归属与前端上下文同步。
 # 核心业务逻辑均位于新增 OWN 文件（model/apiduo_site_*.go、service/apiduo_site_*.go、controller/apiduo_site_*.go、web/src/features/apiduo-sites/ 等），不计入上游合并面。
-# 2026-12-31 P0-2 信任额度旁路隔离（files 496 -> 496，blocks 2452 -> 2452，added 28555 -> 28583 [+28]，deleted 8963 -> 8964 [+1]）：
-# 仅改上游遗留文件 service/billing_session.go（无新增标记块）：令牌腿预扣基准与 trusted 补扣分派 9 行、
-# Refund/Settle 终态互斥 3 行、令牌预扣提交未知证据（含 tokenAttempt 完整保证金目标）13 行、退款双腿金额记录 6 行；
-# 其余核心逻辑（tokenLegBaseQuota / reserveTrustedTokenOnly / 异常双腿 gap 金额 / Exhausted 状态原子恢复）
-# 均落在自有文件 service/apiduo_token_reserve.go、service/apiduo_ws_shutdown.go、model/apiduo_token_state.go，不计入上游合并面。
-# 2026-12-31 P0-2 R4 边界闭环（files 496 -> 496，blocks 2452 -> 2453 [+1]，added 28583 -> 28586 [+3 净增相对 28555 为 +31]，deleted 8963 -> 8964）：
-# 1) service/tiered_settle.go 原有 1 个 model-lifecycle 块，本次新增第 2 个块 token-hold-group-retry（累计 2 块 <=3 上限）：ratio 计费跨组重试时重算有限额令牌保证金（+5 added）。
-# 2) service/billing_session.go 既有块内 +3 净行：钱包/令牌预扣不等时的 WS 登记与行初始化、refund 双腿上报单行封装（删 14 旧行），reserve 统一分派。
-# 3) service/billing.go 既有 ws-settlement 块内 +6 净行：trusted 令牌保证金在 WS 预扣/结算结果中的双腿登记（调自有文件 helper）。
+# 2027-01-01 支付舍入一致性（P1，files/blocks/deleted 不变，added 28555 -> 28554 [-1]）：
+# getPayMoney 返回统一 RoundHalfUp 到分（复用紧邻既有 official-payment 块，扩展其 END 位置，不新增块；
+# 核心守卫 verifyOrderPaidMoney 收敛在自有文件 model/apiduo_payment_money_guard.go，上游 model/topup.go 净减 3 行）。
 files	496
-blocks	2453
-added	28586
-deleted	8964
+blocks	2452
+added	28554
+deleted	8963

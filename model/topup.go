@@ -264,9 +264,6 @@ func RechargeOfficial(tradeNo string, expectedProvider string, actualPaymentMeth
 	if expectedProvider != PaymentProviderAlipay && expectedProvider != PaymentProviderWechatPay {
 		return false, ErrPaymentMethodMismatch
 	}
-	if paidMoney.LessThanOrEqual(decimal.Zero) {
-		return false, ErrTopUpAmountMismatch
-	}
 
 	refCol := "`trade_no`"
 	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
@@ -289,8 +286,8 @@ func RechargeOfficial(tradeNo string, expectedProvider string, actualPaymentMeth
 		if topUp.Status != common.TopUpStatusPending {
 			return ErrTopUpStatusInvalid
 		}
-		if !paidMoney.Round(2).Equal(decimal.NewFromFloat(topUp.Money).Round(2)) {
-			return ErrTopUpAmountMismatch
+		if err := verifyOrderPaidMoney(topUp.Money, []decimal.Decimal{paidMoney}); err != nil {
+			return err
 		}
 		if actualPaymentMethod != "" && topUp.PaymentMethod != actualPaymentMethod {
 			topUp.PaymentMethod = actualPaymentMethod
