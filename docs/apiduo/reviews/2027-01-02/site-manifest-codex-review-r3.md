@@ -1,0 +1,4 @@
+VERDICT: FIX_REQUIRED
+
+- **中危 · 实例插件回退到全局插件的套餐和新手礼**。同一站点已有全局插件时，通过 `options.extraModules[siteId]` 覆盖它。若实例插件的 `getPlans()` 返回 `{}` 或未提供该方法，`GET /api/plans` 和 `POST /api/pay/order` 仍会读取全局插件的 SKU。若实例插件未提供 `signupGift` 且站点未声明静态礼，首次登录仍可能发放全局插件的礼。应从 `moduleFor(siteId)` 取插件配置，再直接回退到 `pricing` 的内置配置。[studioServer.mjs:154](/tmp/apiduo-studio-manifest/server/studioServer.mjs:154) · [studioServer.mjs:420](/tmp/apiduo-studio-manifest/server/studioServer.mjs:420) · [siteModules.mjs:47](/tmp/apiduo-studio-manifest/server/siteModules.mjs:47)
+- **中危 · 不可枚举的处理器通过启动校验，端点运行时不可用**。通过 `Object.defineProperty(apiHandlers, 'run', { value: fn })` 注册自有函数，再将 `/v1/run` 的 `handler` 配为 `run`。启动校验接受该函数，但运行时用 `Object.entries()` 注册处理器，跳过不可枚举属性，导致请求无法调用声明的处理器。启动校验与运行时应使用同一套注册条件。[启动校验](/tmp/apiduo-studio-manifest/server/studioServer.mjs:220) · [运行时注册](/tmp/apiduo-studio-manifest/server/studioServer.mjs:130)
