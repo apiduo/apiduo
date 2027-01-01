@@ -1,0 +1,46 @@
+# Codex 对抗审查第 6 轮原文（会话 01a2d2ab-5313-7f83-98cc-e3d07c3f5ac5，模型 gpt-6.2-sol，2027-01-02）
+
+**NO-GO。** 开闸 Proof 已闭环，但退款仍允许非幂等补发，争议冻结归属、受限 Key 授权顺序、部分结算释放和导入期初仍有相互冲突的执行合同。
+
+### 第 5 轮问题逐项核查
+
+| # | 项目 | 状态 | v6 证据 |
+|---|---|---|---|
+| 1 | 退款失败移交争议 | 未闭环 | C-1 拒绝 open 争议期间的新退款。C-4-2 已要求同事务移交 `locked_grants`、退役活动号、回到 `success` 并保留冻结。C-5 独立扫描且不发送现金退款，退款与争议终结段也已统一用 AND 解冻。剩余缺口在多争议的冻结归属、确认净额与修复任务的解冻条件。[§7.3-C](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:634) |
+| 2 | 退款发送与人工收口 | 未闭环 | 5 秒扫描、发送前 CAS 和持久提交意图已写入。多量纲、零金额、超授权均回滚 B 并另开事务终结，取消路由、Proof Context 和未知结果拒绝取消也已登记。C-3 仍允许非幂等渠道查无记录后补发，C-2 的清扫调用还违反全局锁序。[§7.3-C-2](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:654) · [§7.3-C-3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:672) · [§7.4](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:743) |
+| 3 | 开闸 Proof | 已闭环 | 两处统一为 `{site_key, cutover_proof_hash, expected_lock_revision}`。事务锁 `studio_sites` 和 `apiduo_site_profiles`，复核 revision、证明哈希及报告源哈希，再以同一证明哈希做 CAS，审计同事务提交。发布及回滚共用修订行。[§7.4](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:741) · [§10.2](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:879) |
+| 4 | 受限 Key 顺序 | 未闭环 | 未知 Host 404 和工作台 Coding 例外已落文。§6.2 同时保留池解析后才授权的旧调用，`/v1/models` 仍缺少明确的免余额路径。未知非空 scope 的拒绝在总表有写，正文缺少失败分支。模型层打标仅覆盖合格 API 站池，未规定通用调用绑定该站不合格池时也必须拒绝。[§3.3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:261) · [§6.2](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:507) |
+| 5 | 发布截止、清扫与文件 | 未闭环 | 全锁后取三库实时钟并严格 `< deadline`、占位行、读取白名单和锁内隔离 7 天均已写入。旧的提交时刻判据、全量 `reserved` 释放公式、物理枚举及资产写入方式仍与新合同冲突。[§4.2](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:326) · [§4.3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:346) · [§5.2–5.3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:439) |
+| 6 | 期初与三库布尔 | 未闭环 | §4.2 第 5 项、§9 第 16 行与 §12 的四元组和重放口径一致，Reserve 的 `>0` / `>=take`、退款锁定布尔绑定、`request_sha256` 和独立授权上限列均齐备。§10.2 仍把 `initial_grant` 写到 `studio_grants`，并称 `migrate_snapshot` 为期初流水。[§4.2](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:304) · [§9](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:805) · [§10.2](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:867) |
+| 7 | 旧配置验签与原生订阅双入口 | 未闭环 | 回调先用未受信单号只读定位，再选冻结配置验签并核对商户和金额。原生订阅双入口已按同一快照覆盖全部赠送目标站，履约先检查排序后的站点再锁订单。工作台回调的锁内重复通知分支仍只接受 `success`，下单落库段也漏列配置版本。[§5.1](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:400) · [§7.3-A/B](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:608) |
+| 8 | 密码入口与下载边界 | 未闭环 | 密码入口先查全局开关、验密码后查用户策略，MFA 消费前复核两项，`verify-login` 表行齐全。正文遗漏无 MFA 时的签发分支。下载子项已闭环，明确共用禁代理传输、版本化闭式地址分类和 `internal:` 精确 IP 加端口，禁止 CIDR。[§3.1](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:219) · [§4.3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:337) · [§7.2](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:574) |
+| 9 | Cookie、存量会话与索引文案 | 未闭环 | 存量会话口径已统一为新代码生效、旧签发停止后吊销当时全部活跃会话，179 仅为盘点值。物理索引名已统一为 `idx_so_active_refund_op`。Cookie 二选一已删除，但 §3.1 仍有旧窄 Path，与 §3.2 的 `Path=/` 冲突。[§3.1–3.2](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:233) · [§4.2](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:310) · [§10.3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:896) |
+
+### 剩余合同缺陷
+
+1. **P0 · 争议收口缺少唯一的冻结归属和净额规则。** 登记允许多个 open 争议项，失败移交却只写入未指定的「活动争议项」。登记写 `status`，收口用另一套未初始化的 `state` 做 CAS。在途登记还把 `channel_net_fen` 写成 0，且主动退款成功后会直接关争议，未核实渠道净额是否已全部抵扣。统一争议项状态机，在订单锁内持久化确认金额和唯一的 V 归属，按争议号幂等处理。若允许同单多个争议，必须明确独占分配和累计净额上限。按渠道确认净额扣除已退款部分后核销，多锁则释放。账本修复路径也必须在无活动退款、无 open 争议且无其他修复冻结时才解冻。争议登记正文的 Proof Context 同步加入 `channel_net_fen`。[C-4](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:686) · [C-5](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:702) · [§5.3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:482)
+
+2. **P0 · 非幂等退款恢复可能重复打款，人工确认也能跳过资金准备。** 查不到渠道记录时，首发仍可能在途或尚未对查询可见。删除「查无后补发」，非幂等渠道只有赢得首次发送 CAS 的执行者可以发起外部请求，恢复者只查询或人工对账。提交计数按活动操作初始化和判断，首发资格以 CAS 为准。成功终结当前还接受 `refund_freezing`，应要求事务 B 已持久化正数实退额、冻结明细和授权上限，并核对渠道或线下凭证后才进入成功终态。[C-3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:674) · [C-4](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:687)
+
+3. **P0 · 退款等待 H 的路径倒拿锁，修复入口缺少统一收口。** C-2 持有 grant 锁时调用需要先锁 batch 和 hold 的清扫，会与交付事务形成反向等待。发现过期 hold 后应退出 B，再由独立清扫事务按 `batch → hold → grants` 处理，随后重跑 B。对 `H>0` 且无活跃 allocation 的情况，C-2 依赖未在权限表登记的 Root 巡检，§5.3 却指定后台修复。应统一持久修复记录、证据与完成条件，并明确修复提交后活动退款如何恢复推进。[C-2](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:657) · [§5.3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:482)
+
+4. **P0 · 受限 Key 仍可能被提前拒绝，工作台例外也可能放过普通 Key。** 删除池解析后才执行统一闸的旧调用合同。对已登记 Host 上接受 Coding Key 的路径，先加载 Key，未知非空 scope 明确拒绝，受限 Key 先完成静态检查，再按动作分流。`GET /v1/models` 校验绑定归属及协议，直接返回模型交集。执行请求才解析余额并固定合格池。工作台 Host 因前缀放行到鉴权时，仍须拒绝不符合本站 API 白名单的 Key，避免普通 `scope_class=''` 直接走通用分支。`CreateCodingPlanToken` 对 API 站池必须二选一，合格则打标，不合格则拒绝，包括通用签发入口。[§3.3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:261) · [§6.2](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:507)
+
+5. **P0 · 发布与释放还存在两套执行公式。** §5.3 第 3 项仍以到点时是否已提交裁决，应统一以拿齐锁后的实时钟裁决，截止前获准的发布可在截止后提交。§5.2 第 2、3 步仍按原始 `reserved_i` 扣 H。已有捕获或释放时会多扣、失败或误减同 grant 的其他 hold。统一先算 `rem_i = reserved_i - captured_i - released_i`，每次 `capture_i + release_i = rem_i`，Release 取 `capture_i=0`。取消 SQL 的 `cancel_requested=0/1` 也应改布尔参数绑定，否则 PostgreSQL 路径无法照文执行。[§5.2](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:439) · [§5.3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:467)
+
+6. **P0 · B 类修复关闭了 hold，却未明确保全 allocation 证据。** §5.3 在无法核对时仍关 hold 并清零可归属的未结记录，随后才让 worker 核减 H、补平 allocation。应原样保留 hold 和 allocation，通过持久修复状态将其从常规扫描分流。确认实额后，在同一事务更新 H、allocation、流水及 hold 终态。验收应区分「常规扫描为空」与「修复项核销后异常计数归零」。[§5.3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:478) · [§8.3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:782)
+
+7. **P1 · 资产占位行与正式引用没有用同一判定。** 物理枚举漏掉 `quarantined`，§5.1 还要求最终事务插入资产，§4.3 则要求更新已提交的占位行。提交未知时，仅见资产行存在也不能证明该资产已发布。统一物理枚举与写序，提交回查核对该 `asset_id` 已正式发布且被本批次 `outputs_json` 引用。清理明确以占位行仍为 `quarantined`、无正式引用、文件超过 24 小时且批次已无发布资格为条件，持 batch 锁复查后隔离 7 天。[§4.2–4.3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:326) · [提交回查](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:357) · [§5.1](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:407)
+
+8. **P0 · 导入器的期初写法违反物理表和重放合同。** 将 §10.2(c) 的写库规则替换为「导入器在同一主库事务内锁定站点并校验 `cutover_mode='legacy_node'`、`write_gate='closed'`、`write_opened_at=0`，写入白名单 `studio_grants`，并为每条 grant 向 `studio_ledger_entries` 追加唯一 `ref_type='initial_grant'` 分录，`extra_json` 保存 `{t,u0,h0,v0}`。源历史流水另写 `entry_type='migrate_snapshot'`、`ref_type='migrate_audit'`，三列 delta 均为 0。」[§10.2(c)](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:867)
+
+9. **P1 · 支付回调的锁内判定会把已履约重试回成失败。** 首次只读查到 `pending` 后，另一请求可以先履约，退款也可以在本次锁单前推进。锁内和锁外应共用同一已履约判定，复核同一非空 `channel_trade_no` 及金额后均回 `"success"`。下单须从实际签名 client 同时冻结 `merchant_id` 和 `epay_config_version`，再向用户提供支付单。[§7.3-A/B](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:608)
+
+10. **P1 · 登录签发出口遗漏，Cookie 旧 Path 会影响浏览器接收。** 在 §3.1 明列无挑战时的本站签发分支，以及 MFA 通过后调用 `CompleteLoginVerification(..., "studio:"+siteKey)` 的签发出口。两条路径均经两项密码策略校验，只下发本站会话凭据。将 §3.1 旧 Path 句替换为「工作台 refresh Cookie 固定使用 `__Host-studio_refresh`、`Path=/`、`Secure`、`HttpOnly`、`SameSite=Strict`，省略 `Domain`。服务端只在工作台认证路由读取，清除时使用同名、同 Path 的过期 Cookie。」[§3.1](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:219)
+
+### 仅文案残留的替换句
+
+- §4.2 第 302–303 行的重复标题合并为「5. **`studio_ledger_entries`**（只追加，分录记录 `delta_available`、`delta_used`、`delta_revoked`）。」[§4.2](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:302)
+- §10.3 验收段的 `reserve_blocked=1` 换为「`reserve_blocked` 为 `true` 的 grant 不得被 Reserve 选中或更新，两个谓词均绑定布尔 `false`。」退款验收段对应句换为「退款失败且争议仍 open 时，`reserve_blocked` 保持 `true`。」这里的旧写法位于验收文字，Reserve 正文 SQL 已参数化。[§10.3](/tmp/apiduo-unify-arch/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md:902)
+
+本轮仅核查本地设计文本。`wc -l` 确认第 5 轮原文 73 行、v6 正文 961 行，随后用分段 `sed` 和 `rg -n` 逐项交叉核对。未执行实现或三库测试。
