@@ -188,6 +188,11 @@ func PoolKindsForUserSubscriptions(subs []UserSubscription) map[int]string {
 	// Batch-fetch plans for any missing metadata rows so backfill costs O(1) queries, not N.
 	planIds := []int{}
 	for _, s := range subs {
+		if strings.TrimSpace(s.SiteKey) == "" {
+			// Non-site (main platform) subscriptions do not participate in site pool typing.
+			out[s.Id] = ""
+			continue
+		}
 		if k, ok := known[s.Id]; ok {
 			out[s.Id] = k
 			continue
@@ -259,19 +264,27 @@ func PoolKindsForPlans(plans []SubscriptionPlan) map[int]string {
 	_ = ensureSitePoolTables()
 	ids := make([]int, 0, len(plans))
 	known := map[int]bool{}
+	siteSet := map[int]bool{}
 	for _, p := range plans {
+		if strings.TrimSpace(p.SiteKey) == "" {
+			// Main platform plans (site_key='') have no pool_kind.
+			out[p.Id] = ""
+			continue
+		}
 		ids = append(ids, p.Id)
+		siteSet[p.Id] = true
 	}
-	var rows []SitePlanPoolMeta
-	if err := DB.Where("plan_id IN ?", ids).Find(&rows).Error; err == nil {
-		for _, r := range rows {
-			outKind := NormalizeCreditPoolKind(r.PoolKind)
-			out[r.PlanId] = outKind
-			known[r.PlanId] = true
+	if len(ids) > 0 {
+		var rows []SitePlanPoolMeta
+		if err := DB.Where("plan_id IN ?", ids).Find(&rows).Error; err == nil {
+			for _, r := range rows {
+				out[r.PlanId] = NormalizeCreditPoolKind(r.PoolKind)
+				known[r.PlanId] = true
+			}
 		}
 	}
 	for _, p := range plans {
-		if !known[p.Id] {
+		if siteSet[p.Id] && !known[p.Id] {
 			out[p.Id] = poolKindFromDuration(p.DurationUnit)
 		}
 	}
