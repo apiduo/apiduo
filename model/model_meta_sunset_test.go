@@ -2,6 +2,7 @@ package model
 
 import (
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
@@ -40,6 +41,10 @@ func TestValidateCatalogFieldsSunsetDate(t *testing.T) {
 
 func TestModelCatalogExposesSunsetDate(t *testing.T) {
 	db := setupModelCatalogDB(t)
+	// Use dates relative to today so the test never crosses into lifecycle.StateRetired on wall-clock rollover.
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	releaseDate := day.AddDate(0, -6, 0).Format("2006-01-02")
+	sunsetDate := day.AddDate(0, 6, 0).Format("2006-01-02")
 	require.NoError(t, db.Create(&Channel{
 		Id:     1,
 		Type:   1,
@@ -54,16 +59,16 @@ func TestModelCatalogExposesSunsetDate(t *testing.T) {
 		ModelName:   "retiring-model",
 		NameRule:    NameRuleExact,
 		Status:      1,
-		ReleaseDate: "2026-01-01",
-		SunsetDate:  "2026-12-31",
+		ReleaseDate: releaseDate,
+		SunsetDate:  sunsetDate,
 	}).Error)
 
 	catalog, err := GetModelCatalog()
 	require.NoError(t, err)
 	entry := findCatalogEntry(catalog, "retiring-model")
 	require.NotNil(t, entry)
-	assert.Equal(t, "2026-12-31", entry.SunsetDate)
-	assert.Equal(t, "2026-01-01", entry.ReleaseDate)
+	assert.Equal(t, sunsetDate, entry.SunsetDate)
+	assert.Equal(t, releaseDate, entry.ReleaseDate)
 }
 
 func TestModelPatchSunsetDate(t *testing.T) {

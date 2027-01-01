@@ -61,6 +61,9 @@ func TestStudioProviderAgainstRealSQLiteLedger(t *testing.T) {
 	// 由于 getDB 写死了 mysql driver，这里直接测试 studioSiteDomainProvider 在真实表结构上的查询与计算逻辑（queryActivePools / FormatStudioUnitAmount / 池隔离）。
 	db, err := gorm.Open(sqlite.Open("file:studio_unit_test?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, db.Exec(`CREATE TABLE quota_grants (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		site_id TEXT NOT NULL, user_id INTEGER NOT NULL, grant_type TEXT NOT NULL,
@@ -141,6 +144,9 @@ func TestStudioCompensationIdempotencyAndValidationRules(t *testing.T) {
 func TestStudioExecuteActionRealSQLIdempotency(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:studio_idem_e2e?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, db.Exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, identity_realm TEXT, external_id TEXT)`).Error)
 	require.NoError(t, db.Exec(`CREATE TABLE quota_grants (
 		id INTEGER PRIMARY KEY AUTOINCREMENT, site_id TEXT NOT NULL, user_id INTEGER NOT NULL,

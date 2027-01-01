@@ -178,6 +178,10 @@ func TestCodingStringListEncodeDecode(t *testing.T) {
 func TestEnsureCodingPlanSchemaAddsMissingColumnsOnSQLite(t *testing.T) {
 	previousDB := DB
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	dbSql, err := db.DB()
+	require.NoError(t, err)
+	dbSql.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = dbSql.Close() })
 	require.NoError(t, err)
 	DB = db
 	t.Cleanup(func() { DB = previousDB })
@@ -212,6 +216,10 @@ func TestEnsureCodingPlanSchemaAddsMissingColumnsOnSQLite(t *testing.T) {
 func TestEnsureCodingPlanSchemaSkipsMissingTables(t *testing.T) {
 	previousDB := DB
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	dbSql, err := db.DB()
+	require.NoError(t, err)
+	dbSql.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = dbSql.Close() })
 	require.NoError(t, err)
 	DB = db
 	t.Cleanup(func() { DB = previousDB })

@@ -94,6 +94,9 @@ func TestBillingTargetUserAllowsWhenProbeFails(t *testing.T) {
 	t.Cleanup(func() {
 		model.DB, model.LOG_DB = previousDB, previousLogDB
 		common.RedisEnabled = previousRedis
+		if sqlDB, err := primary.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
 	})
 
 	recorder := httptest.NewRecorder()

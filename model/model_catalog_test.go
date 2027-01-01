@@ -19,13 +19,20 @@ func setupModelCatalogDB(t testing.TB) *gorm.DB {
 	previous := DB
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	// Bare ":memory:" gives each pooled connection its own private database; pin to one connection.
+	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&Ability{}, &Channel{}, &Model{}, &Vendor{}))
 	DB = db
 	// 目录是进程级缓存：换库必须清一次，否则上一个用例的结果会串进来。
 	invalidateModelCatalogCache()
+	RefreshPricing()
 	t.Cleanup(func() {
 		DB = previous
 		invalidateModelCatalogCache()
+		RefreshPricing()
+		_ = sqlDB.Close()
 	})
 	return db
 }

@@ -233,14 +233,72 @@ func DefaultPhoneAuthSettings() PhoneAuthSettings {
 }
 
 // SMSAntiAbuseSettings is loaded dynamically from common.OptionMap (owned by service/model refresh).
+const PhoneAuthOptionKey = "ApiduoPhoneAuthSettings"
+
 var (
-	phoneAuthSettingsMu sync.RWMutex
-	phoneAuthSettings   = DefaultPhoneAuthSettings()
+	phoneAuthSettingsMu  sync.RWMutex
+	phoneAuthSettings    = DefaultPhoneAuthSettings()
+	phoneAuthSettingsRaw = ""
 )
 
 func SetPhoneAuthSettings(s PhoneAuthSettings) {
 	phoneAuthSettingsMu.Lock()
 	phoneAuthSettings = s
+	phoneAuthSettingsRaw = OptionMapRawPhoneAuthSetting()
+	phoneAuthSettingsMu.Unlock()
+}
+
+func OptionMapRawPhoneAuthSetting() string {
+	OptionMapRWMutex.RLock()
+	raw := OptionMap[PhoneAuthOptionKey]
+	OptionMapRWMutex.RUnlock()
+	return raw
+}
+
+// SyncPhoneAuthSettingsFromOptions refreshes cached phone auth settings from OptionMap when changed.
+// It reads OptionMap under OptionMapRWMutex and never starts a background goroutine, so callers (and
+// tests that swap globals) never race with a detached poller.
+func SyncPhoneAuthSettingsFromOptions() {
+	raw := OptionMapRawPhoneAuthSetting()
+	phoneAuthSettingsMu.Lock()
+	defer phoneAuthSettingsMu.Unlock()
+	if raw == phoneAuthSettingsRaw {
+		return
+	}
+	applyPhoneAuthSettingsJSONLocked(raw)
+}
+
+func applyPhoneAuthSettingsJSONLocked(raw string) {
+	cfg := DefaultPhoneAuthSettings()
+	if strings.TrimSpace(raw) != "" {
+		_ = Unmarshal([]byte(raw), &cfg)
+	}
+	if cfg.ResendCooldownSeconds <= 0 {
+		cfg.ResendCooldownSeconds = 60
+	}
+	if cfg.DailyPerPhoneLimit <= 0 {
+		cfg.DailyPerPhoneLimit = 10
+	}
+	if cfg.DailyGlobalBudgetCount <= 0 {
+		cfg.DailyGlobalBudgetCount = 2000
+	}
+	if cfg.DormantDaysThreshold <= 0 {
+		cfg.DormantDaysThreshold = 90
+	}
+	if norm, err := NormalizeBlockedPhonePrefixes(cfg.BlockVirtualPrefixes); err == nil {
+		cfg.BlockVirtualPrefixes = norm
+	} else {
+		cfg.BlockVirtualPrefixes = nil
+	}
+	phoneAuthSettingsRaw = raw
+	phoneAuthSettings = cfg
+}
+
+// ReloadPhoneAuthSettingsFromOptions unconditionally reloads cached settings from OptionMap.
+func ReloadPhoneAuthSettingsFromOptions() {
+	raw := OptionMapRawPhoneAuthSetting()
+	phoneAuthSettingsMu.Lock()
+	applyPhoneAuthSettingsJSONLocked(raw)
 	phoneAuthSettingsMu.Unlock()
 }
 
@@ -253,6 +311,7 @@ func SetPhoneCredentialReadinessHook(fn func() (bool, bool)) {
 }
 
 func GetPhoneAuthSettings() PhoneAuthSettings {
+	SyncPhoneAuthSettingsFromOptions()
 	phoneAuthSettingsMu.RLock()
 	s := phoneAuthSettings
 	phoneAuthSettingsMu.RUnlock()
@@ -276,6 +335,7 @@ func GetPhoneAuthSettings() PhoneAuthSettings {
 // credential-readiness masking). Sandbox-enabled requests use this so sandbox mode
 // only opens modules on sandbox-allowed hosts, never globally on production domains.
 func GetPhoneAuthAdminSettings() PhoneAuthSettings {
+	SyncPhoneAuthSettingsFromOptions()
 	phoneAuthSettingsMu.RLock()
 	defer phoneAuthSettingsMu.RUnlock()
 	return phoneAuthSettings

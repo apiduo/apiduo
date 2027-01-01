@@ -830,6 +830,10 @@ func BenchmarkAdversarial_EnqueueOnly(b *testing.B) {
 // it exists to quantify the per-request DB write that the async writer removes.
 func BenchmarkAdversarial_SyncCreateSingle(b *testing.B) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	dbSql, err := db.DB()
+	require.NoError(b, err)
+	dbSql.SetMaxOpenConns(1)
+	b.Cleanup(func() { _ = dbSql.Close() })
 	if err != nil {
 		b.Fatal(err)
 	}

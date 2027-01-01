@@ -22,6 +22,9 @@ func TestBillingUserHasUsageProbesOneRow(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:billing-usage-probe?mode=memory&cache=shared"),
 		&gorm.Config{Logger: capture})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, db.AutoMigrate(&Log{}))
 	// 建表语句里也有 "logs"，清掉后再看真实查询。
 	capture.queries = nil

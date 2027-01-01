@@ -80,6 +80,16 @@ func runCodingPlanWorkers(ctx context.Context, progress *codingMaintenanceProgre
 		{codingPlanReservationReaperInterval, true, func() { runCodingPlanReservationReaperOnce(ctx, &cursor) }},
 		{5 * time.Second, false, func() { pruneCodingPlanGateCompensationsContext(ctx) }},
 		{5 * time.Second, false, func() { pruneSubscriptionPreConsumeRecords(ctx) }},
+		{60 * time.Second, false, func() {
+			batch, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			if _, err := model.PruneOrphanCodingPlanGateCompensationsContext(batch, 300, 500); err != nil && batch.Err() == nil {
+				common.SysLog(common.LogText("Coding Plan orphan gate compensation cleanup failed: %s", err.Error()))
+			}
+			if _, err := model.PruneCodingPlanGateRebuildOpsContext(batch, model.CodingGateRebuildOpRetentionSeconds, 500); err != nil && batch.Err() == nil {
+				common.SysLog(common.LogText("Coding Plan gate rebuild operation cleanup failed: %s", err.Error()))
+			}
+		}},
 		{5 * time.Second, false, func() {
 			if n, err := scan.Run(ctx, 4*time.Second); err != nil {
 				common.SysLog(common.LogText("Coding Plan archive failed: %s", err.Error()))

@@ -175,6 +175,14 @@ var (
 	localChannelKeyReservations = make(map[int]map[string]localChannelKeyReservation)
 )
 
+// ResetLocalChannelKeyQuota clears in-memory channel key view reservations (used by tests that
+// recreate user IDs across runs so a previous run's local window never leaks into the next).
+func ResetLocalChannelKeyQuota() {
+	localChannelKeyMu.Lock()
+	localChannelKeyReservations = make(map[int]map[string]localChannelKeyReservation)
+	localChannelKeyMu.Unlock()
+}
+
 func pruneLocalChannelKeyReservations(entries map[string]localChannelKeyReservation, cutoffMs int64) {
 	for token, r := range entries {
 		if r.atMs <= cutoffMs {

@@ -16,6 +16,16 @@ func setupSiteTestDB(t *testing.T) {
 	t.Helper()
 	truncateTables(t)
 	require.NoError(t, EnsureSiteProfileSchema())
+	// Global TestMain SQLite persists across -count runs and truncateTables does not cover site tables.
+	cleanSiteTables := func() {
+		for _, m := range []any{&SiteProfile{}, &SiteProfileRevision{}, &SitePlanPoolMeta{}, &SiteSubscriptionPoolMeta{}} {
+			if DB.Migrator().HasTable(m) {
+				_ = DB.Unscoped().Where("1 = 1").Delete(m).Error
+			}
+		}
+	}
+	cleanSiteTables()
+	t.Cleanup(cleanSiteTables)
 	siteDraftMu.Lock()
 	siteSnapshotPtr.Store(emptySiteSnapshot())
 	siteDraftMu.Unlock()

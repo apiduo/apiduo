@@ -287,41 +287,8 @@ func writeAuthFlowSuccess(c *gin.Context, data any) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 func refreshPhoneAuthSettings() {
-	common.OptionMapRWMutex.RLock()
-	raw := common.OptionMap[apiduoPhoneOptionKey]
-	common.OptionMapRWMutex.RUnlock()
-	cfg := common.DefaultPhoneAuthSettings()
-	if strings.TrimSpace(raw) != "" {
-		_ = common.Unmarshal([]byte(raw), &cfg)
-	}
-	if cfg.ResendCooldownSeconds <= 0 {
-		cfg.ResendCooldownSeconds = 60
-	}
-	if cfg.DailyPerPhoneLimit <= 0 {
-		cfg.DailyPerPhoneLimit = 10
-	}
-	if cfg.DailyGlobalBudgetCount <= 0 {
-		cfg.DailyGlobalBudgetCount = 2000
-	}
-	if cfg.DormantDaysThreshold <= 0 {
-		cfg.DormantDaysThreshold = phoneDormantDaysDef
-	}
-	if norm, err := common.NormalizeBlockedPhonePrefixes(cfg.BlockVirtualPrefixes); err == nil {
-		cfg.BlockVirtualPrefixes = norm
-	} else {
-		cfg.BlockVirtualPrefixes = nil
-	}
-	common.SetPhoneAuthSettings(cfg)
-}
-
-func init() {
-	// Refresh from OptionMap after model.InitOptionMap runs.
-	go func() {
-		for {
-			refreshPhoneAuthSettings()
-			time.Sleep(30 * time.Second)
-		}
-	}()
+	// Reload synchronously from OptionMap without any detached background poller reading globals.
+	common.ReloadPhoneAuthSettingsFromOptions()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

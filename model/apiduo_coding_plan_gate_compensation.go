@@ -20,6 +20,13 @@ const (
 	gateFailedAdmission    = "failed_admission"
 
 	codingBucketSum = "COALESCE(SUM(CASE WHEN status='reserved' AND reserved_quota>0 THEN reserved_quota WHEN status='settled' AND settled_quota>0 THEN settled_quota ELSE 0 END),0)"
+
+	// P2-1 retry escalation thresholds. Window-sync rows escalate to authoritative SQL rebuild rather
+	// than marking resolved_at; non-window idempotent cleanups slow down to hourly retries, never dropped.
+	codingWindowCompensationEscalateAttempts       = 8
+	codingWindowCompensationEscalateBackoffSeconds = 60
+	codingNonWindowCompensationSlowAttempts        = 16
+	codingNonWindowCompensationSlowRetrySeconds    = 3600
 )
 
 type CodingPlanGateCompensation struct {
@@ -219,6 +226,7 @@ func flushCodingGateEvents(query *gorm.DB) error {
 
 func (stats *CodingGateFlushStats) flush(ctx context.Context, events []CodingPlanGateCompensation) error {
 	var first error
+	var escalations []int
 	for _, event := range events {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(first, err)
@@ -254,10 +262,28 @@ func (stats *CodingGateFlushStats) flush(ctx context.Context, events []CodingPla
 				first = err
 			}
 			backoff := [...]int64{5, 15, 60, 300}
+			next := backoff[min(event.Attempts, len(backoff)-1)]
+			escalateRecovery := false
+			if event.Kind == gateSyncWindow || event.Kind == gateReleaseAll {
+				if event.Attempts+1 >= codingWindowCompensationEscalateAttempts {
+					// P2-1: Repeatedly failing window sync escalates to authoritative SQL rebuild rather
+					// than spinning forever. Row stays unresolved (resolved_at=0) and converges via
+					// idempotent replay once rebuild aligns Redis windows and :applied with SQL.
+					next = codingWindowCompensationEscalateBackoffSeconds
+					escalateRecovery = true
+				}
+			} else if event.Attempts+1 >= codingNonWindowCompensationSlowAttempts {
+				// Non-window idempotent cleanups are never dropped (resolved_at stays 0); after repeated
+				// failures they drop to hourly retries so poison rows stop hogging the retry budget.
+				next = codingNonWindowCompensationSlowRetrySeconds
+			}
 			message := []rune(err.Error())
 			updates["resolved_at"] = 0
 			updates["last_error"] = string(message[:min(len(message), 255)])
-			updates["next_retry_at"] = now + backoff[min(event.Attempts, len(backoff)-1)]
+			updates["next_retry_at"] = now + next
+			if escalateRecovery {
+				escalations = append(escalations, event.UserSubscriptionId)
+			}
 		}
 		ack := DB.WithContext(ctx).Model(&CodingPlanGateCompensation{}).Where("id = ? AND attempts = ? AND resolved_at = 0", event.Id, event.Attempts+1).Updates(updates)
 		if ack.Error != nil && first == nil {
@@ -276,7 +302,29 @@ func (stats *CodingGateFlushStats) flush(ctx context.Context, events []CodingPla
 			stats.Resolved++
 		}
 	}
+	for _, sid := range uniqueInts(escalations) {
+		if markErr := DB.WithContext(ctx).Model(&UserSubscription{}).
+			Where("id = ? AND coding_enabled = ? AND coding_gate_recovery = ?", sid, true, false).
+			UpdateColumn("coding_gate_recovery", true).Error; markErr != nil && ctx.Err() == nil {
+			common.SysLog(common.LogText("Coding Plan window compensation escalation mark failed subscription=%d: %s", sid, markErr.Error()))
+		}
+	}
 	return first
+}
+
+func uniqueInts(vals []int) []int {
+	if len(vals) == 0 {
+		return nil
+	}
+	seen := make(map[int]struct{}, len(vals))
+	out := make([]int, 0, len(vals))
+	for _, v := range vals {
+		if _, ok := seen[v]; !ok {
+			seen[v] = struct{}{}
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 var errCodingGateOrderSkipped = errors.New("SKIPPED_ORDER")

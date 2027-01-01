@@ -238,6 +238,10 @@ func TestApiduoAsyncModelLookupsFallBackToDatabase(t *testing.T) {
 	})
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	dbSql, err := db.DB()
+	require.NoError(t, err)
+	dbSql.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = dbSql.Close() })
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&Channel{}))
 	DB = db

@@ -216,6 +216,9 @@ func TestDomainValidationErrorCarriesCommonMessage(t *testing.T) {
 func TestWalletDomainSummarySplitsUsedQuota(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, db.AutoMigrate(&User{}, &UserSubscription{}))
 
 	prevDB := DB
