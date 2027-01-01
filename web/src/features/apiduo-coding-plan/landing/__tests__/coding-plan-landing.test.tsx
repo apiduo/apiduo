@@ -122,7 +122,10 @@ describe('CodingPlanLanding', () => {
     expect(await screen.findByText('Pro')).toBeVisible()
     expect(
       screen.getAllByRole('link', { name: 'Subscribe Now' })[0]
-    ).toHaveAttribute('href', '/sign-in?redirect=%2Fconsole')
+    ).toHaveAttribute(
+      'href',
+      `/sign-in?redirect=${encodeURIComponent('/console?plan=1')}`
+    )
   })
 
   it('captures a normalized code once and keeps unrelated attribution and the fragment', async () => {
@@ -273,7 +276,7 @@ describe('CodingPlanLanding', () => {
     }
     expect(banner?.querySelector('.cpl-team-cta a')).toHaveAttribute(
       'href',
-      '/sign-in?redirect=%2Fcoding-plan%2Fconsole'
+      `/sign-in?redirect=${encodeURIComponent('/coding-plan/console?plan=3')}`
     )
 
     const grid = banner?.parentElement as HTMLElement
@@ -388,11 +391,11 @@ describe('CodingPlanLanding', () => {
     expect(screen.getAllByText(/Monthly quota/).length).toBeGreaterThan(0)
     expect(screen.getByText('Most popular')).toBeInTheDocument()
 
-    // full 门面未登录：CTA 进登录页并回跳 /coding-plan/console。
+    // full 门面未登录：套餐卡 CTA 进登录页并回跳 /coding-plan/console?plan=<id> 直达购买弹窗。
     const links = screen.getAllByRole('link', { name: 'Subscribe Now' })
     expect(links[0]).toHaveAttribute(
       'href',
-      '/sign-in?redirect=%2Fcoding-plan%2Fconsole'
+      `/sign-in?redirect=${encodeURIComponent('/coding-plan/console?plan=1')}`
     )
   })
 
@@ -414,7 +417,10 @@ describe('CodingPlanLanding', () => {
       screen.getByText('https://coding.example.com/v1')
     ).toBeInTheDocument()
     const links = screen.getAllByRole('link', { name: 'Subscribe Now' })
-    expect(links[0]).toHaveAttribute('href', '/sign-in?redirect=%2Fconsole')
+    expect(links[0]).toHaveAttribute(
+      'href',
+      `/sign-in?redirect=${encodeURIComponent('/console?plan=1')}`
+    )
   })
 
   it('renders prices and quotas in the standalone display currency override', async () => {

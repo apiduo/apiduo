@@ -195,6 +195,10 @@ export function CreditsSiteLanding() {
   }
 
   const ctaHref = codingPlanPath(surface, 'console')
+  const importConsolePath = `${ctaHref}?import=workbuddy`
+  const importHref = user
+    ? importConsolePath
+    : `/sign-in?redirect=${encodeURIComponent(importConsolePath)}`
   const modelsFiltered = effectiveModels.filter((m) => {
     if (modelFilter === 'all') return true
     if (modelFilter === 'flash') return m.multiple <= 0.2
@@ -775,7 +779,7 @@ export function CreditsSiteLanding() {
                     <p>{activeOnb.summary}</p>
                   </div>
                   <div style={{ display: 'flex', gap: 10 }}>
-                    <a href={ctaHref} className='wb-cs-btn wb-cs-btn-black'>
+                    <a href={importHref} className='wb-cs-btn wb-cs-btn-black'>
                       <Rocket size={15} /> {t('One-click import WorkBuddy')}
                     </a>
                   </div>

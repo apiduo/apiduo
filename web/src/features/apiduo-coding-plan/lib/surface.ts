@@ -123,3 +123,20 @@ export function isCodingSurfacePathAllowed(pathname: string): boolean {
     path.startsWith(prefix)
   )
 }
+
+/** 套餐卡 CTA 链接：直达控制台对应套餐购买弹窗，未登录把 plan 参数透传进 redirect。 */
+export function planCheckoutHref(ctaHref: string, planId: number): string {
+  if (ctaHref.startsWith('/sign-in')) {
+    const [base, query] = ctaHref.split('?')
+    const params = new URLSearchParams(query || '')
+    const redirectTo = params.get('redirect') || '/console'
+    const sep = redirectTo.includes('?') ? '&' : '?'
+    params.set('redirect', `${redirectTo}${sep}plan=${planId}`)
+    return `${base}?${params.toString()}`
+  }
+  const [base, hash] = ctaHref.split('#')
+  const [path, query] = base.split('?')
+  const params = new URLSearchParams(query || '')
+  params.set('plan', String(planId))
+  return `${path}?${params.toString()}${hash ? `#${hash}` : ''}`
+}

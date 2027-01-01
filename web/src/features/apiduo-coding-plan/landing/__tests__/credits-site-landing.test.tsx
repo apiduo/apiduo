@@ -53,7 +53,14 @@ vi.mock('../../lib/site-context', () => ({
     hero: {},
     plan_ids: [1, 2, 3],
     models: [],
-    onboarding: [],
+    onboarding: [
+      {
+        kind: 'deeplink',
+        target: 'workbuddy',
+        title: '一键导入 WorkBuddy',
+        summary: '一键导入到本机',
+      },
+    ],
   }),
 }))
 
@@ -89,8 +96,45 @@ describe('CreditsSiteLanding pool comparison', () => {
       enabled: true,
       display_name: '示例积分站',
       currency: 'CNY',
-      plans: [plan(1, 'subscription', 29), plan(2, 'yearly', 290), plan(3, 'topup', 19.9)],
+      plans: [
+        plan(1, 'subscription', 29),
+        plan(2, 'yearly', 290),
+        plan(3, 'topup', 19.9),
+      ],
     } as never)
+  })
+
+  it('一键导入按钮直达控制台带 ?import=workbuddy（未登录带 redirect 回跳）', async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={qc}>
+        <CreditsSiteLanding />
+      </QueryClientProvider>
+    )
+    const btn = await screen.findByRole('link', {
+      name: /One-click import WorkBuddy/,
+    })
+    expect(btn).toHaveAttribute(
+      'href',
+      expect.stringContaining('import%3Dworkbuddy')
+    )
+    mockState.user = { id: 1, username: 'u1', role: 1 }
+    cleanup()
+    render(
+      <QueryClientProvider client={qc}>
+        <CreditsSiteLanding />
+      </QueryClientProvider>
+    )
+    const btn2 = await screen.findByRole('link', {
+      name: /One-click import WorkBuddy/,
+    })
+    expect(btn2).toHaveAttribute(
+      'href',
+      expect.stringContaining('?import=workbuddy')
+    )
+    expect(btn2.getAttribute('href')).not.toContain('sign-in')
   })
 
   afterEach(() => {
@@ -100,7 +144,9 @@ describe('CreditsSiteLanding pool comparison', () => {
   })
 
   it('renders three independent pool cards (monthly, annual, top-up) and renders brand logo image', async () => {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
     render(
       <QueryClientProvider client={qc}>
         <CreditsSiteLanding />
@@ -109,7 +155,9 @@ describe('CreditsSiteLanding pool comparison', () => {
 
     const wrap = await screen.findByTestId('landing-pool-compare')
     expect(wrap).toBeInTheDocument()
-    expect(screen.getByTestId('pool-compare-card-subscription')).toBeInTheDocument()
+    expect(
+      screen.getByTestId('pool-compare-card-subscription')
+    ).toBeInTheDocument()
     expect(screen.getByTestId('pool-compare-card-yearly')).toBeInTheDocument()
     expect(screen.getByTestId('pool-compare-card-topup')).toBeInTheDocument()
 
@@ -119,7 +167,9 @@ describe('CreditsSiteLanding pool comparison', () => {
   })
 
   it('renders only ONE console entry when logged in, and Sign in + Get started when logged out', async () => {
-    const qc1 = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const qc1 = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
     const { unmount } = render(
       <QueryClientProvider client={qc1}>
         <CreditsSiteLanding />
@@ -130,7 +180,9 @@ describe('CreditsSiteLanding pool comparison', () => {
     unmount()
 
     mockState.user = { id: 1, username: 'tester' }
-    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const qc2 = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
     render(
       <QueryClientProvider client={qc2}>
         <CreditsSiteLanding />

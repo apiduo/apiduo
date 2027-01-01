@@ -52,17 +52,17 @@ import {
   useCodingPlanTab,
   type CodingPlanTab,
 } from '../lib/console-tab'
-import { useCodingPlanDisplayName } from '../lib/display-name'
-import { invalidateCodingPlanReaderQueries } from '../lib/invalidate-readers'
-import { useInviteCapture } from '../lib/invite-capture'
 import {
   findActivePoolOfKind,
   resolveSitePoolKind,
   sitePoolKindLabel,
 } from '../lib/credit-pools'
+import { useCodingPlanDisplayName } from '../lib/display-name'
+import { invalidateCodingPlanReaderQueries } from '../lib/invalidate-readers'
+import { useInviteCapture } from '../lib/invite-capture'
 import { resolveCodingPlanPurchaseContext } from '../lib/plan-relation'
-import { useCodingSurface } from '../lib/surface'
 import { useCurrentSiteContext } from '../lib/site-context'
+import { useCodingSurface } from '../lib/surface'
 import type {
   CodingPlanCurrentSubscription,
   CodingPlanPublicView,
@@ -77,12 +77,12 @@ import {
   CodingPlanShowcase,
 } from './coding-plan-overview'
 import { CodingPlanPlansSection } from './coding-plan-plans'
-import { SitePoolBalanceOverview } from './site-pool-balance-overview'
 import { CodingPlanPurchaseDialog } from './coding-plan-purchase-dialog'
-import { CreditsWorkBuddyImport } from './credits-workbuddy-import'
 import { CodingPlanTeamPage } from './coding-plan-team-page'
 import { CodingPlanTokensCard } from './coding-plan-tokens-card'
 import { CodingPlanUsagePage } from './coding-plan-usage-page'
+import { CreditsWorkBuddyImport } from './credits-workbuddy-import'
+import { SitePoolBalanceOverview } from './site-pool-balance-overview'
 
 const TAB_ICONS: Record<CodingPlanTab, LucideIcon> = {
   overview: LayoutDashboard,
@@ -186,6 +186,60 @@ export function CodingPlanConsole() {
     invalidateCodingPlanReaderQueries(queryClient)
   }
 
+  // 落地页直达购买：?plan=<id> 自动打开对应套餐购买弹窗；?import=workbuddy 高亮并滚动到一键导入卡片。
+  // 安全约束：import 参数只定位高亮卡片，不自动调用 handleImport（创建专属 Key 必须由用户点击按钮确认）。
+  const [importHighlight, setImportHighlight] = useState(false)
+  const handledDeepLinkRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const planParam = params.get('plan')
+    const importParam = params.get('import')
+    if (!planParam && !importParam) return
+    const deeplinkKey = `${window.location.pathname}?${params.toString()}`
+    if (handledDeepLinkRef.current === deeplinkKey) return
+    if (planParam && catalogQuery.isLoading && !catalogQuery.data) return
+    handledDeepLinkRef.current = deeplinkKey
+
+    const timers: number[] = []
+    if (importParam === 'workbuddy') {
+      timers.push(window.setTimeout(() => setImportHighlight(true), 0))
+      timers.push(
+        window.setTimeout(() => {
+          document
+            .querySelector('[data-testid="credits-wb-import-card"]')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }, 320)
+      )
+    }
+    if (planParam) {
+      const targetPlan = (catalogQuery.data?.plans ?? []).find(
+        (p) => String(p.id) === planParam
+      )
+      timers.push(
+        window.setTimeout(() => {
+          if (targetPlan) setPurchasePlan(targetPlan)
+        }, 0)
+      )
+    }
+
+    params.delete('import')
+    params.delete('plan')
+    const q = params.toString()
+    window.history.replaceState(
+      {},
+      '',
+      `${window.location.pathname}${q ? `?${q}` : ''}`
+    )
+    return () => timers.forEach((id) => window.clearTimeout(id))
+  }, [catalogQuery.data, catalogQuery.isLoading])
+
+  useEffect(() => {
+    if (!importHighlight) return
+    const timer = window.setTimeout(() => setImportHighlight(false), 3200)
+    return () => window.clearTimeout(timer)
+  }, [importHighlight])
+
   const resetMutation = useMutation({
     mutationFn: (subscriptionId: number) =>
       resetCodingPlanSubscription(subscriptionId),
@@ -222,7 +276,9 @@ export function CodingPlanConsole() {
   const subscriptions =
     statusQuery.data?.subscriptions ?? (current ? [current] : [])
   const plans = catalogQuery.data?.plans ?? []
-  const isCreditsSite = siteContext?.template_key === 'credits-v1' || siteContext?.unit?.kind === 'credits'
+  const isCreditsSite =
+    siteContext?.template_key === 'credits-v1' ||
+    siteContext?.unit?.kind === 'credits'
   // 购买弹层按「当前生效订阅 × 在售目录」判定续费 / 升级 / 降级，用于明示两条订阅并存。
   const purchaseContext = purchasePlan
     ? resolveCodingPlanPurchaseContext(purchasePlan, plans, subscriptions)
@@ -336,8 +392,23 @@ export function CodingPlanConsole() {
 
     body = (
       <>
-        {siteContext?.template_key === 'credits-v1' && subscriptions.length > 0 ? (
-          <CreditsWorkBuddyImport subscriptions={subscriptions} neon={neon} />
+        {siteContext?.template_key === 'credits-v1' &&
+        subscriptions.length > 0 ? (
+          <div
+            data-testid='workbuddy-import-anchor'
+            style={
+              importHighlight
+                ? {
+                    outline: '3px solid var(--primary, #00b578)',
+                    outlineOffset: 4,
+                    borderRadius: 14,
+                    transition: 'outline-color 0.3s ease',
+                  }
+                : undefined
+            }
+          >
+            <CreditsWorkBuddyImport subscriptions={subscriptions} neon={neon} />
+          </div>
         ) : null}
         {payNotice && (
           <CodingPlanPayNotice status={payNotice} displayName={displayName} />
@@ -381,7 +452,9 @@ export function CodingPlanConsole() {
               onClick={() => selectTab('plans')}
             >
               <ArrowUpRight className='size-3.5' aria-hidden />
-              {siteContext?.template_key === 'credits-v1' ? t('Top up credits') : t('Renew or upgrade')}
+              {siteContext?.template_key === 'credits-v1'
+                ? t('Top up credits')
+                : t('Renew or upgrade')}
             </Button>
           ) : null}
         </SectionPageLayout.Actions>

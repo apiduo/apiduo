@@ -94,6 +94,7 @@ import {
   codingPlanPath,
   useCodingPublicOrigin,
   useCodingSurface,
+  planCheckoutHref,
 } from '../lib/surface'
 import { isTeamPackPlan, teamPackFeatures } from '../lib/team-pack'
 import {
@@ -726,7 +727,7 @@ function PlanCard(props: {
         </a>
         <div className='cpl-plan-cta'>
           <a
-            href={props.ctaHref}
+            href={planCheckoutHref(props.ctaHref, props.plan.id)}
             className={`cpl-btn cpl-plan-btn ${featured || promo ? 'cpl-btn-solid' : 'cpl-btn-ghost'}`}
           >
             <Sparkles size={15} aria-hidden='true' />
@@ -853,7 +854,7 @@ function TeamPackCard(props: {
           </p>
           <div className='cpl-team-cta'>
             <a
-              href={props.ctaHref}
+              href={planCheckoutHref(props.ctaHref, props.plan.id)}
               className='cpl-btn cpl-btn-solid cpl-plan-btn'
             >
               <Sparkles size={15} aria-hidden='true' />
