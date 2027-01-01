@@ -63,6 +63,30 @@ export function resolveCodingPlanPurchaseContext(
   plans: CodingPlanPublicView[],
   subscriptions: CodingPlanCurrentSubscription[]
 ): CodingPlanPurchaseContext {
+  // Credit-site pool model: pool_kind is explicit ('subscription' | 'yearly' | 'topup').
+  // Purchase within a pool_kind merges into THAT pool (credits accumulate, validity extends, balance carries over).
+  // Other pool_kinds are separate pools that coexist and never affect renew/upgrade/downgrade of this pool.
+  if (plan.pool_kind) {
+    const kind = plan.pool_kind
+    let poolEnd = 0
+    let poolTitle: string | undefined
+    for (const sub of subscriptions) {
+      const sk = sub.pool_kind || (kind === 'topup' ? 'topup' : sub.pool_kind)
+      if (sk === kind && sub.end_time > poolEnd) {
+        poolEnd = sub.end_time
+        poolTitle = sub.plan_title || undefined
+      }
+    }
+    if (poolEnd > 0) {
+      return {
+        relation: 'renew',
+        currentPlanTitle: poolTitle || plan.title,
+        currentEndTime: poolEnd,
+      }
+    }
+    return { relation: 'new' }
+  }
+
   let samePlanEnd = 0
   for (const subscription of subscriptions) {
     if (

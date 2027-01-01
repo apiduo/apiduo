@@ -212,6 +212,9 @@ export async function upsertSitePlan(
     token_limit?: number
     enabled: boolean
     sort_order?: number
+    pool_kind?: 'subscription' | 'yearly' | 'topup'
+    validity_days?: number
+    expected_lock_revision?: number
   }
 ) {
   const res = await api.post<ApiEnvelope<{ id: number; title: string }>>(
