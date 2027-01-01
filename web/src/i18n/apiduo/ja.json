@@ -2115,6 +2115,7 @@
     "Shown only on the standalone Token Plan surface. Leave empty to inherit the main site branding.": "スタンドアロンのToken Plan画面だけに表示します。空欄でメインサイトのブランドを継承します。",
     "Shown under the main slogan.": "メインスローガンの下に表示されます。",
     "Sign in / Register": "Sign in / Register",
+    "Sign up / Sign in": "新規登録 / ログイン",
     "Sign in / Register with WeChat": "WeChatでログイン / 登録",
     "Sign in and go to Console, or click Import to pick an existing key.": "Sign in and go to Console, or click Import to pick an existing key.",
     "Sign in to your account to continue": "続行するにはアカウントにログインしてください",

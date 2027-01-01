@@ -21,6 +21,7 @@ import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { ApiduoAuthPanel } from '@/features/apiduo-auth/login-panel'
 import { AuthLayout } from '@/features/auth/auth-layout'
 import { TermsFooter } from '@/features/auth/components/terms-footer'
 import {
@@ -73,13 +74,42 @@ export function ApiduoSignUp() {
   }
 
   const availability = registrationAvailability(status)
-  if (!availability.any) {
+  if (!availability.open) {
     return <SignUpClosed availability={availability} status={status} />
   }
-  if (!availability.password) {
-    return <SignUpOAuthOnly status={status} />
-  }
-  return <SignUp />
+  // Phone-first sign-up: SMS verification auto-creates an account and logs the user in
+  // (subject to site-config mobile_register_enabled inside ApiduoAuthPanel). Password
+  // registration (when enabled) stays available as an explicit tab.
+  return (
+    <AuthLayout>
+      <div className='w-full space-y-6'>
+        <div className='space-y-2'>
+          <h2 className='text-center text-2xl font-semibold tracking-tight sm:text-left'>
+            {t('Create an account')}
+          </h2>
+          <p className='text-muted-foreground text-left text-sm sm:text-base'>
+            {t('Already have an account?')}{' '}
+            <Link
+              to='/sign-in'
+              className='hover:text-primary font-medium underline underline-offset-4'
+            >
+              {t('Sign in')}
+            </Link>
+          </p>
+        </div>
+        <ApiduoAuthPanel
+          variant='signup'
+          passwordRegisterEnabled={availability.password}
+          passwordForm={<SignUpForm />}
+        />
+        <TermsFooter
+          variant='sign-up'
+          status={status}
+          className='text-center'
+        />
+      </div>
+    </AuthLayout>
+  )
 }
 
 function SignUpClosed({
@@ -114,45 +144,6 @@ function SignUpClosed({
         >
           {t('Back to login')}
         </Button>
-
-        <TermsFooter
-          variant='sign-up'
-          status={status}
-          className='text-center'
-        />
-      </div>
-    </AuthLayout>
-  )
-}
-
-/**
- * 只开第三方注册的站点：密码表单整体收起，只留第三方按钮。
- *
- * 复用上游 SignUpForm 的 oauthOnly 分支而不是另写一份：公众号回码注册的对话框、
- * 协议勾选、2FA 落点都在那个组件里，复制一份迟早会分叉。
- */
-function SignUpOAuthOnly({ status }: { status: SystemStatus }) {
-  const { t } = useTranslation()
-  return (
-    <AuthLayout>
-      <div className='w-full space-y-8'>
-        <div className='space-y-2'>
-          <h2 className='text-center text-2xl font-semibold tracking-tight sm:text-left'>
-            {t('Create an account')}
-          </h2>
-          <p className='text-muted-foreground text-left text-sm sm:text-base'>
-            {t('You can only sign up with a third-party account.')}{' '}
-            {t('Already have an account?')}{' '}
-            <Link
-              to='/sign-in'
-              className='hover:text-primary font-medium underline underline-offset-4'
-            >
-              {t('Sign in')}
-            </Link>
-          </p>
-        </div>
-
-        <SignUpForm oauthOnly />
 
         <TermsFooter
           variant='sign-up'

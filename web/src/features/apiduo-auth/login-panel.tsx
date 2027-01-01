@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -41,19 +41,31 @@ import {
 
 interface Props {
   redirectTo?: string
+  /** login: default sign-in flow; signup: phone-first registration (fallback to passwordForm when allowed). */
+  variant?: 'login' | 'signup'
+  /** Custom password form (e.g. SignUpForm on /sign-up); defaults to UserAuthForm. */
+  passwordForm?: ReactNode
+  /** Whether password registration is enabled (used to filter the password tab on signup). */
+  passwordRegisterEnabled?: boolean
 }
 
-export function ApiduoAuthPanel({ redirectTo }: Props) {
+export function ApiduoAuthPanel({
+  redirectTo,
+  variant = 'login',
+  passwordForm,
+  passwordRegisterEnabled = true,
+}: Props) {
   const { t } = useTranslation()
   const { handleLoginResult } = useAuthRedirect()
 
   const [methods, setMethods] = useState<string[] | null>(null)
   const [activeTab, setActiveTab] = useState<'mobile' | 'wechat' | 'password'>(
-    'wechat'
+    'mobile'
   )
   const [wechatBindPhoneEnabled, setWechatBindPhoneEnabled] = useState(true)
   const [icpNumber, setIcpNumber] = useState('')
   const [sandboxMode, setSandboxMode] = useState(false)
+  const [mobileRegisterEnabled, setMobileRegisterEnabled] = useState(true)
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
   const [flowId, setFlowId] = useState('')
@@ -70,24 +82,42 @@ export function ApiduoAuthPanel({ redirectTo }: Props) {
         if (cancelled || !cfg) return
         setHumanVerifyContext(humanVerifyContextFromSiteConfig(cfg))
         setMethods(cfg.auth_methods)
+        setMobileRegisterEnabled(Boolean(cfg.mobile_register_enabled))
         setIcpNumber(cfg.icp_number)
         setSandboxMode(Boolean(cfg.sandbox_mode))
         if (cfg.resend_cooldown && cfg.resend_cooldown > 0) {
           setResendAfter(cfg.resend_cooldown)
         }
         setWechatBindPhoneEnabled(cfg.wechat_bind_phone_enabled !== false)
+        if (variant === 'signup') {
+          if (
+            cfg.auth_methods.includes('mobile') &&
+            cfg.mobile_register_enabled
+          ) {
+            setActiveTab('mobile')
+          } else if (cfg.auth_methods.includes('wechat')) {
+            setActiveTab('wechat')
+          } else {
+            setActiveTab('password')
+          }
+          return
+        }
         // WeChat-first ordering: prefer WeChat QR over anonymous SMS when both are enabled.
         if (cfg.auth_methods.includes('wechat')) setActiveTab('wechat')
         else if (cfg.auth_methods.includes('mobile')) setActiveTab('mobile')
         else setActiveTab('password')
       } catch {
-        // Keep fallback (password form via UserAuthForm).
+        // Config fetch failed: fall back to password form so login never dead-ends.
+        if (!cancelled) {
+          setMethods(['password'])
+          setActiveTab('password')
+        }
       }
     })()
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [variant])
 
   useEffect(() => {
     if (countdown <= 0) return
@@ -183,14 +213,32 @@ export function ApiduoAuthPanel({ redirectTo }: Props) {
     }
   }
 
-  const effectiveMethods = methods ?? ['password']
-  const showMobile = effectiveMethods.includes('mobile')
+  // Until site-config resolves (methods === null), render a neutral skeleton so the
+  // password form never flashes first and misleads users into thinking SMS is absent.
+  if (methods === null) {
+    return (
+      <div className='space-y-3' aria-busy='true' data-testid='apiduo-auth-loading'>
+        <div className='bg-muted h-10 w-full animate-pulse rounded-lg' />
+        <div className='bg-muted h-10 w-full animate-pulse rounded-md' />
+        <div className='bg-muted h-10 w-full animate-pulse rounded-md' />
+        <div className='bg-muted h-10 w-full animate-pulse rounded-md' />
+      </div>
+    )
+  }
+
+  const effectiveMethods = methods
+  const mobileAllowed =
+    effectiveMethods.includes('mobile') &&
+    (variant === 'signup' ? mobileRegisterEnabled : true)
+  const showMobile = mobileAllowed
   const showWechat = effectiveMethods.includes('wechat')
-  const showPassword = effectiveMethods.includes('password') || methods === null
+  const showPassword =
+    (effectiveMethods.includes('password') || !showMobile) &&
+    (variant === 'signup' ? passwordRegisterEnabled : true)
 
   const tabs: Array<{ key: 'mobile' | 'wechat' | 'password'; label: string }> = []
-  if (showWechat) tabs.push({ key: 'wechat', label: t('WeChat login') })
   if (showMobile) tabs.push({ key: 'mobile', label: t('SMS verification') })
+  if (showWechat) tabs.push({ key: 'wechat', label: t('WeChat login') })
   if (showPassword) tabs.push({ key: 'password', label: t('Password') })
 
   const effectiveTab = tabs.some((tb) => tb.key === activeTab)
@@ -243,7 +291,7 @@ export function ApiduoAuthPanel({ redirectTo }: Props) {
             disabled={busy}
             onClick={() => void handleVerify()}
           >
-            {busy ? t('Signing in...') : t('Sign in / Register')}
+            {verifyButtonLabel(busy, variant, t)}
           </Button>
           <p className='text-muted-foreground text-center text-xs'>
             {t(
@@ -281,14 +329,14 @@ export function ApiduoAuthPanel({ redirectTo }: Props) {
         </div>
       )
     }
-    return <UserAuthForm redirectTo={redirectTo} />
+    return passwordForm ?? <UserAuthForm redirectTo={redirectTo} />
   }
 
   return (
     <div className='space-y-4'>
       {tabs.length > 1 && (
         <div
-          className='flex rounded-lg border border-white/10 p-1'
+          className='bg-muted/70 border-border flex rounded-lg border p-1'
           role='tablist'
         >
           {tabs.map((tab) => (
@@ -300,8 +348,8 @@ export function ApiduoAuthPanel({ redirectTo }: Props) {
               onClick={() => setActiveTab(tab.key)}
               className={`flex-1 rounded-md px-3 py-1.5 text-sm transition ${
                 effectiveTab === tab.key
-                  ? 'bg-white/12 font-medium text-white shadow-sm'
-                  : 'text-white/65 hover:text-white'
+                  ? 'bg-background text-foreground font-medium shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               {tab.label}
@@ -324,6 +372,15 @@ export function ApiduoAuthPanel({ redirectTo }: Props) {
       )}
     </div>
   )
+}
+
+function verifyButtonLabel(
+  busy: boolean,
+  variant: 'login' | 'signup',
+  t: (key: string) => string
+): string {
+  if (busy) return t('Signing in...')
+  return variant === 'signup' ? t('Sign up / Sign in') : t('Sign in / Register')
 }
 
 function sendButtonLabel(

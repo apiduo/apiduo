@@ -38,18 +38,29 @@ vi.mock('@/features/auth/auth-layout', () => ({
   AuthLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }))
 
-vi.mock('@/features/auth/sign-up', () => ({
-  SignUp: () => <div>upstream-sign-up</div>,
-}))
-
 vi.mock('@/features/auth/sign-up/components/sign-up-form', () => ({
-  SignUpForm: ({ oauthOnly }: { oauthOnly?: boolean }) => (
-    <div>{oauthOnly ? 'sign-up-form-oauth-only' : 'sign-up-form-full'}</div>
-  ),
+  SignUpForm: () => <div>sign-up-form-password</div>,
 }))
 
 vi.mock('@/features/auth/components/terms-footer', () => ({
   TermsFooter: () => null,
+}))
+
+vi.mock('@/features/apiduo-auth/login-panel', () => ({
+  ApiduoAuthPanel: ({
+    variant,
+    passwordRegisterEnabled,
+    passwordForm,
+  }: {
+    variant?: string
+    passwordRegisterEnabled?: boolean
+    passwordForm?: React.ReactNode
+  }) => (
+    <div data-testid='apiduo-signup-panel' data-variant={variant}>
+      <div>phone-sms-register</div>
+      {passwordRegisterEnabled ? passwordForm : null}
+    </div>
+  ),
 }))
 
 function renderWith(status: Partial<SystemStatus>) {
@@ -57,7 +68,7 @@ function renderWith(status: Partial<SystemStatus>) {
   render(<ApiduoSignUp />)
 }
 
-describe('ApiduoSignUp 守卫', () => {
+describe('ApiduoSignUp 守卫（手机号优先注册）', () => {
   beforeEach(() => {
     state.status = null
   })
@@ -67,42 +78,34 @@ describe('ApiduoSignUp 守卫', () => {
 
     expect(screen.getByText('Registration is currently closed')).toBeInTheDocument()
     expect(screen.getByText(/The administrator has closed registration/)).toBeInTheDocument()
-    expect(screen.queryByText('upstream-sign-up')).toBeNull()
+    expect(screen.queryByTestId('apiduo-signup-panel')).toBeNull()
   })
 
-  it('只关密码注册且没有第三方渠道时，同样不渲染表单', () => {
-    renderWith({ register_enabled: true, password_register_enabled: false })
+  it('注册开着时渲染手机号优先注册面板，密码表单作为 Tab 保留', () => {
+    renderWith({ register_enabled: true, password_register_enabled: true })
 
-    expect(screen.getByText('Registration is currently closed')).toBeInTheDocument()
-    expect(screen.getByText(/No sign-up methods are available yet/)).toBeInTheDocument()
-    expect(screen.queryByText('upstream-sign-up')).toBeNull()
-  })
-
-  it('只关密码注册但有第三方渠道时，只给第三方按钮', () => {
-    renderWith({
-      register_enabled: true,
-      password_register_enabled: false,
-      github_oauth: true,
-    })
-
-    expect(screen.getByText('sign-up-form-oauth-only')).toBeInTheDocument()
-    expect(screen.queryByText('upstream-sign-up')).toBeNull()
+    const panel = screen.getByTestId('apiduo-signup-panel')
+    expect(panel.getAttribute('data-variant')).toBe('signup')
+    expect(screen.getByText('phone-sms-register')).toBeInTheDocument()
+    expect(screen.getByText('sign-up-form-password')).toBeInTheDocument()
     expect(screen.queryByText('Registration is currently closed')).toBeNull()
   })
 
-  it('两种方式都开着时交给上游表单', () => {
-    renderWith({ register_enabled: true, password_register_enabled: true })
+  it('只关密码注册时仍开放手机号验证码注册，但不传密码表单', () => {
+    renderWith({ register_enabled: true, password_register_enabled: false })
 
-    expect(screen.getByText('upstream-sign-up')).toBeInTheDocument()
+    expect(screen.getByText('phone-sms-register')).toBeInTheDocument()
+    expect(screen.queryByText('sign-up-form-password')).toBeNull()
+    expect(screen.queryByText('Registration is currently closed')).toBeNull()
   })
 
-  it('自用模式不再决定注册页是否可用', () => {
+  it('自用模式不阻止手机号注册页', () => {
     renderWith({
       register_enabled: true,
-      password_register_enabled: true,
+      password_register_enabled: false,
       self_use_mode_enabled: true,
     })
 
-    expect(screen.getByText('upstream-sign-up')).toBeInTheDocument()
+    expect(screen.getByText('phone-sms-register')).toBeInTheDocument()
   })
 })
