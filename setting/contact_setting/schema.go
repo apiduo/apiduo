@@ -394,7 +394,7 @@ func sanitizeTimeWindow(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
-	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02 15:04"} {
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02 15:04"} {
 		if t, err := time.ParseInLocation(layout, raw, time.Local); err == nil {
 			return t.Format("2006-01-02T15:04:05"), nil
 		}

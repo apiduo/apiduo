@@ -212,3 +212,39 @@ func TestHostWithoutBrandSitesOnlyMainServerAddressIsMain(t *testing.T) {
 		}
 	}
 }
+
+func TestSanitizeTimeWindowIdempotentRoundTrip(t *testing.T) {
+	tree := DefaultTree()
+	gf := tree.Global.Fields
+	gf["enabled"] = true
+	p := tree.Profiles["dev-api"]
+	sec := p.Sections["sec_biz"]
+	sec.Items = append(sec.Items, Item{
+		ID: "banner_idem", Type: "status_banner", Enabled: true,
+		Fields: map[string]any{"title": "限时活动", "ends_at": "2099-12-31T23:59", "starts_at": "2027-01-01 09:00"},
+	})
+	b1, err := json.Marshal(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n1, err := ParseTree(string(b1))
+	if err != nil {
+		t.Fatalf("first ParseTree failed: %v", err)
+	}
+
+	// Simulate write -> store -> read back -> ParseTree again (must NOT fail or drop main fields)
+	b2, _ := json.Marshal(n1)
+	n2, err := ParseTree(string(b2))
+	if err != nil {
+		t.Fatalf("second ParseTree on normalized JSON failed (self-poisoning bug): %v", err)
+	}
+
+	// Third round trip byte-identical
+	b3, _ := json.Marshal(n2)
+	if string(b2) != string(b3) {
+		t.Fatalf("normalization is not idempotent: round 2 != round 3")
+	}
+	if n2.Global.Fields["enabled"] != true {
+		t.Fatal("global fields lost on round trip")
+	}
+}
