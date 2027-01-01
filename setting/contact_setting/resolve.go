@@ -15,27 +15,40 @@ import (
 //  1. 若配置加载了 APIDUO_BRAND_SITES_JSON 且 Host 命中某 BrandSite：
 //     - 其 PublicOrigin 的 Host 等于 system_setting.ServerAddress 的 Host，或仅它一个站，仍归 main；
 //     - 其余非主站使用其 PublicOrigin 的主机名作为 site_key（如 tokenduo.cn），确定性且可反查 Host。
-//  2. 未命中 BrandSite（普通主域、ServerAddress、localhost、IP 直连）一律归 main。
+//  2. 未命中 BrandSite 或未配置 BrandSites 列表时：仅 ServerAddress 主机名（或未设置 ServerAddress 时的非本地域名兜底）及回环地址归 main；
+//     其它子域/其它主机一律返回自身规范化主机名作为 site_key（不在 RolloutSiteKeys 中，第一期自动不开放，绝不串主站内容）。
 func ResolveSiteKeyForHost(hostHeader string) string {
 	h := common.NormalizeRequestHostname(hostHeader)
 	mainHost := mainServerHostname()
-	sites, err := common.LoadBrandSites()
-	if err != nil || len(sites) == 0 || h == "" {
+	if h == "" {
 		return MainSiteKey
 	}
-	// 若配置了品牌站列表，先找主站定义（与 ServerAddress 同 Host 或 Surface=="full" 且非独立 coding 站）。
-	for i := range sites {
-		bs := &sites[i]
-		for _, candidate := range bs.Hosts {
-			if candidate == h {
-				if isMainBrandSite(bs, mainHost) {
-					return MainSiteKey
+	// 回环与本机直连始终视为本地主站联调
+	if h == "localhost" || h == "127.0.0.1" || h == "::1" {
+		return MainSiteKey
+	}
+	// ServerAddress 是主站门面域名的权威来源
+	if mainHost != "" && h == mainHost {
+		return MainSiteKey
+	}
+
+	sites, err := common.LoadBrandSites()
+	if err == nil {
+		for i := range sites {
+			bs := &sites[i]
+			for _, candidate := range bs.Hosts {
+				if candidate == h {
+					if isMainBrandSite(bs, mainHost) {
+						return MainSiteKey
+					}
+					return BrandSiteKeyOf(bs)
 				}
-				return BrandSiteKeyOf(bs)
 			}
 		}
 	}
-	return MainSiteKey
+	// 未显式设置 ServerAddress 时，为避免误伤同实例上的其它子站，仍要求域名与 BrandSites 首个 full 站一致才认 main；
+	// 其余未匹配 Host 返回自身规范化主机名，由 IsRolledOutSite 闸门决定是否开放。
+	return h
 }
 
 func BrandSiteKeyOf(bs *common.BrandSite) string {

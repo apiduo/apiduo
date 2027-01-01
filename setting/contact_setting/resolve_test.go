@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 )
 
 func TestThreeLayerInheritanceAndSectionOverride(t *testing.T) {
@@ -174,8 +175,8 @@ func TestHostSiteKeyResolution(t *testing.T) {
 	if got := ResolveSiteKeyForHost("www.tokenduo.cn"); got != "tokenduo.cn" {
 		t.Fatalf("expected www.tokenduo.cn to map to primary origin key tokenduo.cn, got %s", got)
 	}
-	if got := ResolveSiteKeyForHost("unknown-host.test"); got != MainSiteKey {
-		t.Fatalf("unknown host must default to main, got %s", got)
+	if got := ResolveSiteKeyForHost("unknown-host.test"); got != "unknown-host.test" {
+		t.Fatalf("unknown host must keep its own site_key (not leak main), got %s", got)
 	}
 }
 
@@ -185,4 +186,29 @@ func sectionIDs(list []Section) []string {
 		out = append(out, s.ID)
 	}
 	return out
+}
+
+func TestHostWithoutBrandSitesOnlyMainServerAddressIsMain(t *testing.T) {
+	common.ResetBrandSitesForTest()
+	defer common.ResetBrandSitesForTest()
+	t.Setenv("APIDUO_BRAND_SITES_JSON", "")
+	prev := system_setting.ServerAddress
+	system_setting.ServerAddress = "https://apiduo.cn"
+	defer func() { system_setting.ServerAddress = prev }()
+
+	cases := map[string]string{
+		"apiduo.cn":           MainSiteKey,
+		"apiduo.cn:443":       MainSiteKey,
+		"localhost:3000":      MainSiteKey,
+		"127.0.0.1:39047":     MainSiteKey,
+		"workbuddy.apiduo.cn": "workbuddy.apiduo.cn",
+		"image.apiduo.cn":     "image.apiduo.cn",
+		"future.apiduo.cn":    "future.apiduo.cn",
+		"tokenplan.apiduo.cn": "tokenplan.apiduo.cn",
+	}
+	for host, want := range cases {
+		if got := ResolveSiteKeyForHost(host); got != want {
+			t.Fatalf("ResolveSiteKeyForHost(%q) = %q, want %q", host, got, want)
+		}
+	}
 }
