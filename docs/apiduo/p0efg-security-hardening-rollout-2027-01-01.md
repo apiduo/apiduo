@@ -84,4 +84,16 @@
 
 ## 4. 正式部署与上线后复核
 
-（部署后补充记录）
+- **CI 构建**：GitHub Actions `Release (apiduo)` run `53103280041` **success**（含 `Relay SQL budget`、`Task log filter contract`、`MCP protocol tests`、`Marker coverage`、`Smoke test image` 全部通过）。tag `apiduo-v0.0.479`。
+- **部署方式**：经 jump 在 `ai-prod` 执行官方 `/opt/apiduo-cn/deploy-apiduo-cn.sh 0.0.479`，仅重建 `apiduo-cn`，自带 `LOG_READY_OK`；镜像 digest `sha256:a6e332e50540a5a67731960a40a03dd760f2be88d550a3f9ac3f5a83252fc304`；`/opt/apiduo-cn/.env` 的 `APIDUO_IMAGE_TAG` 同步为 `0.0.479`。
+- **上线后健康状态**：
+  - 容器 `image=ghcr.io/apiduo/apiduo:0.0.479`，状态 `healthy`、`restarts=0`；公网 `/api/status` 返回 `version=0.0.479`；`LOG_READY_OK`。
+  - 近 1500 行 nginx access log **5xx = 0**，容器日志无 `panic`/`fatal`。
+  - preflight 为 `OK=42 / WARN=1 / FAIL=0`：唯一 WARN 为「近 10 分钟无匹配的非 /v1 非静态采样请求」，已核实为低峰期现象（站点今天下午每小时真实消费仅 4–14 笔，最后一笔消费发生在 13:40:31，早于 14:57 部署），非部署异常，5xx 为 0。
+- **生产实测 P0-g 生效**：从宿主机向 `https://apiduo.cn/v1/models` 连发 36 个各不相同的随机 Key，精确返回 **30 个 401 + 6 个 429**（单 IP 未知 Key 速率阈值 30/min 生效，证明生产 Redis 与中间件链已生效）。
+- **清理复核**：候选容器与回环监听器容器全部删除，临时 MySQL 库 `apiduo_p0efg_e2e` 与 ClickHouse 库 `apiduo_p0efg_logs` 已 DROP（残留查询为 0），Redis DB14 已 FLUSHDB（复核 keys=0，生产 DB0 未动），临时镜像与构建文件已全部删除。
+
+## 5. 遗留建议（本轮未做）
+
+- 站点 DNS 直连源站 `154.40.45.22`（未套 CDN/WAF 边缘层），源站 443 可被公网直连绕过前置 CDN 层；建议后续上 CDN 并配置安全组仅允许 CDN 回源段。
+- `channels.key` 仍为明文存储；由于多 Key CAS（`WHERE key = ...`）与内存缓存耦合较重，不建议用裸 GORM 钩子硬上透明加密，后续应走独立密钥信封方案并灰度验证。
