@@ -1953,3 +1953,12 @@ files	504
 blocks	2482
 added	28784
 deleted	9003
+
+# 2027-01-01：独立 coding 门面隔离与弱网门面回退（合并面快照 504/2482/28784/9003 -> 505/2482/28789/9003）。
+# files +1 / added +5 / blocks +0 / deleted +0：router/web-router.go 原先与上游逐字节一致，现插入 APIDUO:static-not-found 块（10 行），
+# 对 /static/ 缺失文件返回 404 而非 SPA index.html，防止旧标签页拉旧 hash chunk 拿到 200 HTML 当 JS 执行卡 Oops；该判断只能挂在 SetWebRouter 的 NoRoute 链中。
+# __root.tsx 合并了相邻 coding-surface 标记块，抵消了 web-router.go 新增的 1 个块，blocks 总量维持 2482 不变。
+files	505
+blocks	2482
+added	28789
+deleted	9003

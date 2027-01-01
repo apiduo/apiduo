@@ -16,10 +16,9 @@ import { ThemeCustomizationProvider } from '@/context/theme-customization-provid
 import { ApiduoSiteTemplate } from '@/features/apiduo-appearance'
 /* APIDUO:appearance:END */
 /* APIDUO:coding-surface:BEGIN */
-import {
-  isCodingSurfacePathAllowed,
-  resolveCodingSurface,
-} from '@/features/apiduo-coding-plan/lib/surface'
+import { isCodingSurfacePathAllowed } from '@/features/apiduo-coding-plan/lib/surface'
+import { SurfaceGuardSync } from '@/features/apiduo-coding-plan/lib/surface-guard-sync'
+import { resolveSurfaceForGuard } from '@/features/apiduo-coding-plan/lib/status-surface-fallback'
 import { saveAffiliateCode } from '@/features/auth/lib/storage'
 import { GeneralError } from '@/features/errors/general-error'
 import { NotFoundError } from '@/features/errors/not-found-error'
@@ -33,9 +32,6 @@ import {
 } from '@/lib/auth-session'
 import { subscribeAuthSessionEvents } from '@/lib/auth-session-sync'
 import { resolveLegacyRoute } from '@/lib/legacy-route'
-/* APIDUO:coding-surface:BEGIN */
-import { statusQueryOptions } from '@/lib/status-query'
-/* APIDUO:coding-surface:END */
 import { useAuthStore } from '@/stores/auth-store'
 
 function RootComponent() {
@@ -91,6 +87,7 @@ function RootComponent() {
       {/* APIDUO:appearance:BEGIN */}
       {/* 站点级模板挂在根上：公开页、登录页与控制台共用同一套外观。 */}
       <ApiduoSiteTemplate />
+      <SurfaceGuardSync />
       {/* APIDUO:appearance:END */}
       <NavigationProgress />
       <Outlet />
@@ -123,14 +120,11 @@ export const Route = createRootRouteWithContext<{
     const pathname = location?.pathname || ''
     /* APIDUO:coding-surface:BEGIN */
     // 独立运营门面（surface=coding）的路由总闸：只放行白名单，其余页面一律回落地页。
-    // 状态查询失败或字段缺失按 full 处理，保证未加载时行为与现网一致。
-    const surfaceStatus = await context.queryClient
-      .fetchQuery(statusQueryOptions)
-      .catch(() => null)
-    if (
-      resolveCodingSurface(surfaceStatus?.surface) === 'coding' &&
-      !isCodingSurfacePathAllowed(pathname)
-    ) {
+    // /api/status 慢或失败时回退本地快照，保证 coding 门面不退化为 full。
+    const { surface: guardSurface } = await resolveSurfaceForGuard(
+      context.queryClient
+    )
+    if (guardSurface === 'coding' && !isCodingSurfacePathAllowed(pathname)) {
       throw redirect({ to: '/', replace: true })
     }
     /* APIDUO:coding-surface:END */
