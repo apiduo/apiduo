@@ -1,8 +1,8 @@
-# Go 原生统一多站架构与彻底去 Node 实施设计（v46.39 全文终审候选）
+# Go 原生统一多站架构与彻底去 Node 实施设计（v46.39 正式定稿）
 
 日期：2027-01-02
-状态：**全文终审中候选（v46.39，将 host-only 过渡收敛为「OFF→ON 跃迁持久状态比对 + `model.RevokeUserSession` 迁移前吊销 + R2 原值纯筛选透传（绝不改写 secret）」，同时根除跨主机残留误吊销与多标签并发秘密链改写副作用，完整保留上游原生宽限期恢复）**
-审查记录：`docs/apiduo/reviews/2027-01-02/` 下 `codex-go-native-unify-review-1.md` 至 `30.md`、`32.md` 至 `39.md`（第 31 轮因额度中断无原文），以及全文无截断复核 `codex-go-native-unify-fulltext-review-40.md` 至 `44.md`、Claude 异构交叉复核 `claude-go-native-unify-fulltext-review-44.md` 与 `claude-go-native-unify-fulltext-review-45.md`；争议纯池模型属性测试脚本 `docs/apiduo/reviews/2027-01-02/studio_ledger_pool_property_test.py`（30,000 组 × 45 步 = 135 万步验证通过）与v46.35 四分区全 PASS 终审裁决归档 `docs/apiduo/reviews/2027-01-02/fulltext-v4635-pass/`（`all_pass=true`）；SSO 三步预绑定 `state` Cookie 防登录 CSRF + 客户端 PKCE 并发/对抗属性测试脚本 `docs/apiduo/reviews/2027-01-02/sso_bridge_property_test.py`（10 万轮 + 并发抢兑验证 0 登录 CSRF / 0 跨站串兑 / 0 重复签发）；机械一致性检查脚本 `lint_design_doc.py`；host-only 切换状态迁移与原值纯筛选属性测试脚本 `docs/apiduo/reviews/2027-01-02/cookie_multivalue_property_test.py`（10 万组 OFF/ON/重启切换序列 0 次意外 `refresh_reuse`、1 万次超宽限期盗号重放 100% 正常触发家族吊销、500 组并发压测全 200）。
+状态：**正式定稿（全文终审通过，可作为 WP1 开工依据；A/B/C/D 四分区全文终审裁决均为 PASS，`all_pass=true`）**
+审查记录：`docs/apiduo/reviews/2027-01-02/` 下 `codex-go-native-unify-review-1.md` 至 `30.md`、`32.md` 至 `39.md`（第 31 轮因额度中断无原文），以及全文无截断复核 `codex-go-native-unify-fulltext-review-40.md` 至 `44.md`、Claude 异构交叉复核 `claude-go-native-unify-fulltext-review-44.md` 与 `claude-go-native-unify-fulltext-review-45.md`；争议纯池模型属性测试脚本 `docs/apiduo/reviews/2027-01-02/studio_ledger_pool_property_test.py`（30,000 组 × 45 步 = 135 万步验证通过）与v46.35 四分区全 PASS 终审裁决归档 `docs/apiduo/reviews/2027-01-02/fulltext-v4635-pass/`（`all_pass=true`）；SSO 三步预绑定 `state` Cookie 防登录 CSRF + 客户端 PKCE 并发/对抗属性测试脚本 `docs/apiduo/reviews/2027-01-02/sso_bridge_property_test.py`（10 万轮 + 并发抢兑验证 0 登录 CSRF / 0 跨站串兑 / 0 重复签发）；机械一致性检查脚本 `lint_design_doc.py`；host-only 切换状态迁移与原值纯筛选属性测试脚本 `docs/apiduo/reviews/2027-01-02/cookie_multivalue_property_test.py`（10 万组 OFF/ON/重启切换序列 0 次意外 `refresh_reuse`、1 万次超宽限期盗号重放 100% 正常触发家族吊销、500 组并发压测全 200）。最终全文终审（v46.39 评审快照 `263391caf`）四分区 PASS 裁决与 `all_pass=true` 摘要归档于 `docs/apiduo/reviews/2027-01-02/fulltext-v4639-pass/`，本定稿版第 6 行起与该评审通过快照逐字节一致（只改第 1/4/5 行头部）。
 
 ---
 
