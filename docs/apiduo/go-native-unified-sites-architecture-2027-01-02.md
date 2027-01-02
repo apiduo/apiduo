@@ -1,7 +1,7 @@
-# Go 原生统一多站架构与彻底去 Node 实施设计（v40 增量复核候选）
+# Go 原生统一多站架构与彻底去 Node 实施设计（v40 正式定稿）
 
 日期：2027-01-02
-状态：**v20 基线已通过第 20 轮独立终审 `SHIP`**。第 21–38 轮增量审查原文已归档于 `docs/apiduo/reviews/2027-01-02/`。**v40** 仅同步修正第 38 轮指出的相邻行冲突（§13 密码策略清单一行原先的「失败 panic 拒启动」），将其改为与 §3.1 正文及全部其它摘要一致的 `StartLogWriter` 首行 `initSessionAndPolicyStartupOnce()`（`sync.Once` 内仅 SQLite 先实查 WAL 再落库、扫描、注册守卫、刷缓存，任一步失败 `common.FatalLog` 退出）；其余全部已通过合同保持原样不变。待第 39 轮独立复核。
+状态：**正式定稿**。v20 基线曾于第 20 轮通过独立终审 `SHIP`（`afe35286b`）；其后围绕 `ApiduoHostAuthPolicies` 密码热配锁、会话签发局部 `READ COMMITTED` 隔离、SQLite 驱动事务接口与独占连接生命周期、密码三键写保护等增量合同历经第 21–38 轮迭代审查（全部原文归档于 `docs/apiduo/reviews/2027-01-02/`，第 31 轮因额度限制中断无原文），最终 **v40（commit `b329a2422`）在第 39 轮独立终审拿到干净 `SHIP`**（第 39 轮审查原文见 `docs/apiduo/reviews/2027-01-02/codex-go-native-unify-review-39.md`）。本定稿版相对第 39 轮通过版本仅修改本行状态说明与标题行，自第 6 行起的全部技术正文逐字节一致。
 审查记录：`docs/apiduo/reviews/2027-01-02/` 下的 `codex-go-native-unify-review-1.md` 至 `codex-go-native-unify-review-30.md`（全部 30 轮独立审查原文完整归档；第 31 轮因 Codex 账号额度耗尽未产出完整审查报告）。
 
 ---
