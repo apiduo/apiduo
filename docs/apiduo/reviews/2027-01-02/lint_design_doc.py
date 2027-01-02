@@ -45,6 +45,11 @@ FORBIDDEN = [
     '`192.0.0.1`（`/29` 内）',
     'IANA 官方 CSV `Global=True`）',
     '不碰 `last_used_at`）——保证用户',
+    'SESSION_COOKIE_AMBIGUOUS',
+    '并启用父域旧 Cookie 过期清理',
+    '只对非受控精确键名调用它',
+    '192.0.0.7` 放行',
+    '包含本函数与后续 `CreateStudioPasswordSession` 的整个会话签发事务',
 ]
 for f in FORBIDDEN:
     for i, l in enumerate(L, 1):
