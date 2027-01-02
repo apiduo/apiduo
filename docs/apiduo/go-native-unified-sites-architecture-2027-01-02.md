@@ -1,7 +1,7 @@
-# Go 原生统一多站架构与彻底去 Node 实施设计（v46.5 全文终审候选）
+# Go 原生统一多站架构与彻底去 Node 实施设计（v46.6 全文终审候选）
 
 日期：2027-01-02
-状态：**全文终审中候选（v46.5，修正 `apportionMonotoneInt` 阈值二分伪代码超发问题，改为经 8 万组暴力验证的精确 `big.Rat` 二分收敛算法）**
+状态：**全文终审中候选（v46.6，补齐资产孤儿清理器「占位行已提交但文件未落盘」的无文件行清理分支）**
 审查记录：`docs/apiduo/reviews/2027-01-02/` 下 `codex-go-native-unify-review-1.md` 至 `30.md`、`32.md` 至 `39.md`（第 31 轮因额度中断无原文），以及全文无截断复核 `codex-go-native-unify-fulltext-review-40.md` 至 `44.md` 与 Claude 异构交叉复核 `claude-go-native-unify-fulltext-review-44.md`。
 
 ---
@@ -466,11 +466,11 @@
      - 断言 `batch.fence_token == 当前worker的fence`、`batch.settled_at IS NULL`、`hold.status == 'reserved'` 且阶段允许（同步 `submitting` 须 `batch.gateway_request_id != ''`）；**并对 `deliveryAssetIDs` 的每一行断言**：`row.job_batch_db_id == batch.id && row.visibility == 'quarantined' && row.owner_fence_token == batch.fence_token`（当前 fence 相符），且在事务外已校验所有目标文件均已 `Rename` + `fsync` 落盘、SHA-256 与行内一致（缺一即回滚不发布、不扣费）。
      - 同一事务内：CAS 更新 batch（`status='done'`, `delivered=...`, `settled_at=nowDB`, `fence_token=fence_token+1`, `outputs_json=<精确引用本次 deliveryAssetIDs 的 URL JSON>`，`WHERE id=? AND fence_token=? AND settled_at IS NULL`，`RowsAffected==1`）→ 结算 hold → **只对 `deliveryAssetIDs` 中已通过上述校验的行**执行 `UPDATE studio_assets SET visibility='private' WHERE id IN ? AND job_batch_db_id=? AND owner_fence_token=? AND visibility='quarantined'`（`RowsAffected == len(deliveryAssetIDs)`）**最终事务只 UPDATE 已锁的 `deliveryAssetIDs` 这些行**；本批其它旧 fence 残留的 `quarantined` 占位行保持原值不动（不在本事务对未锁行发任何 UPDATE），交由清理器按持有 `batch` 行锁的清理协议回收。提交事务后本次交付产物才对用户可见。
    - **提交结果未知（commit 网络超时/断连）**：绝不删文件、不盲目重跑。开新只读事务读权威主库（非只读副本）查 batch、hold 和该 `asset_id` 行：**只有同时满足** `batch.status=='done' && batch.settled_at != nil`、`batch.outputs_json` 中确实包含该 `asset_id`（正式引用！）、`studio_assets.visibility` 已为 `'private'`（正式发布态，不只是占位行存在）、且关联 `hold.status == 'settled'` 时，才判定已提交成功；否则若 `batch.settled_at IS NULL`（未提交）交由清理器处理；若重读 DB 也失败则不动文件交清理器 24h 后裁决。
-   - **孤儿文件清理器（与 `CommitDelivery` 争用同一 batch 行锁）**：开启短事务，先按 `id` 锁对应 `studio_job_batches` 行（**候选扫描直接以 `studio_assets` 表为主查询**：查出 `visibility='quarantined'` 的行并取其 `job_batch_db_id` 确定 `batch_id`；对 `job_batch_db_id` 关联批次已删除或查不到的孤儿行也允许仅凭 `studio_assets` 行自身 ID 进入隔离清理队列），锁 batch 后再锁 `studio_assets` 行，在锁内复查全部三个条件（同时检查约定 `.staging/<job_id>/<batch_id>/<assetUUID>.tmp` 与最终 `storage_path` 两个物理路径，存在则 unlink、不存在视为幂等成功，不留无行文件也不留无文件死行）：
-     ① 磁盘文件修改时间距今 **超过 24 小时**；
+   - **孤儿文件清理器（与 `CommitDelivery` 争用同一 batch 行锁）**：开启短事务，先按 `id` 锁对应 `studio_job_batches` 行（**候选扫描直接以 `studio_assets` 表为主查询**：查出 `visibility='quarantined'` 的行并取其 `job_batch_db_id` 确定 `batch_id`；对 `job_batch_db_id` 关联批次已删除或查不到的孤儿行也允许仅凭 `studio_assets` 行自身 ID 进入隔离清理队列），再锁对应 `studio_assets` 行（若关联 batch 行存在，严格按 `batch` → `studio_assets` 顺序加锁；若关联 batch 已被删/不存在，无 batch 可锁，直接只锁 `studio_assets` 行——此时 `CommitDelivery` 因 batch 不存在本就不可能发布，第③条判据视为满足），在锁内复查全部三个条件（同时检查约定 `.staging/<job_id>/<batch_id>/<assetUUID>.tmp` 与最终 `storage_path` 两个物理路径是否存在，统一按下方第①条 `hasFile` 分支处理——不留无行文件也不留无文件死行）：
+     ① **龄期与文件存在性分支判定（覆盖「占位行已提交但文件从未落盘」崩溃窗口，杜绝无文件死行永久残留）**：令 `tExists` = 约定暂存文件 `.staging/<job_id>/<batch_id>/<assetUUID>.tmp` 是否存在，`fExists` = 最终 `storage_path` 是否存在，`hasFile = tExists || fExists`——若 **`hasFile == true`**，要求**现存文件的最大修改时间**（两文件都在则取较新者的 mtime）距今 **超过 24 小时**；若 **`hasFile == false`**（占位行落库后、下载创建暂存文件前进程崩溃，或文件已被外部清理），改用**该行数据库 `created_at` 距今超过 24 小时**作为龄期判据；
      ② `studio_assets` 该行仍为 `visibility == 'quarantined'`（**即尚无正式引用**，已发布为 `private`/`public` 的正式引用一律不碰）；
      ③ 关联 `studio_job_batches` 已无发布资格（`batch.settled_at IS NOT NULL` 或关联 hold `status != 'reserved'`）。
-     三项全满足时，在**持有 batch 行锁期间**将文件 `os.Root.Rename` 移入 `.quarantine/` 并提交事务（与 `CommitDelivery` 严格互斥串行，清理认领后不可能再被合法发布引用）。`.quarantine/` 保留 7 天后物理删除。
+     三项全满足时，在**持有 batch 行锁与 `studio_assets` 行锁期间**：若 `hasFile == true`，将现存文件 `os.Root.Rename` 移入 `.quarantine/` 并在同一事务内 `DELETE FROM studio_assets WHERE id=? AND visibility='quarantined'` 删除该 `quarantined` 行（断言 `RowsAffected == 1`）后提交（文件已在 `.quarantine/` 隔离目录，DB 行已删，不会被任何 `storage_path` 引用；若文件 `Rename` 失败则回滚 DB 事务不删行留待下轮重试）；若 **`hasFile == false`**，**不执行 `os.Root.Rename`**，直接在同一事务内 `DELETE FROM studio_assets WHERE id=? AND visibility='quarantined'`（断言 `RowsAffected == 1`）删除死行并提交。与 `CommitDelivery` 严格互斥串行：`CommitDelivery` 同样先锁同一 `studio_job_batches` 行再锁 `studio_assets` 行并复查 `visibility == 'quarantined'`，清理器持锁提交后该行已删除，`CommitDelivery` 后续获得锁时必然查不到有效 `quarantined` 行而拒绝发布。`.quarantine/` 中的文件保留 7 天后由独立目录文件清理器物理删除（只按文件名枚举删除过期文件，不依赖 `studio_assets` 行存在）。
 5. **资产读取接口（`GET /api/apiduo/studio/assets/:id`，GET 与 Range 同一鉴权）**：
    - 查 `studio_assets`，不存在返回 404；强制 `record.site_key == 当前Host的canonical site_key`（公私一致）。
    - **先检查 `record.visibility` 必须是 `'private'` 或 `'public'`**（若为 `'quarantined'` 直接 404）。
