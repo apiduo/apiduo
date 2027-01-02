@@ -1,0 +1,11 @@
+{
+  "tag": "v4635",
+  "commit": "48a2757f50ffe70ee4048abe1a3bf0b5900a5dc6",
+  "verdicts": {
+    "A": "PASS",
+    "B": "PASS",
+    "C": "PASS",
+    "D": "PASS"
+  },
+  "all_pass": true
+}

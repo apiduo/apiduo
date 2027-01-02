@@ -63,7 +63,9 @@ for f in FORBIDDEN:
 # 4. DDL table.column existence for all studio_* tables
 tables = {}
 cur = None
-for i in range(min(380, len(L)), min(450, len(L))):
+i_start = next(i for i, l in enumerate(L) if l.startswith('### 4.2 '))
+i_end = next(i for i in range(i_start + 1, len(L)) if L[i].startswith('### 4.3 '))
+for i in range(i_start, i_end):
     m = re.match(r'\d+\.\s+\*\*`(studio_[a-z_]+)`\*\*', L[i])
     if m:
         cur = m.group(1)
