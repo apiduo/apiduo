@@ -1,7 +1,7 @@
 # Go 原生统一多站架构与彻底去 Node 实施设计（v46.28 全文终审候选）
 
 日期：2027-01-02
-状态：**全文终审中候选（v46.28，清除最后 3 处摘要/401 清理指令残留，金额充分性唯一判据与禁发父域过期 Cookie 全篇零冲突，linter 新增防回潮规则）**
+状态：**全文终审中候选（v46.29，NullASCIIKey 统一可空键列 collation 与 GORM 源码优先级对齐、Key 吊销路由全 Host 豁免、终态历史表归档豁免与 `w1_stopped` 单核验入口统一）**
 审查记录：`docs/apiduo/reviews/2027-01-02/` 下 `codex-go-native-unify-review-1.md` 至 `30.md`、`32.md` 至 `39.md`（第 31 轮因额度中断无原文），以及全文无截断复核 `codex-go-native-unify-fulltext-review-40.md` 至 `44.md`、Claude 异构交叉复核 `claude-go-native-unify-fulltext-review-44.md` 与 `claude-go-native-unify-fulltext-review-45.md`；争议纯池模型属性测试脚本 `docs/apiduo/reviews/2027-01-02/studio_ledger_pool_property_test.py`（30,000 组 × 45 步 = 135 万步验证通过）与机械一致性检查脚本 `lint_design_doc.py`。
 
 ---
