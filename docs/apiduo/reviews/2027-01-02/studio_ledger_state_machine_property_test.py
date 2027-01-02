@@ -185,21 +185,32 @@ class OrderMachine:
         return min(max(0, self.P - R), C)
 
     def compute_targets(self, rec_fen, weights_override=None):
+        # v46.20 exact remaining-basis formula
+        refund_used = {}
+        for h in self.refund_history:
+            if h.get("result") == "refunded":
+                for u, q in (h.get("locked_qty_by_unit") or {}).items():
+                    refund_used[u] = refund_used.get(u, 0) + q
+        basis_remain_qty = {u: max(0, self.basis_grants.get(u, 0) - refund_used.get(u, 0)) for u in self.basis_grants}
+        basis_remain_fen = max(0, self.P - self.confirmed_cash_refund_fen())
+        rec_clamped = min(max(0, rec_fen), basis_remain_fen)
         wmap = {}
-        for u, q in self.basis_grants.items():
+        for u in self.basis_grants:
             p = weights_override[u] if weights_override and u in weights_override else self.prices[u]
-            wmap[u] = q * p
-        # Apportion using scaled integer ratio: apportionMonotoneInt(totalFen, wmap)
-        share_fen = apportion_monotone(rec_fen, wmap)
-        basis_fen = apportion_monotone(self.P, wmap)
+            wmap[u] = basis_remain_qty[u] * p
+        if basis_remain_fen <= 0 or sum(wmap.values()) <= 0:
+            return {u: 0 for u in self.basis_grants}
+        share_fen = apportion_monotone(rec_clamped, wmap)
+        basis_fen = apportion_monotone(basis_remain_fen, wmap)
         target = {}
         for u in self.basis_grants:
-            if basis_fen[u] == 0:
+            if basis_remain_qty[u] == 0:
                 target[u] = 0
+            elif basis_fen[u] == 0:
+                target[u] = basis_remain_qty[u] if share_fen[u] > 0 else 0
             else:
-                assert share_fen[u] <= basis_fen[u]
-                target[u] = ceil_div(self.basis_grants[u] * share_fen[u], basis_fen[u])
-                assert 0 <= target[u] <= self.basis_grants[u]
+                target[u] = ceil_div(basis_remain_qty[u] * share_fen[u], basis_fen[u])
+                assert 0 <= target[u] <= basis_remain_qty[u], (u, target[u], basis_remain_qty[u])
         return target
 
     def _close_open_dispute_tx(self, close_status, closure_context_id, new_net_fen=None, arch_result=None):
@@ -239,7 +250,7 @@ class OrderMachine:
         })
         if new_net_fen is not None:
             self.dispute_channel_net_fen = new_net_fen
-        self.dispute_status = "closed"
+        self.dispute_status = close_status  # exact closeStatus enum written to DB
         self.dispute_external_id = None
         self.lock_phase = "closed"
         self.covered_qty_by_unit = {}
@@ -384,6 +395,7 @@ class OrderMachine:
             self.refund_history.append({
                 "op_id": op_id, "result": "refunded", "refund_amount_fen": self.refund_amount_fen,
                 "locked_total_qty": getattr(self, "_pending_locked_total_qty", sum(x["locked"] for x in saved)),
+                "locked_qty_by_unit": {u: sum(x["locked"] for x in saved if x["unit_code"] == u) for u in set(x["unit_code"] for x in saved)},
                 "refund_mode": "proportional",
             })
             self.prior_refunded_fen = new_total
