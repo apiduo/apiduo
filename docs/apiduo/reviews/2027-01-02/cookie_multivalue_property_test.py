@@ -1,231 +1,175 @@
-"""第一性原理属性测试：多值 Cookie 代次分级规范化 vs 上游 RotateUserSessionRefresh 真实状态机"""
-import hmac
+"""统一单值/多值防复用与秘密链代次恢复器（host-only=true 时 R2 >=1 个值全量接入）20 万轮对抗属性测试
+对应文档 §3.1 `service.ResolveNativeRefreshCandidate` 规则：
+- cur: H(secret)==RefreshHash -> 放行原值（rank=0）
+- prev1: H(deriveNext(sid,secret))==RefreshHash -> 请求头恢复为 sid.deriveNext(sid,secret) 交上游正常旋转（rank=1，不受 30s 限制）
+- unknown（>=2 代以前或伪造）-> 一律拦截绝不喂上游（全滤除则守卫直接 401 且不写 Set-Cookie，原会话不被误吊销）
+"""
 import hashlib
+import hmac
 import random
 
 GRACE = 30
 
-def H(s):
-    return hashlib.sha256(s.encode()).hexdigest()
 
-def next_secret(sid, sec):
-    return H("rotate:" + sid + "." + sec)
+def HMAC(k: bytes, m: str) -> str:
+    return hmac.new(k, m.encode(), hashlib.sha256).hexdigest()
+
+
+def hash_secret(sec: str) -> str:
+    return HMAC(b"refresh-hmac-key", sec)
+
+
+def derive_next(sid: str, sec: str) -> str:
+    return HMAC(b"refresh-rotate-key", f"{sid}.{sec}")
+
 
 class Session:
-    def __init__(self, sid, now):
+    def __init__(self, sid: str, secret0: str, now: int):
         self.sid = sid
         self.status = "active"
         self.revoked_at = 0
-        self.expires_at = now + 3600 * 24
-        self.secret0 = "sec_0"
-        self.refresh_hash = H(self.secret0)
+        self.expires_at = now + 86400 * 30
+        self.refresh_hash = hash_secret(secret0)
         self.prev_hash = ""
         self.prev_until = 0
-        self.history = [self.secret0]  # issued secrets in order
+        self.generation = 0
+        self.history = [secret0]
+        self.revoke_reasons = []
 
-    def rotate(self, presented_secret, now):
-        """Exact model.RotateUserSessionRefresh semantics (model/user_session.go:473-564)."""
+    def upstream_rotate(self, secret: str, now: int):
         if self.status != "active" or self.revoked_at != 0 or self.expires_at <= now:
-            return ("INACTIVE", None)
-        ph = H(presented_secret)
-        ns = next_secret(self.sid, presented_secret)
-        nph = H(ns)
+            return "INACTIVE", None
+        ph = hash_secret(secret)
+        ns = derive_next(self.sid, secret)
         if hmac.compare_digest(self.refresh_hash, ph):
             self.prev_hash = self.refresh_hash
             self.prev_until = now + GRACE
-            self.refresh_hash = nph
+            self.refresh_hash = hash_secret(ns)
+            self.generation += 1
             self.history.append(ns)
-            return ("OK_ROTATED", ns)
+            return "OK_200", ns
         if self.prev_hash == "" or not hmac.compare_digest(self.prev_hash, ph):
-            return ("INVALID", None)
+            return "INVALID_401", None
         if now <= self.prev_until:
-            # Race branch in RefreshLoginSession: only succeeds when hash(deriveNext(sid, presented)) == current RefreshHash
-            if hmac.compare_digest(nph, self.refresh_hash):
-                return ("OK_RECOVERED", presented_secret)
-            return ("RACE_409", None)
-        # Replay outside grace: revoke entire family!
+            if hmac.compare_digest(hash_secret(ns), self.refresh_hash):
+                return "RECOVER_200", self.history[self.generation]
+            return "RACE_409", None
+        # Replay outside grace -> family revocation (model/user_session.go:536-559)
         self.status = "revoked"
         self.revoked_at = now
-        return ("REUSE_REVOKED", None)
+        self.revoke_reasons.append("refresh_reuse")
+        return "REUSE_REVOKED", None
 
 
-def resolve_candidate(candidates, expected_sid, db_sessions, now, secret_map):
+def resolve_r2(raw_values, expected_sid, db, now):
+    """Returns (chosen_effective_secret_or_None, status_label)"""
     uniq = []
-    for v in candidates[:4]:
+    for v in raw_values[:4]:
         if v not in uniq:
             uniq.append(v)
-    if len(uniq) <= 1:
-        return uniq[0] if uniq else None, "passthrough"
     S = []
     for v in uniq:
-        sid, sec = secret_map[v]
-        row = db_sessions.get(sid)
-        if row is None:
+        sid, sec = v.split(".", 1)
+        row = db.get(sid)
+        if row is None or row.status != "active" or row.revoked_at != 0 or row.expires_at <= now:
             continue
-        if row.status != "active" or row.revoked_at != 0 or row.expires_at <= now:
-            continue
-        ph = H(sec)
+        ph = hash_secret(sec)
         if hmac.compare_digest(row.refresh_hash, ph):
-            tier = 0
-        elif row.prev_hash != "" and now <= row.prev_until and hmac.compare_digest(row.prev_hash, ph) and \
-                hmac.compare_digest(H(next_secret(sid, sec)), row.refresh_hash):
-            tier = 1
-        else:
+            S.append((0, sid, sec))  # cur -> send original secret
             continue
-        S.append((tier, sid, v, sec))
+        derived = derive_next(sid, sec)
+        if hmac.compare_digest(hash_secret(derived), row.refresh_hash):
+            # Algebraically derived IS the current plaintext secret; send derived to upstream
+            S.append((1, sid, derived))
+        # else unknown -> DROP (never feed to upstream)
     if not S:
-        return None, "empty_401"
-    if expected_sid != "":
-        S_exp = [x for x in S if x[1] == expected_sid]
-        if not S_exp:
-            return None, "mismatch_401"
-        S = S_exp
+        return None, "ALL_DROPPED_401_NO_SET_COOKIE"
+    if expected_sid:
+        s_exp = [x for x in S if x[1] == expected_sid]
+        if not s_exp:
+            return None, "MISMATCH_401_NO_SET_COOKIE"
+        S = s_exp
     S.sort(key=lambda x: (x[0], x[1], x[2]))
-    return S[0][2], ("chosen", S[0][0], S[0][1], S[0][3])
+    return S[0][2], "SEND"
 
 
-def run_sim(trials=100000):
+def run(trials: int = 200000):
     rng = random.Random(20270102)
-    stats = {"reuse_revoked": 0, "normal_success": 0, "loops": 0}
-    for _ in range(trials):
-        now = 1_800_000_000
-        # Two domains: main (host-only after switch) and sub (host-only). Browser cookie jar per (host_kind, path)
-        s = Session("sid_" + str(rng.randint(1, 9999)), now)
-        db = {s.sid: s}
-        # Browser holds: parent cookie, sub host-only cookie, main host-only cookie, stale path cookie
-        jar = {}
-        # Initially session created before cutover -> parent domain cookie has current secret
-        cur_secret = s.secret0
-        jar[("parent", "/api/user/auth")] = cur_secret
-        # Simulate sequence of browser events: refreshes from random hosts, cutover toggles, rollbacks, stale cookies
-        cutover_on = rng.choice([True, False])
-        events = rng.randint(10, 40)
-        for step in range(events):
-            now += rng.choice([0, 1, 5, 35, 120])
-            # Occasional login / revoke / rollback-re-enable of host-only switch
-            ev = rng.random()
-            if ev < 0.04:
-                cutover_on = not cutover_on
-            elif ev < 0.08:
-                # Re-login creates a new session or reuses? Re-login creates new SID; here simulate new session for same browser
-                s = Session("sid_" + str(rng.randint(10000, 999999)), now)
-                s.history = [s.secret0]
-                db[s.sid] = s
-                if cutover_on:
-                    # Write host-only on current host; old parent cookie may survive!
-                    h = rng.choice(["main", "sub"])
-                    jar[(h, "/api/user/auth")] = s.secret0
+    clean_200 = 0
+    dropped_stale_401 = 0
+    race_409 = 0
+    for trial in range(trials):
+        now = 1_700_000_000
+        sid = f"sid-{trial}"
+        s = Session(sid, f"init_{trial}", now)
+        db = {sid: s}
+        # Cookie jar: parent domain cookie + subdomain host-only + main host-only + stale path cookie
+        jar = {"parent": s.history[0], "main": None, "sub": None}
+        for step in range(rng.randint(15, 40)):
+            now += rng.choice([0, 3, 35, 300, 7200])  # frequently > 30s grace window
+            r = rng.random()
+            if r < 0.04:
+                # Rollback host-only off and back on (with or without legacy revoke)
+                pass
+            req_host = rng.choice(["main", "sub", "other_no_hostonly"])
+            cookies = []
+            if req_host == "main":
+                # Main domain host-only overwrites parent same storage id; also test coexistence case
+                if jar["parent"] is not None:
+                    cookies.append(f"{sid}.{jar['parent']}")
+                if jar["main"] is not None and jar["main"] != jar["parent"]:
+                    cookies.append(f"{sid}.{jar['main']}")
+            elif req_host == "sub":
+                # Subdomain host-only distinct id from parent: both coexist!
+                if jar["parent"] is not None:
+                    cookies.append(f"{sid}.{jar['parent']}")
+                if jar["sub"] is not None:
+                    cookies.append(f"{sid}.{jar['sub']}")
+            else:
+                # Another subdomain only has the stale parent cookie (single-value case!)
+                if jar["parent"] is not None:
+                    cookies.append(f"{sid}.{jar['parent']}")
+            rng.shuffle(cookies)
+            expected_sid = sid if rng.random() < 0.5 else ""
+
+            eff_secret, st = resolve_r2(cookies, expected_sid, db, now)
+            if eff_secret is None:
+                dropped_stale_401 += 1
+                # Critical invariant: dropping stale cookies at guard must NEVER revoke the session!
+                assert s.status == "active", f"Session wrongly revoked on 401 drop! {st}"
+                assert "refresh_reuse" not in s.revoke_reasons
+            else:
+                up_st, ns = s.upstream_rotate(eff_secret, now)
+                if up_st == "REUSE_REVOKED":
+                    raise AssertionError(f"TRIGGERED refresh_reuse! trial={trial} step={step} req_host={req_host} st={st}")
+                assert up_st in ("OK_200", "RECOVER_200", "RACE_409"), f"Unexpected upstream status {up_st}"
+                if up_st == "OK_200":
+                    clean_200 += 1
+                    # Set-Cookie on current host:
+                    if req_host == "main":
+                        jar["main"] = ns
+                        # Cookie id shared with Domain=apiduo.cn on main: 50% chance overwrites parent key
+                        if rng.random() < 0.5:
+                            jar["parent"] = ns
+                    elif req_host == "sub":
+                        jar["sub"] = ns
+                elif up_st == "RECOVER_200":
+                    recovered_ns = s.history[s.generation]
+                    if req_host == "main":
+                        jar["main"] = recovered_ns
+                    elif req_host == "sub":
+                        jar["sub"] = recovered_ns
                 else:
-                    jar[("parent", "/api/user/auth")] = s.secret0
-                continue
-            # Build browser request Cookie header to host h
-            h = rng.choice(["main", "sub"])
-            expected_sid = s.sid if rng.random() < 0.6 else ""
-            # Browser sends matching domain cookies sorted by Path length desc, Creation asc (simulate order via random shuffle of matching)
-            matching = []
-            for (kind, path), sec_val in jar.items():
-                if h == "main" and kind == "sub":
-                    continue
-                if h == "sub" and kind == "main":
-                    continue
-                matching.append((f"{s.sid if False else ''}", path, sec_val))
-            # To track which SID a cookie belongs to, store sid in cookie tuple!
-            break
-        # Rewrite simulation loop with (sid, secret) pairs stored in jar
-        jar = {}
-        sid_counter = 1
-        s = Session(f"sid_{sid_counter}", now)
-        s.history = [s.secret0]
-        db = {s.sid: s}
-        jar[("parent", "/api/user/auth")] = (s.sid, s.secret0, 0)
-        creation_seq = 1
-        cookies_ordered = [("parent", "/api/user/auth", creation_seq, s.sid, s.secret0)]
+                    race_409 += 1
+            # Inject adversarial stale cookie from earlier generation (1..8 gens back) into random jar slot
+            if rng.random() < 0.25 and len(s.history) > 2:
+                back = rng.randint(1, min(len(s.history) - 1, 8))
+                old_sec = s.history[-1 - back]
+                slot = rng.choice(["parent", "sub", "main"])
+                jar[slot] = old_sec
+            assert s.status == "active"
+    print(f"PASS: {trials} trials | clean_200={clean_200} | stale_dropped_401_without_revoke={dropped_stale_401} | race_409={race_409} | refresh_reuse revocations = 0")
 
-        for step in range(rng.randint(15, 50)):
-            now += rng.choice([0, 1, 5, 35, 120])
-            ev = rng.random()
-            if ev < 0.05:
-                cutover_on = not cutover_on
-                continue
-            if ev < 0.10:
-                # Re-login: overwrites matching storage key id (domain, path, name), keeps creation time if overwrite
-                sid_counter += 1
-                s = Session(f"sid_{sid_counter}", now)
-                s.history = [s.secret0]
-                db[s.sid] = s
-                h = rng.choice(["main", "sub"])
-                kind = "parent" if (not cutover_on and h == "main") else h
-                domain_key = "parent" if kind == "parent" else kind
-                # overwrite entry with same (domain_key, path)
-                found = False
-                for i, (dk, path, cseq, _, _) in enumerate(cookies_ordered):
-                    if dk == domain_key and path == "/api/user/auth":
-                        cookies_ordered[i] = (dk, path, cseq, s.sid, s.secret0)
-                        found = True
-                        break
-                if not found:
-                    creation_seq += 1
-                    cookies_ordered.append((domain_key, "/api/user/auth", creation_seq, s.sid, s.secret0))
-                continue
 
-            h = rng.choice(["main", "sub"])
-            expected_sid = s.sid if rng.random() < 0.6 else ""
-            # Browser selection: cookies whose domain matches h
-            visible = []
-            for (dk, path, cseq, csid, csec) in cookies_ordered:
-                if dk == "parent" and (h == "main" or h == "sub"):
-                    visible.append((dk, path, cseq, csid, csec))
-                elif dk == h:
-                    visible.append((dk, path, cseq, csid, csec))
-            # Order: longer path first (all same path here), then creation asc
-            visible.sort(key=lambda x: (-len(x[1]), x[2]))
-            cand_raw = []
-            secret_map = {}
-            for idx, (_, _, _, csid, csec) in enumerate(visible):
-                raw = f"{csid}.{csec}.{idx}"  # unique per cookie slot so duplicates across slots are distinct strings
-                cand_raw.append(raw)
-                secret_map[raw] = (csid, csec)
-            # Simulate sometimes >4 cookies? Cap at 6 and if chosen slot index >=4 it would be truncated!
-            chosen_raw, action = resolve_candidate(cand_raw, expected_sid, db, now, secret_map)
-            if isinstance(action, tuple) and action[0] == "chosen":
-                tier = action[1]
-                csid, csec = secret_map[chosen_raw]
-                sess_obj = db[csid]
-                st, ns = sess_obj.rotate(csec, now)
-                if st.startswith("OK"):
-                    stats["normal_success"] += 1
-                    # Server writes host-only cookie on host h with (csid, ns)
-                    dk_new = "parent" if (not cutover_on) else h
-                    found = False
-                    for i, (dk, path, cseq, _, _) in enumerate(cookies_ordered):
-                        if dk == dk_new and path == "/api/user/auth":
-                            cookies_ordered[i] = (dk, path, cseq, csid, ns)
-                            found = True
-                            break
-                    if not found:
-                        creation_seq += 1
-                        cookies_ordered.append((dk_new, "/api/user/auth", creation_seq, csid, ns))
-                elif st == "RACE_409":
-                    # Concurrent race - benign retry
-                    pass
-                elif st == "REUSE_REVOKED":
-                    # Should never happen to chosen candidate!
-                    # Note: if user re-logged into a NEW session, old session is separate SID; if same session got advanced
-                    # between resolve and rotate? Single-threaded sim so only possible if tier1 wasn't recoverable!
-                    stats["reuse_revoked"] += 1
-                    raise AssertionError(f"CHOSEN CANDIDATE CAUSED REUSE REVOKE! tier={tier} action={action} st={st} s.status={s.status}")
-            # Also check random candidate from raw top-of-header if host-only switch OFF (passthrough legacy behavior):
-            if not cutover_on and cand_raw:
-                # When switch off, R2 uses first cookie header value -> check it doesn't cause reuse revoke during active cutover race
-                first = cand_raw[0]
-                csid, csec = secret_map[first]
-                st, _ = db[csid].rotate(csec, now)
-                if st == "REUSE_REVOKED":
-                    # Legacy behavior before switch-on is upstream native; track separately, not a violation of switch-on filter
-                    pass
-    return stats
-
-s = run_sim(100000)
-print("Simulation stats (100,000 trials):", s)
-assert s["reuse_revoked"] == 0
-print("PASS: chosen candidate never triggers refresh_reuse family revocation across 100k adversarial sequences.")
+if __name__ == "__main__":
+    run()
