@@ -37,7 +37,7 @@ FORBIDDEN = [
     "****", "调用 **（", "**（调用前先构造", "直接调用 （",
     "ConsumeNativeTOTPStepForLogin", "ComputeDisputeTargets", "computeDisputeTargets",
     "excessUncoveredFen", "recovered_value_fen", "basisRemainQty", "refundUsedQty", "已获补偿累计R",
-    "takeover_proof_hash", "restart=yes", "remainingQtyAfter", "额外再加发 `Domain=apiduo.cn", "自带父域 Cookie 清理中间件", "自有父域 Cookie 清理中间件", "可选清理 `.env` 中冗余的 `SESSION_COOKIE_DOMAIN`",
+    "takeover_proof_hash", "restart=yes", "asciiKey(48) NULL", "asciiKey(64) NULL", "asciiKey(128) NULL", "asciiKey(150) NULL", "remainingQtyAfter", "额外再加发 `Domain=apiduo.cn", "自带父域 Cookie 清理中间件", "自有父域 Cookie 清理中间件", "可选清理 `.env` 中冗余的 `SESSION_COOKIE_DOMAIN`",
 ]
 for f in FORBIDDEN:
     for i, l in enumerate(L, 1):
@@ -54,7 +54,7 @@ for i in range(min(380, len(L)), min(450, len(L))):
         cur = m.group(1)
         tables[cur] = set()
     if cur:
-        for cm in re.finditer(r'`([a-z][a-z0-9_]*)`\s+(?:asciiKey|asciiKeyCollate|bigint|int|text|mediumtext|varchar|bool|float)', L[i]):
+        for cm in re.finditer(r'`([a-z][a-z0-9_]*)`\s+(?:asciiKey|asciiKeyCollate|NullASCIIKey|bigint|int|text|mediumtext|varchar|bool|float)', L[i]):
             tables[cur].add(cm.group(1))
 for i, l in enumerate(L, 1):
     for m in re.finditer(r'`(studio_[a-z_]+)\.([a-z][a-z0-9_]*)`', l):
