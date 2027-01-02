@@ -38,6 +38,13 @@ FORBIDDEN = [
     "ConsumeNativeTOTPStepForLogin", "ComputeDisputeTargets", "computeDisputeTargets",
     "excessUncoveredFen", "recovered_value_fen", "basisRemainQty", "refundUsedQty", "已获补偿累计R",
     "takeover_proof_hash", "restart=yes", "父域 hint 过期指令只在非主域", "`Clauses(clause.OnConflict{DoNothing: true})` 执行 `Create` 插入一条零 delta 纯审计记录", "`Domain=apiduo.cn` 的 `new_api_has_session`", "同名项归零", "asciiKey(48) NULL", "asciiKey(64) NULL", "asciiKey(128) NULL", "asciiKey(150) NULL", "remainingQtyAfter", "额外再加发 `Domain=apiduo.cn", "自带父域 Cookie 清理中间件", "自有父域 Cookie 清理中间件", "可选清理 `.env` 中冗余的 `SESSION_COOKIE_DOMAIN`",
+    '并启用父域旧 Cookie 过期清理',
+    '只对非受控精确键名调用它',
+    '包含本函数与后续 `CreateStudioPasswordSession` 的整个会话签发事务',
+    '192.0.0.7` 放行',
+    '`192.0.0.1`（`/29` 内）',
+    'IANA 官方 CSV `Global=True`）',
+    '不碰 `last_used_at`）——保证用户',
 ]
 for f in FORBIDDEN:
     for i, l in enumerate(L, 1):
