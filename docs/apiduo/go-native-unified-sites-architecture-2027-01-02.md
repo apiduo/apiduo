@@ -1,7 +1,7 @@
-# Go 原生统一多站架构与彻底去 Node 实施设计（v46.13 全文终审候选）
+# Go 原生统一多站架构与彻底去 Node 实施设计（v46.14 全文终审候选）
 
 日期：2027-01-02
-状态：**全文终审中候选（v46.13，Epay 快照原子发布先 Store 权威快照再兼容同步展示缓存彻底消除混合窗口、flow 过期复用同一 now 判定）**
+状态：**全文终审中候选（v46.14，四桶重放公式补物理列对照消歧说明，无逻辑变更）**
 审查记录：`docs/apiduo/reviews/2027-01-02/` 下 `codex-go-native-unify-review-1.md` 至 `30.md`、`32.md` 至 `39.md`（第 31 轮因额度中断无原文），以及全文无截断复核 `codex-go-native-unify-fulltext-review-40.md` 至 `44.md` 与 Claude 异构交叉复核 `claude-go-native-unify-fulltext-review-44.md`。
 
 ---
@@ -397,7 +397,7 @@
 5. **`studio_ledger_entries`**（只追加，分录记录 `delta_available`、`delta_used`、`delta_revoked`）：
    - 列：`id` bigint PK AI、`idempotency_key` asciiKeyCollate(190) not null uniqueIndex（PostgreSQL 为 `varchar(190) COLLATE "C"`）、`site_key` asciiKey(48) not null、`user_id` bigint not null、`grant_id` bigint NULL、`delta_available` bigint not null default 0、`delta_used` bigint not null default 0、`delta_revoked` bigint not null default 0、`unit_code` asciiKey(32) not null、`pool_tier` asciiKey(32) not null、`entry_type` asciiKey(32) not null（闭式枚举：`grant_issue`、`purchase`、`redeem`、`compensation`、`hold_reserve`、`hold_capture`、`hold_release`、`refund_lock`、`refund_settle`、`refund_unlock`、`refund_voucher_claim`、`repair_release`、`repair_capture`、`ledger_repair_open`、`ledger_repair_done`、`dispute_event`、`site_write_gate_open`、`import_superseded`、`migrate_snapshot`、`repair_audit`、`refund_reverse`）、`ref_type` asciiKey(32) not null default `''`（期初固定 `'initial_grant'`——运行时 `GrantTx` 期初键为 `'initial_grant:' + 新grantID`，导入期初键为 `'mig_init:' + site_key + ':' + import_batch_id + ':' + 源grantID`（前缀 `mig_init:` 长 9，整键最长 `9+48+1+39+1+19 = 117` 字符 ≤ `asciiKeyCollate(190)` 的 190 字符上限），导入期初同样写 `entry_type='grant_issue'`、`ref_type='initial_grant'` 且 `grant_id = 新grantID`、`ref_id = str(新grantID)`；历史说明分录 `entry_type='migrate_snapshot'`、`ref_type='migrate_audit'`）、`ref_id` asciiKey(128) not null default `''`、`note` varchar(255) not null default `''`、`extra_json` mediumtext not null（TEXT 无 DDL `DEFAULT`——按 §4.1 由 `BeforeCreate`/构造器显式写入合法 JSON 初值 `'{}'`；序列化任何分录 JSON 时禁止截断数组、禁止省略 ID，序列化失败或超存储上限直接回滚并报可诊断错误）、`created_at` bigint not null。
    - **期初与重放公式（唯一口径）**：顺序重放某 grant 的分录（按 `id ASC`）时，先定位**最后一条 `ref_type='initial_grant'` 的期初分录**，从其 `extra_json` 读基线四元组 `{t,u0,h0,v0}`，然后只累加 `id` 大于该基线分录的后续变动分录（固定 T 不变），公式为：
-     **`T = t`、`U = u0 + Σdelta_used`、`V = v0 + Σdelta_revoked`、`H = h0 - Σ(delta_available + delta_used + delta_revoked)`**（Σ 范围仅为基线分录之后的变动分录）。
+     **`T = t`、`U = u0 + Σdelta_used`、`V = v0 + Σdelta_revoked`、`H = h0 - Σ(delta_available + delta_used + delta_revoked)`**（Σ 范围仅为基线分录之后的变动分录。**消歧对照**：`T/U/V/H` 分别精确等于物理列 `amount_total` / `amount_used` / `amount_revoked`（退款或争议锁定的数量） / `amount_held`（活跃预扣冻结的数量），`delta_available` 列记录的是**账面可用额 `T-U-V-H` 的变化量**而非独立桶；因此 `refund_lock` 写 `delta_revoked=+v` 正好对应物理列 `amount_revoked`（即桶 `V`）增加 `v`，与下方表格第 4 行完全自洽）。
      普通索引补充：`(entry_type, ref_id)`（用于按 `entry_type='hold_reserve' AND ref_id IN (...)` 批量读取权威预扣清单与按 `entry_type='dispute_event'` 查询全局登记事件）与 `(grant_id, id)`（用于按 grant 顺序重放分录；`ref_id` 列长 `varchar(128)`）。
      所有变动分录的三列取值严格按下表固定填写（不多写一种口径）：
 
