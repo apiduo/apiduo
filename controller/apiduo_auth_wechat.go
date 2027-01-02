@@ -133,7 +133,7 @@ func ApiduoAuthWechatStart(c *gin.Context) {
 		return
 	}
 	if service.WechatProxyEnabledForHost(c.Request.Host) {
-		startWechatViaProxy(c, req.Intent, req.DeviceID)
+		startWechatViaProxy(c, req.Intent, req.DeviceID, "", nil)
 		return
 	}
 	if req.Intent == "" {
@@ -941,7 +941,7 @@ func ApiduoAuthWechatBindStart(c *gin.Context) {
 		return
 	}
 	withSandboxContext(c)
-	if service.WechatAppIDForContext(c.Request.Context()) == "" {
+	if !service.WechatProxyEnabledForHost(c.Request.Host) && service.WechatAppIDForContext(c.Request.Context()) == "" {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("WeChat login is not configured"))
 		return
 	}
@@ -949,6 +949,10 @@ func ApiduoAuthWechatBindStart(c *gin.Context) {
 		GrantToken string `json:"grant_token"`
 	}
 	if !strictAuthJSON(c, &req) {
+		return
+	}
+	if service.WechatProxyEnabledForHost(c.Request.Host) {
+		startSelfWechatBindViaProxy(c, identity, req.GrantToken)
 		return
 	}
 	// Require a one-time wechat.bind step-up grant (consumed at bind/start so a hijacked

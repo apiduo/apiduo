@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button'
 import { api } from '@/lib/http-client'
 
 import { AccountSecurityDialog } from './account-security-dialog'
+import { AuthHandoffBridge } from './handoff-bridge'
 
 interface MeSummary {
   has_phone?: boolean
@@ -96,6 +97,7 @@ export function PhoneWechatSecurityEntryCard() {
           if (!next) void loadSummary()
         }}
       />
+      <AuthHandoffBridge />
     </div>
   )
 }

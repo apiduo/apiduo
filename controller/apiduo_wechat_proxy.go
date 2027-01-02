@@ -38,23 +38,30 @@ import (
 // ─────────────────────────────────────────────────────────────────────────────
 
 type wxProxyHubFlowPayload struct {
-	Origin string `json:"origin"`
-	State  string `json:"state"`
+	Origin          string `json:"origin"`
+	State           string `json:"state"`
+	Kind            string `json:"kind,omitempty"`
+	ParentPendingID string `json:"parent_pending_id,omitempty"`
 }
 
 type wxProxyTicketPayload struct {
-	OpenID  string `json:"openid"`
-	UnionID string `json:"unionid"`
-	AppID   string `json:"appid"`
-	Origin  string `json:"origin"`
-	State   string `json:"state"`
+	OpenID          string `json:"openid"`
+	UnionID         string `json:"unionid"`
+	AppID           string `json:"appid"`
+	Origin          string `json:"origin"`
+	State           string `json:"state"`
+	Kind            string `json:"kind,omitempty"`
+	ParentPendingID string `json:"parent_pending_id,omitempty"`
 }
 
 type wxProxyLocalStatePayload struct {
-	CookieID       string `json:"cookie_id"`
-	Origin         string `json:"origin"`
-	Intent         string `json:"intent"`
-	DeviceParentID string `json:"device_parent_id,omitempty"`
+	CookieID        string `json:"cookie_id"`
+	Origin          string `json:"origin"`
+	Intent          string `json:"intent"` // login | dormant_wechat | self_bind
+	DeviceParentID  string `json:"device_parent_id,omitempty"`
+	ParentPendingID string `json:"parent_pending_id,omitempty"`
+	UserID          int    `json:"user_id,omitempty"`
+	SessionID       string `json:"session_id,omitempty"`
 }
 
 func wxProxyLocalOriginForRequest(c *gin.Context) string {
@@ -83,7 +90,7 @@ func wxProxyLocalOriginForRequest(c *gin.Context) string {
 }
 
 // startWechatViaProxy runs on a satellite instance.
-func startWechatViaProxy(c *gin.Context, rawIntent, deviceID string) {
+func startWechatViaProxy(c *gin.Context, rawIntent, deviceID, parentPendingID string, bindIdentity *model.AuthSessionIdentity) {
 	hubOrigin := service.WechatProxyTargetHubForLocal()
 	if hubOrigin == "" {
 		writeAuthFlowError(c, errAuthFlowBad)
@@ -192,10 +199,20 @@ func ApiduoWechatProxyAuthorize(c *gin.Context) {
 		return
 	}
 
+	kind := strings.TrimSpace(c.Query("kind"))
+	parentPendingID := strings.TrimSpace(c.Query("parent_pending_id"))
+	if kind != "" && kind != "self_bind" {
+		writeWechatErrorHTML(c, "Invalid flow kind.")
+		return
+	}
+	if kind == "self_bind" && !validCookieID(parentPendingID) {
+		writeWechatErrorHTML(c, "Invalid pending binding identifier.")
+		return
+	}
 	hubState, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
 		Purpose:   service.AuthFlowPurposeWechatProxyHubState,
 		Intent:    "auth",
-		Payload:   authMarshalJSON(wxProxyHubFlowPayload{Origin: origin, State: stateRaw}),
+		Payload:   authMarshalJSON(wxProxyHubFlowPayload{Origin: origin, State: stateRaw, Kind: kind, ParentPendingID: parentPendingID}),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
 	})
 	if err != nil {
@@ -251,6 +268,7 @@ func ApiduoWechatProxyCallback(c *gin.Context) {
 		tp := wxProxyTicketPayload{
 			OpenID: ident.OpenID, UnionID: ident.UnionID, AppID: ident.AppID,
 			Origin: pl.Origin, State: pl.State,
+			Kind: pl.Kind, ParentPendingID: pl.ParentPendingID,
 		}
 		t, _, err := model.CreateAuthFlowWithTx(tx, model.AuthFlowCreate{
 			Purpose:   service.AuthFlowPurposeWechatProxyHubTicket,
@@ -305,11 +323,13 @@ func ApiduoWechatProxyExchange(c *gin.Context) {
 		return
 	}
 	writeAuthFlowSuccess(c, gin.H{
-		"openid":  tp.OpenID,
-		"unionid": tp.UnionID,
-		"appid":   tp.AppID,
-		"origin":  tp.Origin,
-		"state":   tp.State,
+		"openid":            tp.OpenID,
+		"unionid":           tp.UnionID,
+		"appid":             tp.AppID,
+		"origin":            tp.Origin,
+		"state":             tp.State,
+		"kind":              tp.Kind,
+		"parent_pending_id": tp.ParentPendingID,
 	})
 }
 
@@ -342,7 +362,7 @@ func ApiduoWechatProxyLand(c *gin.Context) {
 	}
 	var lp wxProxyLocalStatePayload
 	if common.Unmarshal([]byte(flow.Payload), &lp) != nil || !validCookieID(lp.CookieID) || lp.Origin != origin ||
-		(lp.Intent != "login" && lp.Intent != "dormant_wechat") {
+		(lp.Intent != "login" && lp.Intent != "dormant_wechat" && lp.Intent != "self_bind") {
 		writeWechatErrorHTML(c, "Local login state mismatch.")
 		return
 	}
@@ -367,6 +387,11 @@ func ApiduoWechatProxyLand(c *gin.Context) {
 		return
 	}
 
+	if lp.Intent == "self_bind" {
+		completeSelfBindViaProxyLand(c, origin, lp, res)
+		return
+	}
+
 	handoffToken, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
 		Purpose: model.AuthFlowPurposeAuthHandoff,
 		Intent:  lp.Intent,
@@ -385,4 +410,159 @@ func ApiduoWechatProxyLand(c *gin.Context) {
 	setApiduoAuthCookie(c, "__Host-wx_flow_"+lp.CookieID, "", -1, true)
 	c.Header("Cache-Control", "no-store")
 	c.Redirect(http.StatusFound, origin+"/console?wx_handoff="+url.QueryEscape(lp.CookieID))
+}
+
+// completeSelfBindViaProxyLand finishes the OAuth round-trip for an already signed-in
+// user linking a WeChat identity (intent="self_bind"). It ONLY stages OpenID/UnionID/AppID
+// onto the unconsumed wx_pending flow after double-cookie + UserID/SessionID verification;
+// the actual binding write still runs through native ApiduoAuthWechatBindConfirm which
+// requires an authenticated browser session, SessionID match and explicit confirmation.
+func completeSelfBindViaProxyLand(c *gin.Context, origin string, lp wxProxyLocalStatePayload, res *service.WechatProxyExchangeResult) {
+	if !validCookieID(lp.ParentPendingID) || lp.UserID <= 0 || lp.SessionID == "" {
+		writeWechatErrorHTML(c, "Invalid binding session.")
+		return
+	}
+	if res.Kind != "self_bind" || res.ParentPendingID != lp.ParentPendingID {
+		writeWechatErrorHTML(c, "Binding flow type mismatch.")
+		return
+	}
+	// Double-cookie proof: browser must also hold the __Host-wx_pending_ cookie minted at bind/start.
+	pendingToken := readApiduoCookie(c, "__Host-wx_pending_"+lp.ParentPendingID)
+	if pendingToken == "" {
+		writeWechatErrorHTML(c, "Binding session cookie missing. Please start again from security settings.")
+		return
+	}
+	match := model.AuthFlowMatch{Purpose: model.AuthFlowPurposeWechatPending, Intent: model.PhoneSceneWechatBind}
+	flow, err := model.GetAuthFlow(pendingToken, match)
+	if err != nil {
+		writeWechatErrorHTML(c, "Binding request expired. Please start again from security settings.")
+		return
+	}
+	if flow.UserId != lp.UserID || flow.SessionId != lp.SessionID || flow.ConsumedAt != nil {
+		writeWechatErrorHTML(c, "Binding session does not match the signed-in session.")
+		return
+	}
+	var pp wechatPendingPayload
+	if common.Unmarshal([]byte(flow.Payload), &pp) != nil || pp.CookieID != lp.ParentPendingID ||
+		pp.Status != "awaiting_confirmation" || pp.OriginKind != "self_bind" ||
+		pp.ExpectedUserID != lp.UserID {
+		writeWechatErrorHTML(c, "Binding state changed. Please start again.")
+		return
+	}
+	pp.OpenID = res.OpenID
+	pp.UnionID = res.UnionID
+	pp.AppID = res.AppID
+	okUpd := false
+	txErr := model.DB.Transaction(func(tx *gorm.DB) error {
+		ok2, err := model.UpdateAuthFlowCASWithTx(tx, pendingToken, match, flow.Payload, authMarshalJSON(pp), nil, nil)
+		okUpd = ok2
+		return err
+	})
+	if txErr != nil || !okUpd {
+		writeWechatErrorHTML(c, "Failed to stage binding info. Please start again.")
+		return
+	}
+	setApiduoAuthCookie(c, "__Host-wx_flow_"+lp.CookieID, "", -1, true)
+	c.Header("Cache-Control", "no-store")
+	c.Redirect(http.StatusFound, origin+"/security?wx_bind_done="+url.QueryEscape(lp.ParentPendingID))
+}
+
+// startSelfWechatBindViaProxy mirrors ApiduoAuthWechatBindStart's step-up grant check
+// and pending flow creation, but delegates the QR authorization round-trip to the
+// central WeChat proxy hub instead of requiring local AppID/AppSecret.
+func startSelfWechatBindViaProxy(c *gin.Context, identity model.AuthSessionIdentity, grantToken string) {
+	// Check hub readiness / upstream reachability policy first (before consuming grant).
+	if up := service.WechatProxyUpstreamOrigin(); up != "" {
+		if !service.WechatProxyHubReady(c.Request.Context()) {
+			writeAuthFlowError(c, service.ErrPhoneSceneDisabled)
+			return
+		}
+	} else {
+		r := service.ResolveAuthCredentials()
+		if r.WechatAppID == "" || r.WechatAppSecret == "" {
+			writeAuthFlowError(c, service.ErrPhoneSceneDisabled)
+			return
+		}
+	}
+	origin := wxProxyLocalOriginForRequest(c)
+	if origin == "" {
+		writeAuthFlowError(c, errAuthFlowBad)
+		return
+	}
+	gm := model.AuthFlowMatch{Purpose: model.AuthFlowPurposeStepUpGrant, UserId: identity.UserID, SessionId: identity.SessionID}
+	gf, err := model.GetAuthFlow(grantToken, gm)
+	if err != nil {
+		writeAuthFlowError(c, errAuthFlowBad)
+		return
+	}
+	var gp stepUpGrantPayload
+	if common.Unmarshal([]byte(gf.Payload), &gp) != nil || gp.Action != "wechat.bind" ||
+		gp.ContextHash != stepUpContextHash("wechat.bind", "", identity.UserID) ||
+		gp.UserAuthVersion != identity.UserAuthVersion || gp.SessionVersion != identity.SessionVersion {
+		writeAuthFlowError(c, errAuthFlowBad)
+		return
+	}
+
+	pendingID, err := randomCookieID()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	pp := wechatPendingPayload{
+		Status: "awaiting_confirmation", OriginKind: "self_bind", ExpectedUserID: identity.UserID,
+		AuthVersion: identity.UserAuthVersion, CookieID: pendingID,
+	}
+	var pendingToken, stateToken string
+	err = model.RunAuthTxWithFenceRecovery(identity.UserID, func(tx *gorm.DB) error {
+		if err := model.ValidateAuthSessionWithTx(tx, identity); err != nil {
+			return err
+		}
+		if err := model.ConsumeAuthFlowRowsWithTx(tx, []model.AuthFlowConsumeSpec{{Token: grantToken, Match: gm}}); err != nil {
+			return err
+		}
+		t, _, err := model.CreateAuthFlowWithTx(tx, model.AuthFlowCreate{
+			Purpose: model.AuthFlowPurposeWechatPending, Intent: model.PhoneSceneWechatBind,
+			UserId: identity.UserID, SessionId: identity.SessionID,
+			Payload: authMarshalJSON(pp), ExpiresAt: time.Now().Add(10 * time.Minute),
+		})
+		if err != nil {
+			return err
+		}
+		pendingToken = t
+
+		pl := wxProxyLocalStatePayload{
+			CookieID: pendingID, Origin: origin, Intent: "self_bind",
+			ParentPendingID: pendingID, UserID: identity.UserID, SessionID: identity.SessionID,
+		}
+		st, _, err := model.CreateAuthFlowWithTx(tx, model.AuthFlowCreate{
+			Purpose: service.AuthFlowPurposeWechatProxyLocalState, Intent: "self_bind",
+			UserId: identity.UserID, SessionId: identity.SessionID,
+			Payload: authMarshalJSON(pl), ExpiresAt: time.Now().Add(10 * time.Minute),
+		})
+		if err != nil {
+			return err
+		}
+		stateToken = st
+		return nil
+	})
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+
+	hubOrigin := service.WechatProxyTargetHubForLocal()
+	q := url.Values{}
+	q.Set("origin", origin)
+	q.Set("state", stateToken)
+	q.Set("kind", "self_bind")
+	q.Set("parent_pending_id", pendingID)
+
+	setApiduoAuthCookie(c, "__Host-wx_pending_"+pendingID, pendingToken, 600, true)
+	setApiduoAuthCookie(c, "__Host-wx_flow_"+pendingID, stateToken, 600, true)
+	writeAuthFlowSuccess(c, gin.H{
+		"auth_url":   hubOrigin + "/api/apiduo/auth/wechat/proxy/authorize?" + q.Encode(),
+		"pending_id": pendingID,
+		"wx_cid":     pendingID,
+		"expires_in": 600,
+	})
 }

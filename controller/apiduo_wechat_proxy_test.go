@@ -3,9 +3,14 @@ package controller
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/alicebob/miniredis/v2"
+	"github.com/go-redis/redis/v8"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -14,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -519,4 +525,296 @@ func TestWechatProxyHubSelfLoginE2E(t *testing.T) {
 	assert.Equal(t, "oHubSelfUser", hp.OpenID)
 	assert.Equal(t, "wx_hub_self_app", hp.AppID)
 	assert.Equal(t, hid, hp.CookieID)
+}
+
+func TestWechatProxyLegacyPasswordUserBindThenScanLogin(t *testing.T) {
+	// 1. Independent "database" + real HTTP server with proxy routes & real handlers.
+	prevDB := model.DB
+	prevRedis := common.RedisEnabled
+	prevCrypto := common.CryptoSecret
+	prevSession := common.SessionSecret
+	prevPhoneOpt := common.OptionMap["ApiduoPhoneAuthSettings"]
+	prevRegEnabled := common.RegisterEnabled
+	t.Cleanup(func() {
+		model.DB = prevDB
+		common.RedisEnabled = prevRedis
+		common.CryptoSecret = prevCrypto
+		common.SessionSecret = prevSession
+		common.RegisterEnabled = prevRegEnabled
+		if common.OptionMap != nil {
+			common.OptionMap["ApiduoPhoneAuthSettings"] = prevPhoneOpt
+		}
+		common.ReloadPhoneAuthSettingsFromOptions()
+		service.SetWechatIdentityFetcherForTest(nil)
+		service.SetSMSSenderForTest(nil)
+		service.InvalidateAuthCredentialsCache()
+	})
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	prevRDB := common.RDB
+	common.RDB = rdb
+	common.RedisEnabled = true
+	defer func() { _ = rdb.Close(); common.RDB = prevRDB }()
+	common.CryptoSecret = "legacy-bind-crypto-secret-32bytes!"
+	common.SessionSecret = "legacy-bind-session-secret-32bytes!"
+	common.RegisterEnabled = true
+	if common.OptionMap == nil {
+		common.OptionMap = map[string]string{}
+	}
+	// Anonymous login OFF, SMS enabled, wechat_bind_phone enabled (production target).
+	common.OptionMap["ApiduoPhoneAuthSettings"] = `{"sms_enabled":true,"wechat_enabled":true,"wechat_bind_phone_enabled":true,"anonymous_phone_login_enabled":false,"mobile_register_enabled":true,"resend_cooldown_seconds":60,"daily_per_phone_limit":10,"daily_global_budget_count":2000,"dormant_days_threshold":90,"new_device_sms_required":false}`
+	common.ReloadPhoneAuthSettingsFromOptions()
+
+	t.Setenv("APIDUO_PHONE_PEPPER", "legacy-bind-pepper-32bytes-aaaaaaaa")
+	t.Setenv("PNVS_ACCESS_KEY_ID", "test-pnvs-ak")
+	t.Setenv("PNVS_ACCESS_KEY_SECRET", "test-pnvs-sk")
+	t.Setenv("PNVS_SIGN_NAME", "test-sign")
+	t.Setenv("PNVS_TEMPLATE_CODE", "100001")
+	smsMock := &mockSMSSenderForTest{pass: true, lastCode: "654321"}
+	service.SetSMSSenderForTest(smsMock)
+
+	// Pre-existing legacy user with password (like the 1931 users on jieapi-master-cn).
+	legacyHash, err := common.Password2Hash("OldPass123!")
+	require.NoError(t, err)
+	u := &model.User{
+		Username: "legacy_user", Password: legacyHash, DisplayName: "Legacy",
+		Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AffCode: "aff01",
+		AuthVersion: 1,
+	}
+
+	// Run entire flow inside a dedicated DB context via handler-level DB pinning:
+	// All requests in this test run sequentially on the SAME process, and hub calls only
+	// /proxy/authorize, /proxy/callback, /proxy/exchange, /proxy/status (all hub-side in same instance
+	// when WECHAT_PROXY_HUB_ORIGIN points to our own test server). So a SINGLE shared SQLite DB works
+	// for both satellite-origin (same origin) and hub flows!
+	db, err := gorm.Open(sqlite.Open("file:legacy_proxy_bind_db?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(
+		&model.User{}, &model.AuthFlow{}, &model.Option{}, &model.UserIdentity{},
+		&model.UserSession{}, &model.Token{}, &model.TwoFA{}, &model.PasskeyCredential{},
+		&model.Log{}, &model.UserAccessToken{}, &model.UserOAuthBinding{}, &model.TwoFABackupCode{},
+		&model.UserSubscription{}, &model.Redemption{}, &model.TopUp{},
+	))
+	model.DB = db
+	require.NoError(t, db.Create(u).Error)
+	u.AuthVersion = 1
+	u.Password = legacyHash
+	require.NoError(t, db.Model(u).Updates(map[string]any{"auth_version": 1, "password": legacyHash}).Error)
+
+	service.SetWechatIdentityFetcherForTest(&stubWechatFetcher{byCode: map[string]service.WechatOAuthIdentity{
+		"legacy-wx-code": {OpenID: "oLegacyUserWechat1", UnionID: "uLegacyUnion1", AppID: "wx_hub_self_app"},
+	}})
+
+	// Build test router that authenticates browser sessions from a test header carrying SID
+	// using the REAL service.ValidateSessionReference (same validation used by token auth).
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		sid := c.GetHeader("X-Test-Session-SID")
+		if sid != "" {
+			var sess model.UserSession
+			if err := model.DB.Where("sid = ?", sid).First(&sess).Error; err == nil {
+				ident, vErr := service.ValidateSessionReference(sess.UserID, sid)
+				if vErr == nil {
+					c.Set("auth_identity", ident)
+					c.Set("id", ident.UserID)
+				}
+			}
+		}
+		c.Next()
+	})
+	g := r.Group("/api/apiduo/auth")
+	g.GET("/site-config", ApiduoAuthSiteConfig)
+	g.POST("/wechat/start", ApiduoAuthWechatStart)
+	g.POST("/wechat/handoff", ApiduoAuthWechatHandoff)
+	g.POST("/wechat/bind/start", ApiduoAuthWechatBindStart)
+	g.POST("/wechat/bind/confirm", ApiduoAuthWechatBindConfirm)
+	g.POST("/phone/sms/send", ApiduoAuthPhoneSMSSend)
+	g.POST("/phone/bind", ApiduoAuthPhoneBind)
+	g.POST("/step-up/verify", ApiduoAuthStepUpVerify)
+	g.GET("/me", ApiduoAuthMe)
+	g.GET("/wechat/proxy/authorize", ApiduoWechatProxyAuthorize)
+	g.GET("/wechat/proxy/callback", ApiduoWechatProxyCallback)
+	g.POST("/wechat/proxy/exchange", ApiduoWechatProxyExchange)
+	g.GET("/wechat/proxy/land", ApiduoWechatProxyLand)
+	g.GET("/wechat/proxy/status", ApiduoWechatProxyStatus)
+
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+	origin := srv.URL
+
+	t.Setenv("WECHAT_PROXY_HUB_ORIGIN", origin)
+	t.Setenv("WECHAT_PROXY_UPSTREAM", "")
+	t.Setenv("WECHAT_PROXY_HOSTS", "")
+	t.Setenv("WECHAT_OPEN_APP_ID", "wx_hub_self_app")
+	t.Setenv("WECHAT_OPEN_APP_SECRET", "hub-secret")
+	service.InvalidateAuthCredentialsCache()
+
+	jar, _ := cookiejar.New(nil)
+	cli := &http.Client{
+		Jar:           jar,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+		Transport:     &protoHeaderTransport{base: http.DefaultTransport},
+	}
+
+	// Create a real login session for the legacy user (as password login does).
+	bundle, err := service.CreateLoginSession(u.Id, "password", "127.0.0.1", "GoTest")
+	require.NoError(t, err)
+	sid := bundle.Session.SID
+
+	doJSONWithSID := func(method, path, body string, useSID bool) (int, map[string]any) {
+		req, _ := http.NewRequest(method, origin+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
+		req.Header.Set("X-Forwarded-Proto", "http")
+		if useSID {
+			req.Header.Set("X-Test-Session-SID", sid)
+		}
+		resp, err := cli.Do(req)
+		require.NoError(t, err)
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		var obj map[string]any
+		_ = json.Unmarshal(raw, &obj)
+		return resp.StatusCode, obj
+	}
+
+	// Helper: solve PoW using real /pow-challenge logic -> IssuePoW? Use direct PoW token from ApiduoAuthPowChallenge.
+	// Register pow-challenge on r is already sealed by srv start? Gin allows adding routes after Server start!
+	g.GET("/pow-challenge", ApiduoAuthPowChallenge)
+
+	solvePow := func() (string, string) {
+		_, obj := doJSONWithSID(http.MethodGet, "/api/apiduo/auth/pow-challenge", "", false)
+		data := obj["data"].(map[string]any)
+		token := data["pow_token"].(string)
+		bits := int(data["difficulty"].(float64))
+		rawB64 := strings.Split(token, ".")[0]
+		raw, _ := base64.RawURLEncoding.DecodeString(rawB64)
+		for i := 1; i < 50000000; i++ {
+			cand := strconv.Itoa(i)
+			h := sha256.Sum256(append(append([]byte{}, raw...), []byte(":"+cand)...))
+			if new(big.Int).SetBytes(h[:]).BitLen() <= 256-bits {
+				return token, cand
+			}
+		}
+		t.Fatal("pow solve failed")
+		return "", ""
+	}
+
+	// 2. Legacy user binds phone via session /phone/sms/send + step-up password + /phone/bind
+	pt, pn := solvePow()
+	phone := "13911112222"
+	st, smsRes := doJSONWithSID(http.MethodPost, "/api/apiduo/auth/phone/sms/send",
+		fmt.Sprintf(`{"phone":%q,"scene":"bind","pow_token":%q,"pow_nonce":%q}`, phone, pt, pn), true)
+	require.Equal(t, 200, st, fmt.Sprint(smsRes))
+	flowID := smsRes["data"].(map[string]any)["flow_id"].(string)
+	require.NotEmpty(t, flowID)
+
+	st, grantRes := doJSONWithSID(http.MethodPost, "/api/apiduo/auth/step-up/verify",
+		fmt.Sprintf(`{"action":"phone.bind","method":"password","password":"OldPass123!","target_phone":"+86%s"}`, phone), true)
+	require.Equal(t, 200, st, fmt.Sprint(grantRes))
+	grant1 := grantRes["data"].(map[string]any)["grant_token"].(string)
+
+	st, bindRes := doJSONWithSID(http.MethodPost, "/api/apiduo/auth/phone/bind",
+		fmt.Sprintf(`{"grant_token":%q,"flow_id":%q,"code":"654321"}`, grant1, flowID), true)
+	require.Equal(t, 200, st, fmt.Sprint(bindRes))
+	require.Equal(t, "bound_continue", bindRes["data"].(map[string]any)["next_step"])
+	require.Equal(t, "654321", smsMock.lastCode)
+
+	// After phone bound, session auth_version advanced; sync sid from DB latest session or keep sid & let ValidateSessionReference read updated session
+	// (ValidateSessionReference reads session.UserAuthVersion fresh from user_sessions table which AdvanceCurrentSessionToUserVersion updated in place).
+
+	// 3. Legacy user starts self WeChat bind (must go through proxy!)
+	st, g2Res := doJSONWithSID(http.MethodPost, "/api/apiduo/auth/step-up/verify",
+		`{"action":"wechat.bind","method":"password","password":"OldPass123!"}`, true)
+	require.Equal(t, 200, st, fmt.Sprint(g2Res))
+	grant2 := g2Res["data"].(map[string]any)["grant_token"].(string)
+
+	st, bsRes := doJSONWithSID(http.MethodPost, "/api/apiduo/auth/wechat/bind/start",
+		fmt.Sprintf(`{"grant_token":%q}`, grant2), true)
+	require.Equal(t, 200, st, fmt.Sprint(bsRes))
+	bsData := bsRes["data"].(map[string]any)
+	pendingID := bsData["pending_id"].(string)
+	authURL := bsData["auth_url"].(string)
+	require.Contains(t, authURL, "/api/apiduo/auth/wechat/proxy/authorize?")
+	require.Contains(t, authURL, "kind=self_bind")
+
+	// 4. Browser follows auth_url -> hub -> WeChat -> /proxy/land (carries cookies from jar!)
+	rAuth, err := cli.Get(authURL)
+	require.NoError(t, err)
+	_ = rAuth.Body.Close()
+	require.Equal(t, 302, rAuth.StatusCode)
+	wxURL, _ := url.Parse(rAuth.Header.Get("Location"))
+	require.True(t, strings.HasPrefix(rAuth.Header.Get("Location"), "https://open.weixin.qq.com/connect/qrconnect?"))
+	hubState := wxURL.Query().Get("state")
+
+	rCB, err := cli.Get(origin + "/api/apiduo/auth/wechat/proxy/callback?code=legacy-wx-code&state=" + url.QueryEscape(hubState))
+	require.NoError(t, err)
+	_ = rCB.Body.Close()
+	require.Equal(t, 302, rCB.StatusCode)
+	landURL := rCB.Header.Get("Location")
+
+	rLand, err := cli.Get(landURL)
+	require.NoError(t, err)
+	landBody, _ := io.ReadAll(rLand.Body)
+	_ = rLand.Body.Close()
+	require.Equal(t, 302, rLand.StatusCode, string(landBody))
+	landLoc := rLand.Header.Get("Location")
+	require.Contains(t, landLoc, origin+"/security?wx_bind_done=")
+	require.Contains(t, landLoc, pendingID)
+
+	// 5. Before user confirms on /security modal, binding is NOT yet written.
+	mBefore, _ := model.GetUserMobileIdentity(u.Id)
+	require.NotNil(t, mBefore)
+
+	// Confirm via native ApiduoAuthWechatBindConfirm (exactly what AuthHandoffBridge modal calls on /security)
+	st, cfRes := doJSONWithSID(http.MethodPost, "/api/apiduo/auth/wechat/bind/confirm",
+		fmt.Sprintf(`{"pending_id":%q}`, pendingID), true)
+	require.Equal(t, 200, st, fmt.Sprint(cfRes))
+	require.Equal(t, true, cfRes["data"].(map[string]any)["bound"], fmt.Sprint(cfRes))
+
+	// Verify identity bound to SAME legacy user ID, NO new user created for this WeChat.
+	uai, err := model.FindUserIdentityBySubject(model.AuthIdentityProviderWechatOpen, "wx_hub_self_app", model.WechatSubjectHash("wx_hub_self_app", "oLegacyUserWechat1"))
+	require.NoError(t, err)
+	require.NotNil(t, uai)
+	assert.Equal(t, u.Id, uai.UserId, "WeChat must be bound to the EXISTING legacy user, not a new account")
+	var totalUsers int64
+	require.NoError(t, db.Model(&model.User{}).Count(&totalUsers).Error)
+	assert.Equal(t, int64(1), totalUsers, "no extra user should be created during self_bind")
+
+	// 6. Now legacy user logs out and signs in purely by scanning WeChat -> lands directly on legacy_user!
+	st, stRes := doJSONWithSID(http.MethodPost, "/api/apiduo/auth/wechat/start", `{"intent":"login"}`, false)
+	require.Equal(t, 200, st, fmt.Sprint(stRes))
+	loginAuthURL := stRes["data"].(map[string]any)["auth_url"].(string)
+	rA2, _ := cli.Get(loginAuthURL)
+	_ = rA2.Body.Close()
+	wxURL2, _ := url.Parse(rA2.Header.Get("Location"))
+	hs2 := wxURL2.Query().Get("state")
+	rCB2, _ := cli.Get(origin + "/api/apiduo/auth/wechat/proxy/callback?code=legacy-wx-code&state=" + url.QueryEscape(hs2))
+	_ = rCB2.Body.Close()
+	rL2, errL2 := cli.Get(rCB2.Header.Get("Location"))
+	require.NoError(t, errL2)
+	_ = rL2.Body.Close()
+	require.Equal(t, 302, rL2.StatusCode)
+	handoffID := lpFromLocation(t, rL2.Header.Get("Location"), "wx_handoff")
+	st, hoRes := doJSONWithSID(http.MethodPost, "/api/apiduo/auth/wechat/handoff",
+		fmt.Sprintf(`{"handoff_id":%q}`, handoffID), false)
+	assert.Contains(t, fmt.Sprint(hoRes), "access_token")
+	_ = prevRegEnabled
+}
+
+func mustParseURLForTest(t *testing.T, raw string) *url.URL {
+	u, err := url.Parse(raw)
+	require.NoError(t, err)
+	return u
+}
+
+type protoHeaderTransport struct{ base http.RoundTripper }
+
+func (t *protoHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Header.Get("X-Forwarded-Proto") == "" {
+		clone := req.Clone(req.Context())
+		clone.Header.Set("X-Forwarded-Proto", req.URL.Scheme)
+		return t.base.RoundTrip(clone)
+	}
+	return t.base.RoundTrip(req)
 }

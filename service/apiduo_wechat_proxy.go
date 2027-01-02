@@ -332,11 +332,13 @@ func WechatProxyOriginAllowed(rawOrigin string) bool {
 }
 
 type WechatProxyExchangeResult struct {
-	OpenID  string `json:"openid"`
-	UnionID string `json:"unionid"`
-	AppID   string `json:"appid"`
-	Origin  string `json:"origin"`
-	State   string `json:"state"` // satellite's original state token, bound inside the hub flow
+	OpenID         string `json:"openid"`
+	UnionID        string `json:"unionid"`
+	AppID          string `json:"appid"`
+	Origin         string `json:"origin"`
+	State          string `json:"state"` // satellite's original state token, bound inside the hub flow
+	Kind           string `json:"kind,omitempty"`
+	ParentPendingID string `json:"parent_pending_id,omitempty"`
 }
 
 // ExchangeWechatProxyTicket redeems a one-time ticket at the hub over a direct
