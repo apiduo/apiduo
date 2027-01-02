@@ -37,7 +37,7 @@ FORBIDDEN = [
     "****", "调用 **（", "**（调用前先构造", "直接调用 （",
     "ConsumeNativeTOTPStepForLogin", "ComputeDisputeTargets", "computeDisputeTargets",
     "excessUncoveredFen", "recovered_value_fen", "basisRemainQty", "refundUsedQty", "已获补偿累计R",
-    "takeover_proof_hash", "restart=yes",
+    "takeover_proof_hash", "restart=yes", "remainingQtyAfter", "额外再加发 `Domain=apiduo.cn", "自带父域 Cookie 清理中间件", "自有父域 Cookie 清理中间件", "可选清理 `.env` 中冗余的 `SESSION_COOKIE_DOMAIN`",
 ]
 for f in FORBIDDEN:
     for i, l in enumerate(L, 1):
