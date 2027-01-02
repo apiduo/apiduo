@@ -62,6 +62,12 @@ FORBIDDEN = [
     '不触发本函数、零额外 DB 查询',
     '`Header().Set("Cookie"',
     '只调用 `/api/apiduo/studio/auth/*`（`password-login`',
+    'APIDUO_HOST_ONLY_REVOKE_LEGACY_SESSIONS',
+    '`deriveNext` 推导改写，又会绕开',
+    '秘密链恢复',
+    '不受 30s 宽限期限制，代数恒等',
+    '代数恒等证明',
+    '推导恢复器',
 ]
 for f in FORBIDDEN:
     for i, l in enumerate(L, 1):
