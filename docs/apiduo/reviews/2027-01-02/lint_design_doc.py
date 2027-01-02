@@ -50,6 +50,9 @@ FORBIDDEN = [
     '只对非受控精确键名调用它',
     '192.0.0.7` 放行',
     '包含本函数与后续 `CreateStudioPasswordSession` 的整个会话签发事务',
+    '`SELECT key, value FROM options WHERE key IN',
+    '`SELECT key FROM options WHERE',
+    '.Where("key IN ?',
 ]
 for f in FORBIDDEN:
     for i, l in enumerate(L, 1):
