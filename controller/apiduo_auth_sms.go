@@ -69,6 +69,7 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 		"auth_methods":                      authMethods,
 		"mobile_register_enabled":           mobileReg && anonymousSMSAvailable,
 		"password_login_enabled":            passwordLogin,
+		"password_register_enabled":         common.PasswordRegisterEnabled && !service.PhonePasswordRegisterForbidden(c.Request.Host),
 		"wechat_bind_phone_enabled":         wechatBindPhoneEnabled,
 		"captcha_scene_id":                  captchaSceneID,
 		"captcha_prefix":                    captchaPrefix,

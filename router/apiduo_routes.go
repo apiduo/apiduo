@@ -64,6 +64,9 @@ func registerApiduoRoutes(g *gin.RouterGroup) {
 	// Protect merged site credit pools from accidental whole-pool invalidate/delete on upstream routes
 	// registered AFTER this call (subscriptionAdminRoute group is declared later in api-router.go).
 	g.Use(SitePoolAdminWriteGuard())
+	// Per-host policy: forbid username+password registration on designated hosts (e.g. jieapi.cn).
+	// Must be registered before upstream userRoute.POST("/register") so its middleware runs first.
+	g.Use(PhoneOnlyRegisterHostGuard())
 
 	// APIDUO:user-coding-admin:BEGIN
 	// 用户管理的业务域视图：静态子路径 /admin-coding 与 /domains 优先于 /api/user/:id，不与现有路由冲突。

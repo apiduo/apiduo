@@ -503,7 +503,8 @@ func anonymousPhoneLoginAvailableForRequest(c *gin.Context) bool {
 	if !smsAvailableForRequest(c) {
 		return false
 	}
-	if !common.GetPhoneAuthAdminSettings().AnonymousPhoneLoginEnabled {
+	hostAllowlisted := service.AnonymousPhoneAllowedForHost(c.Request.Host)
+	if !common.GetPhoneAuthAdminSettings().AnonymousPhoneLoginEnabled && !hostAllowlisted {
 		return false
 	}
 	if site := common.FindBrandSiteByHost(c.Request.Host); site != nil {
@@ -525,7 +526,10 @@ func enforceSMSIntentPolicy(c *gin.Context, intent string) error {
 	// Layer 1: admin feature switches (explicit policy refusal -> 403 auth_method_disabled).
 	switch intent {
 	case model.PhoneSceneLogin:
-		if !admin.SMSEnabled || !admin.AnonymousPhoneLoginEnabled {
+		if !admin.SMSEnabled {
+			return service.ErrPhoneSceneDisabled
+		}
+		if !admin.AnonymousPhoneLoginEnabled && !service.AnonymousPhoneAllowedForHost(c.Request.Host) {
 			return service.ErrPhoneSceneDisabled
 		}
 		if site := common.FindBrandSiteByHost(c.Request.Host); site != nil {

@@ -66,6 +66,7 @@ export function ApiduoAuthPanel({
   const [icpNumber, setIcpNumber] = useState('')
   const [sandboxMode, setSandboxMode] = useState(false)
   const [mobileRegisterEnabled, setMobileRegisterEnabled] = useState(true)
+  const [cfgPasswordRegEnabled, setCfgPasswordRegEnabled] = useState<boolean | null>(null)
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
   const [flowId, setFlowId] = useState('')
@@ -83,6 +84,9 @@ export function ApiduoAuthPanel({
         setHumanVerifyContext(humanVerifyContextFromSiteConfig(cfg))
         setMethods(cfg.auth_methods)
         setMobileRegisterEnabled(Boolean(cfg.mobile_register_enabled))
+        if (typeof cfg.password_register_enabled === 'boolean') {
+          setCfgPasswordRegEnabled(cfg.password_register_enabled)
+        }
         setIcpNumber(cfg.icp_number)
         setSandboxMode(Boolean(cfg.sandbox_mode))
         if (cfg.resend_cooldown && cfg.resend_cooldown > 0) {
@@ -241,9 +245,11 @@ export function ApiduoAuthPanel({
     (variant === 'signup' ? mobileRegisterEnabled : true)
   const showMobile = mobileAllowed
   const showWechat = effectiveMethods.includes('wechat')
+  const effectivePasswordRegEnabled =
+    cfgPasswordRegEnabled !== null ? cfgPasswordRegEnabled : passwordRegisterEnabled
   const showPassword =
     (effectiveMethods.includes('password') || !showMobile) &&
-    (variant === 'signup' ? passwordRegisterEnabled : true)
+    (variant === 'signup' ? effectivePasswordRegEnabled : true)
 
   const tabs: Array<{ key: 'mobile' | 'wechat' | 'password'; label: string }> = []
   if (variant === 'login') {
@@ -345,7 +351,10 @@ export function ApiduoAuthPanel({
         </div>
       )
     }
-    return passwordForm ?? <UserAuthForm redirectTo={redirectTo} />
+    if (effectiveTab === 'password') {
+      return passwordForm ?? <UserAuthForm redirectTo={redirectTo} />
+    }
+    return null
   }
 
   return (

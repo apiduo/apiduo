@@ -121,6 +121,22 @@ describe('ApiduoAuthPanel', () => {
     expect(stabs[0]).toHaveTextContent('SMS verification')
   })
 
+  it('注册页在 password_register_enabled=false 时只显示手机号与微信 Tab，绝不出现密码注册', async () => {
+    apiState.cfg = {
+      ...baseCfg,
+      auth_methods: ['wechat', 'mobile', 'password'],
+      password_login_enabled: true,
+      password_register_enabled: false,
+      mobile_register_enabled: true,
+    }
+    render(<ApiduoAuthPanel variant='signup' passwordRegisterEnabled passwordForm={<div>signup-password-form</div>} />)
+    await waitFor(() => expect(screen.getByPlaceholderText('Phone number (mainland China)')).toBeInTheDocument())
+    expect(screen.queryByRole('tab', { name: 'Password' })).toBeNull()
+    expect(screen.queryByText('signup-password-form')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'SMS verification' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'WeChat login' })).toBeInTheDocument()
+  })
+
   it('关闭密码登录时登录页回退默认手机号 Tab', async () => {
     apiState.cfg = { ...baseCfg, auth_methods: ['mobile', 'wechat'], password_login_enabled: false }
     render(<ApiduoAuthPanel />)

@@ -28,6 +28,7 @@ export interface PhoneAuthSiteConfig {
   auth_methods: string[]
   mobile_register_enabled: boolean
   password_login_enabled: boolean
+  password_register_enabled?: boolean
   wechat_bind_phone_enabled?: boolean
   legacy_password_migration_enabled?: boolean
   captcha_scene_id: string
