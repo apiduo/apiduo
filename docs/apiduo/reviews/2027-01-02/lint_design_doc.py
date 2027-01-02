@@ -37,7 +37,7 @@ FORBIDDEN = [
     "****", "调用 **（", "**（调用前先构造", "直接调用 （",
     "ConsumeNativeTOTPStepForLogin", "ComputeDisputeTargets", "computeDisputeTargets",
     "excessUncoveredFen", "recovered_value_fen", "basisRemainQty", "refundUsedQty", "已获补偿累计R",
-    "takeover_proof_hash", "restart=yes", "`Domain=apiduo.cn` 的 `new_api_has_session`", "同名项归零", "asciiKey(48) NULL", "asciiKey(64) NULL", "asciiKey(128) NULL", "asciiKey(150) NULL", "remainingQtyAfter", "额外再加发 `Domain=apiduo.cn", "自带父域 Cookie 清理中间件", "自有父域 Cookie 清理中间件", "可选清理 `.env` 中冗余的 `SESSION_COOKIE_DOMAIN`",
+    "takeover_proof_hash", "restart=yes", "父域 hint 过期指令只在非主域", "`Clauses(clause.OnConflict{DoNothing: true})` 执行 `Create` 插入一条零 delta 纯审计记录", "`Domain=apiduo.cn` 的 `new_api_has_session`", "同名项归零", "asciiKey(48) NULL", "asciiKey(64) NULL", "asciiKey(128) NULL", "asciiKey(150) NULL", "remainingQtyAfter", "额外再加发 `Domain=apiduo.cn", "自带父域 Cookie 清理中间件", "自有父域 Cookie 清理中间件", "可选清理 `.env` 中冗余的 `SESSION_COOKIE_DOMAIN`",
 ]
 for f in FORBIDDEN:
     for i, l in enumerate(L, 1):
