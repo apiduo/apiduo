@@ -60,6 +60,8 @@ FORBIDDEN = [
     '同名值 ≥2 个时先执行',
     '且 R2/R3 同名 `new_api_refresh` ≥2 个时启用',
     '不触发本函数、零额外 DB 查询',
+    '`Header().Set("Cookie"',
+    '只调用 `/api/apiduo/studio/auth/*`（`password-login`',
 ]
 for f in FORBIDDEN:
     for i, l in enumerate(L, 1):
