@@ -86,19 +86,45 @@ describe('ApiduoAuthPanel', () => {
 
     resolveCfg(baseCfg)
     await waitFor(() => {
-      expect(screen.getByPlaceholderText('Phone number (mainland China)')).toBeInTheDocument()
+      expect(screen.getByText('password-form')).toBeInTheDocument()
     })
   })
 
-  it('登录面板默认展示手机号输入，点击密码 Tab 可切到密码表单', async () => {
+  it('登录面板默认展示「用户名+密码」表单，点击手机号 Tab 可切到短信表单', async () => {
     const user = userEvent.setup()
     render(<ApiduoAuthPanel />)
 
     await waitFor(() => {
-      expect(screen.getByPlaceholderText('Phone number (mainland China)')).toBeInTheDocument()
+      expect(screen.getByText('password-form')).toBeInTheDocument()
     })
-    await user.click(screen.getByRole('tab', { name: 'Password' }))
-    expect(screen.getByText('password-form')).toBeInTheDocument()
+    // Password tab is the first tab in login mode
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs[0]).toHaveTextContent('Password')
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
+
+    await user.click(screen.getByRole('tab', { name: 'SMS verification' }))
+    expect(screen.getByPlaceholderText('Phone number (mainland China)')).toBeInTheDocument()
+  })
+
+  it('同时开放微信+手机号+密码时登录页仍默认密码且密码排首位，注册页默认手机号', async () => {
+    apiState.cfg = { ...baseCfg, auth_methods: ['wechat', 'mobile', 'password'], password_login_enabled: true }
+    const { unmount } = render(<ApiduoAuthPanel />)
+    await waitFor(() => expect(screen.getByText('password-form')).toBeInTheDocument())
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map((el) => el.textContent)).toEqual(['Password', 'SMS verification', 'WeChat login'])
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
+    unmount()
+
+    render(<ApiduoAuthPanel variant='signup' />)
+    await waitFor(() => expect(screen.getByPlaceholderText('Phone number (mainland China)')).toBeInTheDocument())
+    const stabs = screen.getAllByRole('tab')
+    expect(stabs[0]).toHaveTextContent('SMS verification')
+  })
+
+  it('关闭密码登录时登录页回退默认手机号 Tab', async () => {
+    apiState.cfg = { ...baseCfg, auth_methods: ['mobile', 'wechat'], password_login_enabled: false }
+    render(<ApiduoAuthPanel />)
+    await waitFor(() => expect(screen.getByPlaceholderText('Phone number (mainland China)')).toBeInTheDocument())
   })
 
   it('signup 模式下 mobile_register_enabled=false 时不展示手机号 Tab', async () => {

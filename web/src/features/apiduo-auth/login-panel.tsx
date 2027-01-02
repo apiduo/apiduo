@@ -102,10 +102,19 @@ export function ApiduoAuthPanel({
           }
           return
         }
-        // WeChat-first ordering: prefer WeChat QR over anonymous SMS when both are enabled.
-        if (cfg.auth_methods.includes('wechat')) setActiveTab('wechat')
-        else if (cfg.auth_methods.includes('mobile')) setActiveTab('mobile')
-        else setActiveTab('password')
+        // Backward-compatible for legacy password accounts: on sign-in, default to
+        // username+password whenever password login is enabled. Phone SMS and WeChat
+        // remain one click away in sibling tabs. If password login is disabled for
+        // the site, fall back to SMS then WeChat.
+        if (cfg.password_login_enabled !== false && cfg.auth_methods.includes('password')) {
+          setActiveTab('password')
+        } else if (cfg.auth_methods.includes('mobile')) {
+          setActiveTab('mobile')
+        } else if (cfg.auth_methods.includes('wechat')) {
+          setActiveTab('wechat')
+        } else {
+          setActiveTab('password')
+        }
       } catch {
         // Config fetch failed: fall back to password form so login never dead-ends.
         if (!cancelled) {
@@ -237,9 +246,16 @@ export function ApiduoAuthPanel({
     (variant === 'signup' ? passwordRegisterEnabled : true)
 
   const tabs: Array<{ key: 'mobile' | 'wechat' | 'password'; label: string }> = []
-  if (showMobile) tabs.push({ key: 'mobile', label: t('SMS verification') })
-  if (showWechat) tabs.push({ key: 'wechat', label: t('WeChat login') })
-  if (showPassword) tabs.push({ key: 'password', label: t('Password') })
+  if (variant === 'login') {
+    // Legacy-friendly order on sign-in: Password first, then SMS / WeChat.
+    if (showPassword) tabs.push({ key: 'password', label: t('Password') })
+    if (showMobile) tabs.push({ key: 'mobile', label: t('SMS verification') })
+    if (showWechat) tabs.push({ key: 'wechat', label: t('WeChat login') })
+  } else {
+    if (showMobile) tabs.push({ key: 'mobile', label: t('SMS verification') })
+    if (showWechat) tabs.push({ key: 'wechat', label: t('WeChat login') })
+    if (showPassword) tabs.push({ key: 'password', label: t('Password') })
+  }
 
   const effectiveTab = tabs.some((tb) => tb.key === activeTab)
     ? activeTab
