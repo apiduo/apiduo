@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""设计文档物理单源与语法级一致性 linter（无 LLM 判断，3 秒内扫完全文）"""
+import re
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/apiduo-unify-claude/docs/apiduo/go-native-unified-sites-architecture-2027-01-02.md")
+t = p.read_text()
+L = t.split("\n")
+errors = []
+
+# 1. Backtick parity outside fenced code blocks
+in_f = False
+for i, l in enumerate(L, 1):
+    if l.strip().startswith("```"):
+        in_f = not in_f
+        continue
+    if not in_f and l.count("`") % 2 == 1:
+        errors.append(f"L{i} odd backticks")
+if in_f:
+    errors.append("unclosed code fence at EOF")
+
+# 2. Markdown table unescaped pipe count consistency
+in_t, exp = False, None
+for i, l in enumerate(L, 1):
+    if l.startswith("|"):
+        n = len(re.findall(r"(?<!\\)\|", l))
+        if not in_t:
+            in_t, exp = True, n
+        elif n != exp:
+            errors.append(f"L{i} table column pipes {n} != expected {exp}")
+    else:
+        in_t, exp = False, None
+
+# 3. Malformed patch concatenation artifacts & deprecated tokens
+FORBIDDEN = [
+    "****", "调用 **（", "**（调用前先构造", "直接调用 （",
+    "ConsumeNativeTOTPStepForLogin", "ComputeDisputeTargets", "computeDisputeTargets",
+    "excessUncoveredFen", "recovered_value_fen", "basisRemainQty", "refundUsedQty", "已获补偿累计R",
+    "takeover_proof_hash", "restart=yes", "VerificationScopeStudio",
+]
+for f in FORBIDDEN:
+    for i, l in enumerate(L, 1):
+        if f in l:
+            # Ignore explicit test assertions checking absence? None in doc text.
+            errors.append(f"L{i} forbidden stale/malformed token {f!r}")
+
+# 4. DDL table.column existence for all studio_* tables
+tables = {}
+cur = None
+for i in range(min(380, len(L)), min(450, len(L))):
+    m = re.match(r'\d+\.\s+\*\*`(studio_[a-z_]+)`\*\*', L[i])
+    if m:
+        cur = m.group(1)
+        tables[cur] = set()
+    if cur:
+        for cm in re.finditer(r'`([a-z][a-z0-9_]*)`\s+(?:asciiKey|asciiKeyCollate|bigint|int|text|mediumtext|varchar|bool|float)', L[i]):
+            tables[cur].add(cm.group(1))
+for i, l in enumerate(L, 1):
+    for m in re.finditer(r'`(studio_[a-z_]+)\.([a-z][a-z0-9_]*)`', l):
+        if m.group(1) not in tables or m.group(2) not in tables[m.group(1)]:
+            errors.append(f"L{i} undefined DDL reference {m.group(1)}.{m.group(2)}")
+
+# 5. Prefix string length arithmetic verification
+for i, l in enumerate(L, 1):
+    for m in re.finditer(r"前缀 `'([A-Za-z0-9_:]+:)'` 长 (\d+)", l):
+        if len(m.group(1)) != int(m.group(2)):
+            errors.append(f"L{i} prefix '{m.group(1)}' real length {len(m.group(1))} != stated {m.group(2)}")
+
+# 6. CloseOpenDisputeTx 7-arg call check (no bare undefined `result`)
+for i, l in enumerate(L, 1):
+    for m in re.finditer(r'closeOpenDisputeTx\(tx, [^`\n]+', l):
+        parts = m.group(0).split(", ")
+        if len(parts) == 7 and parts[5].strip() == "result":
+            errors.append(f"L{i} closeOpenDisputeTx passes bare undefined result arg: {m.group(0)}")
+
+if errors:
+    print(f"FAILED with {len(errors)} errors:")
+    for e in errors[:50]:
+        print("  -", e)
+    sys.exit(1)
+print(f"PASS: {p.name} passed all mechanical lint checks ({len(L)} lines).")
