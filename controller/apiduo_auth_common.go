@@ -472,6 +472,17 @@ func wechatAvailableForRequest(c *gin.Context) bool {
 	if service.IsAuthSandboxContext(c.Request.Context()) {
 		return common.GetPhoneAuthAdminSettings().WechatEnabled
 	}
+	if pol, ok := service.ResolveHostAuthPolicy(c.Request.Host); ok {
+		if !pol.WechatLogin {
+			return false
+		}
+		// WeChat explicitly enabled in hot policy for this host:
+		if up := service.WechatProxyUpstreamOrigin(); up != "" {
+			return service.WechatProxyHubReady(c.Request.Context())
+		}
+		r := service.ResolveAuthCredentials()
+		return r.WechatAppID != "" && r.WechatAppSecret != ""
+	}
 	if service.WechatProxyEnabledForHost(c.Request.Host) {
 		if !common.GetPhoneAuthAdminSettings().WechatEnabled {
 			return false
@@ -498,9 +509,18 @@ func wechatBindPhoneAvailableForRequest(c *gin.Context) bool {
 
 // anonymousPhoneLoginAvailableForRequest: anonymous /sms/send + /sms/verify direct phone login
 // (requires SMS channel switch + anonymous_phone_login_enabled switch; default OFF).
+// anonymousPhoneLoginAvailableForRequest reports whether /sms/send + /sms/verify with
+// PhoneSceneLogin is allowed for this request Host. This covers BOTH anonymous phone
+// login and phone-first registration (new phone numbers create an account at verify time).
 func anonymousPhoneLoginAvailableForRequest(c *gin.Context) bool {
 	refreshPhoneAuthSettings()
 	if !smsAvailableForRequest(c) {
+		return false
+	}
+	if pol, ok := service.ResolveHostAuthPolicy(c.Request.Host); ok {
+		if pol.MobileLogin || pol.MobileRegister {
+			return true
+		}
 		return false
 	}
 	hostAllowlisted := service.AnonymousPhoneAllowedForHost(c.Request.Host)
@@ -526,22 +546,8 @@ func enforceSMSIntentPolicy(c *gin.Context, intent string) error {
 	// Layer 1: admin feature switches (explicit policy refusal -> 403 auth_method_disabled).
 	switch intent {
 	case model.PhoneSceneLogin:
-		if !admin.SMSEnabled {
+		if !admin.SMSEnabled || !anonymousPhoneLoginAvailableForRequest(c) {
 			return service.ErrPhoneSceneDisabled
-		}
-		if !admin.AnonymousPhoneLoginEnabled && !service.AnonymousPhoneAllowedForHost(c.Request.Host) {
-			return service.ErrPhoneSceneDisabled
-		}
-		if site := common.FindBrandSiteByHost(c.Request.Host); site != nil {
-			found := false
-			for _, m := range site.AuthMethods {
-				if m == "mobile" {
-					found = true
-				}
-			}
-			if !found {
-				return service.ErrPhoneSceneDisabled
-			}
 		}
 	case model.PhoneSceneWechatBind:
 		if !admin.SMSEnabled || !admin.WechatBindPhoneEnabled {
@@ -682,6 +688,12 @@ func isMobileRegistrationAllowed(brandSite *common.BrandSite) bool {
 }
 
 func isMobileRegistrationAllowedForRequest(c *gin.Context, brandSite *common.BrandSite) bool {
+	if !common.RegisterEnabled || operation_setting.SelfUseModeEnabled {
+		return false
+	}
+	if pol, ok := service.ResolveHostAuthPolicy(c.Request.Host); ok {
+		return pol.MobileRegister && smsAvailableForRequest(c)
+	}
 	if !isMobileRegistrationAllowed(brandSite) {
 		return false
 	}

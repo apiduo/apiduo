@@ -30,10 +30,9 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 	siteName := ""
 	logo := ""
 	icp := ""
-	// Keep site-config consistent with isMobileRegistrationAllowed: self-use mode or
-	// globally disabled registration must not advertise automatic account creation.
 	mobileReg := cfg.MobileRegisterEnabled && common.RegisterEnabled && !operation_setting.SelfUseModeEnabled
 	passwordLogin := common.PasswordLoginEnabled
+	passwordReg := common.PasswordRegisterEnabled
 	if site != nil {
 		authMethods = site.AuthMethods
 		siteName = site.SiteName
@@ -42,11 +41,55 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 		mobileReg = site.MobileRegisterEnabled && mobileReg
 		passwordLogin = site.PasswordLoginEnabled
 	}
+
 	wechatAvailable := wechatAvailableForRequest(c)
 	anonymousSMSAvailable := anonymousPhoneLoginAvailableForRequest(c)
-	wechatBindPhoneEnabled := refreshAndGetWechatBindPhoneEnabled()
-	// Mobile tab (anonymous SMS login) requires anonymous_phone_login_enabled; do NOT show
-	// a broken SMS login tab when only WeChat phone binding is enabled.
+
+	// Hot per-host policy (options.ApiduoHostAuthPolicies) overrides login methods &
+	// registration switches for matching hosts with zero container restarts.
+	captchaSceneID, captchaPrefix, captchaRegion := service.CaptchaPublicConfig()
+	sandboxMode := service.IsAuthSandboxContext(c.Request.Context())
+	captchaEnabled := captchaSceneID != "" && !sandboxMode
+	if pol, ok := service.ResolveHostAuthPolicy(c.Request.Host); ok {
+		authMethods = []string{}
+		if pol.PasswordLogin && common.PasswordLoginEnabled {
+			authMethods = append(authMethods, "password")
+		}
+		if pol.MobileLogin || pol.MobileRegister {
+			if smsAvailableForRequest(c) {
+				authMethods = append(authMethods, "mobile")
+			}
+		}
+		if pol.WechatLogin && wechatAvailable {
+			authMethods = append(authMethods, "wechat")
+		}
+		passwordLogin = pol.PasswordLogin && common.PasswordLoginEnabled
+		passwordReg = pol.PasswordRegister && common.RegisterEnabled && !operation_setting.SelfUseModeEnabled
+		mobileReg = pol.MobileRegister && common.RegisterEnabled && !operation_setting.SelfUseModeEnabled && smsAvailableForRequest(c)
+		writeAuthFlowSuccess(c, gin.H{
+			"site_name":                 siteName,
+			"logo":                      logo,
+			"icp_number":                icp,
+			"auth_methods":              authMethods,
+			"mobile_register_enabled":   mobileReg,
+			"password_login_enabled":    passwordLogin,
+			"password_register_enabled": passwordReg,
+			"wechat_bind_phone_enabled": refreshAndGetWechatBindPhoneEnabled(),
+			"captcha_scene_id":          func() string { id, _, _ := service.CaptchaPublicConfig(); return id }(),
+			"captcha_prefix":            func() string { _, p, _ := service.CaptchaPublicConfig(); return p }(),
+			"captcha_region":            func() string { _, _, r := service.CaptchaPublicConfig(); return r }(),
+			"captcha_enabled": func() bool {
+				id, _, _ := service.CaptchaPublicConfig()
+				return id != "" && !service.IsAuthSandboxContext(c.Request.Context())
+			}(),
+			"sandbox_mode":                      service.IsAuthSandboxContext(c.Request.Context()),
+			"resend_cooldown":                   smsResendCooldownSeconds(),
+			"passkey_enabled":                   system_setting.PasskeySettingsSnapshot().Enabled,
+			"legacy_password_migration_enabled": cfg.LegacyPasswordMigrationEnabled,
+		})
+		return
+	}
+
 	if !anonymousSMSAvailable {
 		authMethods = filterStrings(authMethods, "mobile")
 	}
@@ -59,9 +102,7 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 	if len(authMethods) == 0 && !anonymousSMSAvailable {
 		authMethods = []string{}
 	}
-	captchaSceneID, captchaPrefix, captchaRegion := service.CaptchaPublicConfig()
-	sandboxMode := service.IsAuthSandboxContext(c.Request.Context())
-	captchaEnabled := captchaSceneID != "" && !sandboxMode
+	passwordReg = passwordReg && !service.PhonePasswordRegisterForbidden(c.Request.Host)
 	writeAuthFlowSuccess(c, gin.H{
 		"site_name":                         siteName,
 		"logo":                              logo,
@@ -69,8 +110,8 @@ func ApiduoAuthSiteConfig(c *gin.Context) {
 		"auth_methods":                      authMethods,
 		"mobile_register_enabled":           mobileReg && anonymousSMSAvailable,
 		"password_login_enabled":            passwordLogin,
-		"password_register_enabled":         common.PasswordRegisterEnabled && !service.PhonePasswordRegisterForbidden(c.Request.Host),
-		"wechat_bind_phone_enabled":         wechatBindPhoneEnabled,
+		"password_register_enabled":         passwordReg,
+		"wechat_bind_phone_enabled":         refreshAndGetWechatBindPhoneEnabled(),
 		"captcha_scene_id":                  captchaSceneID,
 		"captcha_prefix":                    captchaPrefix,
 		"captcha_region":                    captchaRegion,

@@ -548,6 +548,16 @@ export interface PhoneAuthAdminConfigResponse {
   sandbox_enabled?: boolean
   pepper_configured?: boolean
   credentials?: AuthCredentialsSnapshot
+  host_auth_policies?: Record<string, HostAuthPolicyRule>
+}
+
+export interface HostAuthPolicyRule {
+  password_login: boolean
+  mobile_login: boolean
+  wechat_login: boolean
+  password_register: boolean
+  mobile_register: boolean
+  wechat_register: boolean
 }
 
 export async function getPhoneAuthAdminConfig(): Promise<PhoneAuthAdminConfigResponse> {
@@ -561,7 +571,9 @@ export async function getPhoneAuthAdminConfig(): Promise<PhoneAuthAdminConfigRes
 }
 
 export async function updatePhoneAuthAdminConfig(
-  settings: PhoneAuthAdminSettings
+  settings: PhoneAuthAdminSettings & {
+    host_auth_policies?: Record<string, HostAuthPolicyRule>
+  }
 ): Promise<PhoneAuthAdminSettings> {
   const { data } = await api.put<ApiEnvelope<PhoneAuthAdminSettings>>(
     '/api/apiduo/auth/admin/config',

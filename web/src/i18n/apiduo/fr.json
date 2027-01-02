@@ -2783,6 +2783,22 @@
     "— submit a video job and get a task_id immediately": "— soumettre une tâche vidéo et obtenir un task_id immédiatement",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— l'appelant n'a pas envoyé d'en-tête Accept. curl envoie */* par défaut, donc il passe ; les autres outils doivent mettre Accept: application/json, text/event-stream.",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— le texte d'erreur est renvoyé tel quel. Le plus souvent : aucun modèle activé dans le registre (models.list renvoie 0), quota épuisé ou liste de modèles sur le jeton, ou un paramètre hors du périmètre déclaré (refusé localement, jamais facturé).",
-    "— the token is missing or dead. Check the space after Bearer.": "— le jeton manque ou est mort. Vérifiez l'espace après Bearer."
+    "— the token is missing or dead. Check the space after Bearer.": "— le jeton manque ou est mort. Vérifiez l'espace après Bearer.",
+    "Per-domain login & sign-up policy (hot reload, zero restart)": "Stratégie de connexion/inscription par domaine (à chaud, sans redémarrage)",
+    "Hosts listed here use ONLY these switches; domains not listed keep global settings. Supports exact hosts (jieapi.cn) and wildcard suffixes (*.apiduo.cn); exact match wins. Updates apply in-memory immediately and sync across instances within ~3 seconds.": "Les domaines listés ici utilisent UNIQUEMENT ces commutateurs ; les domaines non listés conservent les paramètres globaux. Prend en charge les hôtes exacts (jieapi.cn) et les suffixes génériques (*.apiduo.cn) ; correspondance exacte prioritaire. Application immédiate en mémoire et synchronisation en ~3 s sans redémarrage.",
+    "Password login": "Connexion par mot de passe",
+    "Phone SMS login": "Connexion par SMS",
+    "Password sign-up": "Inscription par mot de passe",
+    "Phone SMS sign-up": "Inscription par téléphone",
+    "WeChat sign-up": "Inscription WeChat",
+    "Domain / pattern": "Domaine / motif",
+    "Remove": "Supprimer",
+    "No per-domain overrides configured. All domains follow global settings.": "Aucune stratégie par domaine configurée. Tous les domaines suivent les paramètres globaux.",
+    "Add domain": "Ajouter un domaine",
+    "Save per-domain policies": "Enregistrer les stratégies par domaine",
+    "Saving...": "Enregistrement...",
+    "Per-domain login & sign-up policies saved (effective immediately, no restart)": "Stratégies par domaine enregistrées (effet immédiat, sans redémarrage)",
+    "This domain is already in the list": "Ce domaine est déjà dans la liste",
+    "Note: at least one login method must remain enabled per domain. Password sign-up requires Password login enabled. WeChat sign-up follows WeChat login. Global SMS switch, daily budget and phone rate limits still apply.": "Remarque : au moins une méthode de connexion doit rester active par domaine. L’inscription par mot de passe nécessite la connexion par mot de passe. L’inscription WeChat suit la connexion WeChat. Le commutateur SMS global, le budget quotidien et les limites de fréquence restent actifs."
   }
 }

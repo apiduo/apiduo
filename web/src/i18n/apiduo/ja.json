@@ -2783,6 +2783,22 @@
     "— submit a video job and get a task_id immediately": "動画ジョブを投入し、すぐに task_id を返す",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— 呼び出し側が Accept ヘッダーを送っていません。curl は既定で */* を送るので通りますが、他のツールでは Accept: application/json, text/event-stream を明示してください。",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— エラー本文がそのまま返ります。多いのは 3 つ：能力登録に有効なモデルが無い（models.list が 0 件）、トークンの残高不足かモデル制限、モデルの宣言範囲外のパラメータ（これはローカルで拒否され、課金されません）。",
-    "— the token is missing or dead. Check the space after Bearer.": "— トークンが無いか失効しています。Bearer の後の空白を確認してください。"
+    "— the token is missing or dead. Check the space after Bearer.": "— トークンが無いか失効しています。Bearer の後の空白を確認してください。",
+    "Per-domain login & sign-up policy (hot reload, zero restart)": "ドメイン別ログイン/登録ポリシー（ホットリロード、再起動不要）",
+    "Hosts listed here use ONLY these switches; domains not listed keep global settings. Supports exact hosts (jieapi.cn) and wildcard suffixes (*.apiduo.cn); exact match wins. Updates apply in-memory immediately and sync across instances within ~3 seconds.": "ここに登録されたホストにはこのスイッチのみが適用され、未登録のホストはグローバル設定を使用します。完全一致（jieapi.cn）とワイルドカード（*.apiduo.cn）に対応し、完全一致が優先されます。保存後即座にメモリに反映され、約3秒で他ノードにも同期されます（再起動不要）。",
+    "Password login": "パスワードログイン",
+    "Phone SMS login": "SMS認証ログイン",
+    "Password sign-up": "パスワード登録",
+    "Phone SMS sign-up": "電話番号登録",
+    "WeChat sign-up": "WeChat登録",
+    "Domain / pattern": "ドメイン / パターン",
+    "Remove": "削除",
+    "No per-domain overrides configured. All domains follow global settings.": "ドメイン別の上書き設定はありません。すべてのドメインがグローバル設定に従います。",
+    "Add domain": "ドメインを追加",
+    "Save per-domain policies": "ドメインポリシーを保存",
+    "Saving...": "保存中...",
+    "Per-domain login & sign-up policies saved (effective immediately, no restart)": "ドメインポリシーを保存し、即座に反映されました（再起動不要）",
+    "This domain is already in the list": "このドメインはすでにリストにあります",
+    "Note: at least one login method must remain enabled per domain. Password sign-up requires Password login enabled. WeChat sign-up follows WeChat login. Global SMS switch, daily budget and phone rate limits still apply.": "注：各ドメインで少なくとも1つのログイン方法が有効である必要があります。パスワード登録にはパスワードログインが必要です。WeChat登録はWeChatログインに従います。グローバルSMSスイッチ、1日の予算、レート制限は引き続き適用されます。"
   }
 }

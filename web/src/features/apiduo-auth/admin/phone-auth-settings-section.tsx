@@ -35,6 +35,7 @@ import {
   type PhoneAuthAdminSettings,
 } from '../api'
 import { CredentialsConfigCards } from './credentials-config-cards'
+import { HostAuthPolicyCard } from './host-auth-policy-card'
 import { PhoneIdentityAdminCard } from './phone-identity-admin-card'
 
 export function PhoneAuthSettingsSection() {
@@ -82,6 +83,7 @@ export function PhoneAuthSettingsSection() {
       const saved = await updatePhoneAuthAdminConfig({
         ...draft,
         block_virtual_prefixes: prefixes,
+        host_auth_policies: data?.host_auth_policies ?? {},
       })
       setDraft(saved)
       setPrefixText((saved.block_virtual_prefixes ?? []).join(', '))
@@ -346,7 +348,12 @@ export function PhoneAuthSettingsSection() {
         </Button>
       </div>
 
-      <CredentialsConfigCards onCredentialsChanged={() => void load()} />
+      <HostAuthPolicyCard
+          key={JSON.stringify(data.host_auth_policies ?? {})}
+          initialPolicies={data.host_auth_policies}
+          onSaved={() => void load()}
+        />
+        <CredentialsConfigCards onCredentialsChanged={() => void load()} />
 
       <PhoneIdentityAdminCard />
     </div>

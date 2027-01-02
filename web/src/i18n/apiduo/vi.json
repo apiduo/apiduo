@@ -2784,6 +2784,22 @@
     "— submit a video job and get a task_id immediately": "— gửi tác vụ video và nhận task_id ngay",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— bên gọi không gửi header Accept. curl mặc định gửi */* nên vẫn qua; công cụ khác phải tự đặt Accept: application/json, text/event-stream.",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— nội dung lỗi được trả về nguyên văn. Thường gặp ba trường hợp: chưa bật model nào trong sổ đăng ký năng lực (models.list trả 0), token hết hạn mức hoặc bị giới hạn model, hoặc tham số vượt khai báo của model (bị chặn ngay tại chỗ, không tính phí).",
-    "— the token is missing or dead. Check the space after Bearer.": "— thiếu token hoặc token đã hết hiệu lực. Kiểm tra dấu cách sau Bearer."
+    "— the token is missing or dead. Check the space after Bearer.": "— thiếu token hoặc token đã hết hiệu lực. Kiểm tra dấu cách sau Bearer.",
+    "Per-domain login & sign-up policy (hot reload, zero restart)": "Chính sách đăng nhập/đăng ký theo tên miền (cập nhật nóng, không cần khởi động lại)",
+    "Hosts listed here use ONLY these switches; domains not listed keep global settings. Supports exact hosts (jieapi.cn) and wildcard suffixes (*.apiduo.cn); exact match wins. Updates apply in-memory immediately and sync across instances within ~3 seconds.": "Các tên miền được liệt kê ở đây chỉ dùng các công tắc này; tên miền khác giữ cài đặt toàn cục. Hỗ trợ tên miền chính xác (jieapi.cn) và hậu tố ký tự đại diện (*.apiduo.cn); khớp chính xác được ưu tiên. Áp dụng ngay trong bộ nhớ và đồng bộ giữa các nút trong ~3 giây, không cần khởi động lại.",
+    "Password login": "Đăng nhập mật khẩu",
+    "Phone SMS login": "Đăng nhập bằng SMS",
+    "Password sign-up": "Đăng ký mật khẩu",
+    "Phone SMS sign-up": "Đăng ký số điện thoại",
+    "WeChat sign-up": "Đăng ký WeChat",
+    "Domain / pattern": "Tên miền / mẫu",
+    "Remove": "Xóa",
+    "No per-domain overrides configured. All domains follow global settings.": "Chưa cấu hình ghi đè theo tên miền. Tất cả tên miền tuân theo cài đặt toàn cục.",
+    "Add domain": "Thêm tên miền",
+    "Save per-domain policies": "Lưu chính sách theo tên miền",
+    "Saving...": "Đang lưu...",
+    "Per-domain login & sign-up policies saved (effective immediately, no restart)": "Đã lưu chính sách theo tên miền (có hiệu lực ngay, không cần khởi động lại)",
+    "This domain is already in the list": "Tên miền này đã có trong danh sách",
+    "Note: at least one login method must remain enabled per domain. Password sign-up requires Password login enabled. WeChat sign-up follows WeChat login. Global SMS switch, daily budget and phone rate limits still apply.": "Lưu ý: mỗi tên miền phải giữ ít nhất một phương thức đăng nhập. Đăng ký mật khẩu yêu cầu bật đăng nhập mật khẩu. Đăng ký WeChat theo đăng nhập WeChat. Công tắc SMS toàn cục, ngân sách hằng ngày và giới hạn tần suất vẫn áp dụng."
   }
 }

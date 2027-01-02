@@ -40,6 +40,7 @@ func ApiduoAdminAuthConfigGet(c *gin.Context) {
 		"captcha_prefix_set": credSnap["captcha_effective_prefix"] != "",
 		"sandbox_enabled":    common.AuthSandboxEnabled(),
 		"pepper_configured":  credSnap["pepper_configured"],
+		"host_auth_policies": service.CurrentHostAuthPolicies(),
 		"credentials":        credSnap,
 	})
 }
@@ -121,7 +122,45 @@ func ApiduoAdminAuthConfigUpdate(c *gin.Context) {
 		return
 	}
 	refreshPhoneAuthSettings()
-	writeAuthFlowSuccess(c, common.GetPhoneAuthAdminSettings())
+
+	// Optional hot per-host auth policy map (options["ApiduoHostAuthPolicies"]).
+	// Accepted as {"host_auth_policies": { "jieapi.cn": {...}, "*.example.com": {...} }}.
+	if rawPolicies, exists := patch["host_auth_policies"]; exists {
+		compact := strings.TrimSpace(string(rawPolicies))
+		if compact == "" || compact == "null" {
+			compact = "{}"
+		}
+		var parsed map[string]service.HostAuthPolicy
+		if err := common.Unmarshal([]byte(compact), &parsed); err != nil {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("host_auth_policies must be a JSON object map"))
+			return
+		}
+		// Validate via service parser + normalize
+		validBytes, mErr := common.Marshal(parsed)
+		if mErr != nil {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid host_auth_policies JSON"))
+			return
+		}
+		validated, vErr := service.ParseHostAuthPolicies(string(validBytes))
+		if vErr != nil {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(vErr.Error()))
+			return
+		}
+		outJSON, _ := common.Marshal(validated)
+		_, mErr2 := model.MutateOption(service.HostAuthPoliciesOptionKey, func(cur string) (string, error) {
+			return string(outJSON), nil
+		})
+		if mErr2 != nil {
+			common.ApiError(c, mErr2)
+			return
+		}
+	}
+
+	savedFlat := map[string]any{}
+	rawSettings, _ := common.Marshal(common.GetPhoneAuthAdminSettings())
+	_ = common.Unmarshal(rawSettings, &savedFlat)
+	savedFlat["host_auth_policies"] = service.CurrentHostAuthPolicies()
+	writeAuthFlowSuccess(c, savedFlat)
 }
 
 func cfgRaw() string {

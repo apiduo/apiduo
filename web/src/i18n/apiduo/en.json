@@ -2784,6 +2784,22 @@
     "— submit a video job and get a task_id immediately": "— submit a video job and get a task_id immediately",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.",
-    "— the token is missing or dead. Check the space after Bearer.": "— the token is missing or dead. Check the space after Bearer."
+    "— the token is missing or dead. Check the space after Bearer.": "— the token is missing or dead. Check the space after Bearer.",
+    "Per-domain login & sign-up policy (hot reload, zero restart)": "Per-domain login & sign-up policy (hot reload, zero restart)",
+    "Hosts listed here use ONLY these switches; domains not listed keep global settings. Supports exact hosts (jieapi.cn) and wildcard suffixes (*.apiduo.cn); exact match wins. Updates apply in-memory immediately and sync across instances within ~3 seconds.": "Hosts listed here use ONLY these switches; domains not listed keep global settings. Supports exact hosts (jieapi.cn) and wildcard suffixes (*.apiduo.cn); exact match wins. Updates apply in-memory immediately and sync across instances within ~3 seconds.",
+    "Password login": "Password login",
+    "Phone SMS login": "Phone SMS login",
+    "Password sign-up": "Password sign-up",
+    "Phone SMS sign-up": "Phone SMS sign-up",
+    "WeChat sign-up": "WeChat sign-up",
+    "Domain / pattern": "Domain / pattern",
+    "Remove": "Remove",
+    "No per-domain overrides configured. All domains follow global settings.": "No per-domain overrides configured. All domains follow global settings.",
+    "Add domain": "Add domain",
+    "Save per-domain policies": "Save per-domain policies",
+    "Saving...": "Saving...",
+    "Per-domain login & sign-up policies saved (effective immediately, no restart)": "Per-domain login & sign-up policies saved (effective immediately, no restart)",
+    "This domain is already in the list": "This domain is already in the list",
+    "Note: at least one login method must remain enabled per domain. Password sign-up requires Password login enabled. WeChat sign-up follows WeChat login. Global SMS switch, daily budget and phone rate limits still apply.": "Note: at least one login method must remain enabled per domain. Password sign-up requires Password login enabled. WeChat sign-up follows WeChat login. Global SMS switch, daily budget and phone rate limits still apply."
   }
 }

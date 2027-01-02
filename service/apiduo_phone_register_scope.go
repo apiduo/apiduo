@@ -56,12 +56,27 @@ func hostInPolicyList(host, envKey, optionKey string) bool {
 
 // PhonePasswordRegisterForbidden reports whether password-based account registration
 // is forbidden on the given request Host (existing users can still sign in with password).
+// Priority 1: hot policy ApiduoHostAuthPolicies; Priority 2: legacy env/option allowlists.
 func PhonePasswordRegisterForbidden(host string) bool {
+	if pol, ok := ResolveHostAuthPolicy(host); ok {
+		return !pol.PasswordRegister
+	}
 	return hostInPolicyList(host, "PHONE_ONLY_REGISTER_HOSTS", "PhoneOnlyRegisterHosts")
 }
 
 // AnonymousPhoneAllowedForHost reports whether phone SMS login/registration is allowed
 // on the given Host even when the global anonymous_phone_login_enabled switch is off.
 func AnonymousPhoneAllowedForHost(host string) bool {
+	if pol, ok := ResolveHostAuthPolicy(host); ok {
+		return pol.MobileLogin || pol.MobileRegister
+	}
 	return hostInPolicyList(host, "ANONYMOUS_PHONE_HOSTS", "AnonymousPhoneHosts")
+}
+
+// HostPasswordLoginAllowed reports whether username+password login is enabled for this request Host.
+func HostPasswordLoginAllowed(host string) bool {
+	if pol, ok := ResolveHostAuthPolicy(host); ok {
+		return pol.PasswordLogin
+	}
+	return true
 }

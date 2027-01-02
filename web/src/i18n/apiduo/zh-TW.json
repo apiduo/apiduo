@@ -2567,7 +2567,7 @@
     "WeChat is linked to your account.": "當前帳號已關聯微信。",
     "WeChat linked": "微信已绑定",
     "WeChat linked. You can now sign in by scanning a QR code.": "微信已綁定，下次可直接掃碼登入",
-    "WeChat login": "微信登錄",
+    "WeChat login": "微信掃碼登入",
     "WeChat login unavailable": "微信登錄暂不可用",
     "WeChat not linked": "微信未绑定",
     "WeChat sign-in": "微信登錄",
@@ -2784,6 +2784,22 @@
     "— submit a video job and get a task_id immediately": "提交影片任務，立即回傳 task_id",
     "— the caller sent no Accept header. curl sends */* by default so it passes; other tools must set Accept: application/json, text/event-stream.": "— 呼叫方沒發 Accept 標頭。curl 預設送 */*，照上面那條能過；其他工具得自己加 Accept: application/json, text/event-stream。",
     "— the error text comes back verbatim. Most often: no enabled model in the capability registry (models.list returns 0), no quota or a model allowlist on the token, or a parameter outside what the model declares — that one is rejected locally and never billed.": "— 錯誤原文會帶回來。最常見三種：能力註冊裡沒有啟用的模型（models.list 回傳 0）、權杖額度不足或限了模型、參數超出該模型的宣告（這種本地就拒了，不計費）。",
-    "— the token is missing or dead. Check the space after Bearer.": "— 權杖沒帶上或已失效，看看 Bearer 後面有沒有空格。"
+    "— the token is missing or dead. Check the space after Bearer.": "— 權杖沒帶上或已失效，看看 Bearer 後面有沒有空格。",
+    "Per-domain login & sign-up policy (hot reload, zero restart)": "按網域登入/註冊策略（熱生效，免重啟）",
+    "Hosts listed here use ONLY these switches; domains not listed keep global settings. Supports exact hosts (jieapi.cn) and wildcard suffixes (*.apiduo.cn); exact match wins. Updates apply in-memory immediately and sync across instances within ~3 seconds.": "列入此處的網域僅使用這裡設定的開關；未列出的網域繼續使用上方全域設定。支援精確網域（如 jieapi.cn）和尾碼萬用（如 *.apiduo.cn），精確比對優先。儲存後目前執行個體立即生效，其他執行個體約 3 秒內自動同步，無需重啟容器。",
+    "Password login": "密碼登入",
+    "Phone SMS login": "手機驗證碼登入",
+    "Password sign-up": "密碼註冊",
+    "Phone SMS sign-up": "手機號註冊",
+    "WeChat sign-up": "微信註冊",
+    "Domain / pattern": "網域 / 比對規則",
+    "Remove": "移除",
+    "No per-domain overrides configured. All domains follow global settings.": "尚未設定按網域覆寫策略，所有網域均遵循上方全域設定。",
+    "Add domain": "新增網域",
+    "Save per-domain policies": "儲存按網域策略",
+    "Saving...": "儲存中...",
+    "Per-domain login & sign-up policies saved (effective immediately, no restart)": "按網域登入/註冊策略已儲存並立即生效（無需重啟）",
+    "This domain is already in the list": "該網域已在清單中",
+    "Note: at least one login method must remain enabled per domain. Password sign-up requires Password login enabled. WeChat sign-up follows WeChat login. Global SMS switch, daily budget and phone rate limits still apply.": "說明：每個網域至少保留一種登入方式，避免使用者無法登入；開啟「密碼註冊」需同時開啟「密碼登入」；「微信註冊」跟隨「微信登入」；全站簡訊總開關、每日預算與號碼頻次限制仍然生效。未列入上表的網域完全沿用上方全域設定。"
   }
 }
